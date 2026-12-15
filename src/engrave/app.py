@@ -76,8 +76,8 @@ from .toolstore import ToolStorePanel
 from .jobpanel import JobPanel
 from .model import (FIELD_H_MM, FIELD_W_MM, RECIPE_LIBRARY,
                     SPEED_FROM_DISPLAY, SPEED_TO_DISPLAY, SPEED_UNIT,
-                    Circle, Code, Document, Path, Rect, Recipe, Shape, Text,
-                    preset_recipes, unreported_repairs)
+                    STRATEGIES, Circle, Code, Document, Path, Rect, Recipe,
+                    Shape, Text, preset_recipes, unreported_repairs)
 from . import plugins
 from .toolpath import (build_passes, code_size, geometry_key, group_zones,
                        local_polylines, total_duration_s, total_length_mm,
@@ -1142,9 +1142,10 @@ class RecipeEditor(QWidget):
         gestionnaire et la ressaisir pour la garder. Ce bouton fait le
         trajet.
 
-        Un nom déjà pris est **mis à jour** plutôt que dupliqué : c'est ce
-        qu'on veut quand on affine une recette existante, et le
-        gestionnaire refuse de toute façon deux recettes de même nom.
+        Un nom déjà pris pose la question : **mettre à jour** la process
+        rangée, ou en **créer** une nouvelle à côté. Les deux gestes sont
+        courants — corriger un réglage, ou garder le point de comparaison
+        — et aucun ne se devine.
         """
         if self._shape is None:
             return
@@ -1161,18 +1162,57 @@ class RecipeEditor(QWidget):
             self.changed.emit(self._shape.id)
 
         library = list(RECIPE_LIBRARY)
-        # **Créer, jamais écraser.** On affine une recette en partant d'une
-        # autre : perdre l'ancienne parce qu'on a gardé son nom, ce serait
-        # perdre le point de comparaison au moment précis où il sert. Le
-        # nom reçoit donc un rang si besoin — « Laiton 2 », « Laiton 3 ».
+        rang = next((i for i, r in enumerate(library)
+                     if r.name == recette.name), None)
+        if rang is not None and library[rang] == recette:
+            self.saved.emit(recette.name)      # déjà rangée telle quelle
+            return
         neuf = recipes.unique_name(recette.name, library)
+        if rang is not None:
+            reponse = self._demande_mise_a_jour(recette.name, neuf)
+            if reponse == 'annuler':
+                return
+            if reponse == 'mettre a jour':
+                neuf = recette.name
+                # son rangement est celui de la bibliothèque : une process
+                # posée depuis longtemps n'a pas à la ramener à la racine
+                recette = dataclasses.replace(recette,
+                                              folder=library[rang].folder)
+                library[rang] = recette
         if neuf != recette.name:
             recette = dataclasses.replace(recette, name=neuf)
-            self._shape.recipe = recette
-        library.append(recette)
+        if rang is None or neuf != library[rang].name:
+            library.append(recette)
+        try:
+            recipes.save_local(library)
+        except OSError as exc:
+            QMessageBox.warning(
+                self, 'Enregistrer la process',
+                f'La bibliothèque n\'a pas pu être enregistrée :\n{exc}')
+            return
         recipes.set_recipe_library(library)
-        recipes.save_local(library)
+        if self._shape.recipe != recette:
+            self._shape.recipe = recette
+            self.changed.emit(self._shape.id)
         self.saved.emit(recette.name)
+
+    def _demande_mise_a_jour(self, nom: str, neuf: str) -> str:
+        """Le nom est pris : 'mettre a jour', 'creer' ou 'annuler'."""
+        boite = QMessageBox(self)
+        boite.setWindowTitle('Enregistrer la process')
+        boite.setText(f'« {nom} » est déjà dans la bibliothèque, avec '
+                      f'd\'autres réglages.')
+        boite.setInformativeText(
+            'La mettre à jour perd ses anciens réglages. Les dessins déjà '
+            'faits gardent les leurs.')
+        maj = boite.addButton('Mettre à jour', QMessageBox.AcceptRole)
+        creer = boite.addButton(f'Créer « {neuf} »', QMessageBox.ActionRole)
+        annuler = boite.addButton('Annuler', QMessageBox.RejectRole)
+        boite.setDefaultButton(creer)
+        boite.setEscapeButton(annuler)
+        boite.exec()
+        return {maj: 'mettre a jour', creer: 'creer'}.get(
+            boite.clickedButton(), 'annuler')
 
     # -- mode expert -------------------------------------------------------
 
@@ -1194,15 +1234,13 @@ class RecipeEditor(QWidget):
         mode simple, c'est que fréquence et impulsion sont en lecture seule
         — on voit avec quoi on grave sans pouvoir le dérégler par mégarde.
         """
-        self.w_freq.setRange(1.0, 1300.0)
+        self.w_freq.setRange(1.0, 4000.0)
         self.w_pulse.setRange(1, 65535)
         self.w_power.setRange(0.0, 100.0)
         for w in (self.w_freq, self.w_pulse):
             w.setReadOnly(not self._expert)
-            # Aucune infobulle : elle nommerait le mode expert, donc son
-            # existence, à qui n'a pas à le connaître. Le champ grisé dit
-            # déjà qu'il ne se règle pas ici.
-            w.setToolTip('')
+            w.setToolTip('' if self._expert else
+                         'Se règle en mode expert — menu Paramètres.')
         if self._expert:
             self.w_freq.setDecimals(2)
             self.w_freq.setSingleStep(0.1)
@@ -1280,7 +1318,7 @@ class RecipeEditor(QWidget):
         self.w_preset.currentIndexChanged.connect(self._preset_chosen)
         self.w_tool = self._int(r.tool_number, 0, 999)
         self.w_power = self._spin(r.power_percent, 0, 100, 5, 1, ' %')
-        self.w_freq = self._spin(r.frequency_khz, 1, 1300, 10, 1, ' kHz')
+        self.w_freq = self._spin(r.frequency_khz, 1, 4000, 10, 1, ' kHz')
         self.w_pulse = self._int(r.pulse_width_ns, 1, 65535, ' ns')
         # saisie en m/min, modèle en mm/min : la machine se lit en
         # m/min, l'ISO s'écrit en mm/min, et le facteur reste ici
@@ -1303,6 +1341,11 @@ class RecipeEditor(QWidget):
         f.addRow('Puissance', self.w_power)
         f.addRow('Fréquence', self.w_freq)
         f.addRow('Impulsion', self.w_pulse)
+        self.w_couple_info = QLabel('')
+        self.w_couple_info.setWordWrap(True)
+        self.w_couple_info.setTextFormat(Qt.RichText)
+        self.w_couple_info.setStyleSheet('font-size:11px;')
+        f.addRow('', self.w_couple_info)
         f.addRow('Vitesse', self.w_speed)
         f.addRow('Nb passes', self.w_passes)
         f.addRow('Profondeur / passe', self.w_depth)
@@ -1349,6 +1392,10 @@ class RecipeEditor(QWidget):
         self.w_fill.setToolTip(recipes.FILL_STYLE_TIP)
         self.w_fill.currentIndexChanged.connect(self._fill_style_shown)
         self.w_fill.currentIndexChanged.connect(self._emit)
+        self.w_outline = QCheckBox('Graver le contour')
+        self.w_outline.setChecked(getattr(r, 'hatch_outline', True))
+        self.w_outline.setToolTip(recipes.OUTLINE_TIP)
+        self.w_outline.toggled.connect(self._emit)
         self.w_hinset = self._spin(r.hatch_inset_mm, 0, 2, 0.005, 3, ' mm')
         self.w_hinset.setToolTip(
             'Retrait du remplissage par rapport au contour.\n'
@@ -1356,6 +1403,7 @@ class RecipeEditor(QWidget):
             'rentrer de 0,015 mm\nmet le bord de la zone gravée '
             'exactement sur le contour.')
         ff.addRow('Style', self.w_fill)
+        ff.addRow('', self.w_outline)
         ff.addRow('Rotation / passe', self.w_hstep)
         ff.addRow('', self.w_hcross)
         ff.addRow('', self.w_link)
@@ -1420,8 +1468,8 @@ class RecipeEditor(QWidget):
         self.w_save_recipe.setIcon(icons.icon('enregistrer_process'))
         self.w_save_recipe.setToolTip(
             'Range cette process dans la bibliothèque, sous son nom.\n'
-            'Un nom déjà pris est mis à jour ; sinon la process est '
-            'ajoutée.')
+            'Si le nom est pris : la mettre à jour, ou en créer une autre '
+            'à côté — la question est posée.')
         self.w_save_recipe.clicked.connect(self._save_recipe)
         f.addRow('', self.w_save_recipe)
 
@@ -1434,6 +1482,7 @@ class RecipeEditor(QWidget):
         self._layout.addWidget(body)
         self._guard = False
         self._describe_depth(r)
+        self._dire_couple(r)
         self._wobble_note()
 
     # -- préréglages -------------------------------------------------------
@@ -1483,6 +1532,12 @@ class RecipeEditor(QWidget):
         else:
             self.changed.emit(shape_id)
 
+    def _dire_couple(self, recipe: Recipe) -> None:
+        """Ce que la source fera du couple F-T — voir `couples.diagnose`."""
+        self.w_couple_info.setText(recipes.couple_note(
+            recipe.frequency_khz, recipe.pulse_width_ns,
+            recipe.power_percent))
+
     def _describe_depth(self, recipe: Recipe) -> None:
         """Cotes obtenues : un pas de quelques microns ne se lit pas de tête."""
         step = recipe.depth_step()
@@ -1512,26 +1567,29 @@ class RecipeEditor(QWidget):
         if s is None:
             return
         cibles = self._targets()
+        r, saisi = s.recipe, recipes.saisi
         s.recipe = dataclasses.replace(
-            s.recipe,
+            r,
             tool_number=self.w_tool.value(),
-            power_percent=self.w_power.value(),
-            frequency_khz=self.w_freq.value(),
+            power_percent=saisi(self.w_power, r.power_percent),
+            frequency_khz=saisi(self.w_freq, r.frequency_khz),
             pulse_width_ns=self.w_pulse.value(),
-            speed_mm_min=self.w_speed.value() * SPEED_FROM_DISPLAY,
+            speed_mm_min=saisi(self.w_speed, r.speed_mm_min,
+                               SPEED_FROM_DISPLAY),
             passes=self.w_passes.value(),
-            depth_step_mm=self.w_depth.value(),
+            depth_step_mm=saisi(self.w_depth, r.depth_step_mm),
             comment=self.w_comment.text(),
-            hatch_mm=self.w_hatch.value(),
-            hatch_angle_deg=self.w_hangle.value(),
-            hatch_angle_step_deg=self.w_hstep.value(),
+            hatch_mm=saisi(self.w_hatch, r.hatch_mm),
+            hatch_angle_deg=saisi(self.w_hangle, r.hatch_angle_deg),
+            hatch_angle_step_deg=saisi(self.w_hstep, r.hatch_angle_step_deg),
             hatch_cross=self.w_hcross.isChecked(),
             link_paths=self.w_link.isChecked(),
             fill_style=self.w_fill.currentData() or 'hatch',
-            hatch_inset_mm=self.w_hinset.value(),
+            hatch_outline=self.w_outline.isChecked(),
+            hatch_inset_mm=saisi(self.w_hinset, r.hatch_inset_mm),
             wobble=self.w_wob.currentData() or 'none',
-            wobble_amp_mm=self.w_wamp.value(),
-            wobble_pitch_mm=self.w_wpitch.value(),
+            wobble_amp_mm=saisi(self.w_wamp, r.wobble_amp_mm),
+            wobble_pitch_mm=saisi(self.w_wpitch, r.wobble_pitch_mm),
         )
         # la même process, le même objet : c'est ce que `_propagate_recipe`
         # attend pour reconnaître un groupe qui ne porte qu'une seule
@@ -1539,6 +1597,7 @@ class RecipeEditor(QWidget):
             forme.recipe = s.recipe
         self._sync_preset(s.recipe)
         self._describe_depth(s.recipe)
+        self._dire_couple(s.recipe)
 
 
 class Inspector(QWidget):
@@ -2359,6 +2418,9 @@ class DocumentTab(Canvas):
         self.signaler = None
         super().__init__(document, monter=self._brut is None)
         self.file_path = file_path
+        #: Ce que le fichier contenait quand l'onglet l'a lu ou écrit —
+        #: voir `_empreinte`. Vide pour un onglet repris de la séance.
+        self.empreinte = ''
         self.dirty = False
         self.passes_cache: tuple | None = None
         #: Combien de fois cet onglet a été exporté, et l'état des
@@ -2457,6 +2519,24 @@ class DocumentTab(Canvas):
         name = nom or (
             pathlib.Path(self.file_path).stem if self.file_path else '')
         return ('* ' if self.dirty else '') + (name or 'sans titre')
+
+
+def _empreinte(path: str) -> str:
+    """Empreinte du contenu d'un fichier, '' s'il ne se lit pas. Le
+    contenu, et non la date : un partage réseau la rend à deux secondes
+    près, et une copie la change sans rien changer au document."""
+    import hashlib
+    try:
+        return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return ''
+
+
+def _meme_chemin(path: str) -> str:
+    """Le chemin sous une forme comparable : Windows ignore la casse et
+    le sens des barres."""
+    import os
+    return os.path.normcase(os.path.abspath(path))
 
 
 def _escape_html(texte: str) -> str:
@@ -2708,6 +2788,8 @@ class MainWindow(QMainWindow):
         self.recipes_panel = recipes.RecipeManager(self)
         self.recipes_panel.saved.connect(self._recipes_stored)
         self.recipes_panel.done.connect(self._leave_recipes)
+        self.recipes_panel.expert_asked.connect(
+            lambda: self.w_expert.setChecked(True))
         self.center.addWidget(self.recipes_panel)
         self.splitDockWidget(dock_list, dock_recipe, Qt.Vertical)
 
@@ -2720,6 +2802,7 @@ class MainWindow(QMainWindow):
         self.library_panel = DrawingLibrary(self)
         self.library_panel.chosen_entry.connect(self._library_insert)
         self.library_panel.done.connect(self._leave_library)
+        self.library_panel.selection_asked.connect(self._add_to_library)
         self.center.addWidget(self.library_panel)
         dock_biblio = QDockWidget('Dessins', self)
         dock_biblio.setObjectName('dock_bibliotheque')
@@ -3158,7 +3241,7 @@ class MainWindow(QMainWindow):
         try:
             document = serialize.loads(
                 pathlib.Path(path).read_text(encoding='utf-8'), rapport)
-            self.new_tab(document, path)
+            self.new_tab(document, path).empreinte = _empreinte(path)
         except Exception as exc:
             if not quiet:
                 QMessageBox.critical(self, 'Ouvrir',
@@ -3347,14 +3430,13 @@ class MainWindow(QMainWindow):
             'Dégrouper', self._ungroup, 'S',
             'Défait le groupe de la sélection : chaque forme redevient '
             'indépendante   ·   S', glyph='degrouper')
-        # **Une lettre seule ne vaut que sur le dessin.** Q et S agissent
-        # quand le plan de travail ou la liste des formes a le focus ;
-        # dans un champ, une liste déroulante, un nom à taper, la lettre
-        # reste une lettre.
-        for action in (self.w_grouper, self.w_degrouper):
-            action.setShortcutContext(Qt.WidgetWithChildrenShortcut)
-            self.tabs.addAction(action)
-            self.shape_list.addAction(action)
+        # **Q et S valent dans toute la fenêtre**, tant que le plan de
+        # travail est à l'écran. Limités au plan et à la liste des formes,
+        # ils se taisaient dès qu'on venait de régler une cote ou de
+        # choisir une process — au moment même où l'on groupe. Un champ
+        # de texte garde ses lettres : Qt les lui offre avant de regarder
+        # les raccourcis ; un champ de nombre les rend — voir
+        # `widgets._NoWheelMixin.event`.
         tb.addSeparator()
 
         act('Rectangle', self._add_rect, 'Ctrl+R', glyph='rectangle')
@@ -3686,6 +3768,12 @@ class MainWindow(QMainWindow):
             'Centre la sélection dans le champ de marquage, sans changer la '
             'place des formes entre elles   ·   Alt+W')
         menu.addAction(self.w_center_sel)
+        menu.addSeparator()
+        menu.addAction(self._act(
+            'Ajouter à la bibliothèque…', self._add_to_library,
+            'Ctrl+Shift+B',
+            'Range la sélection dans la bibliothèque de dessins, avec ses '
+            'process — elle se repose ensuite d\'un double-clic'))
 
         # --- Paramètres ---
         menu = bar.addMenu('&Paramètres')
@@ -3709,6 +3797,21 @@ class MainWindow(QMainWindow):
             'd\'outil, et l\'ordre de gravure n\'est plus celui de création')
         self.w_group.toggled.connect(self._toggle_group)
         menu.addAction(self.w_group)
+
+        strategies = menu.addMenu('Stratégie de gravure')
+        strategies.setToolTipsVisible(True)
+        groupe = QActionGroup(self)
+        self._strategy_actions = []
+        for cle, nom, explication in STRATEGIES:
+            a = QAction(nom, self, checkable=True)
+            a.setActionGroup(groupe)
+            a.setToolTip(explication)
+            a.setStatusTip(explication)
+            a.triggered.connect(lambda _=False, k=cle: self._set_strategy(k))
+            strategies.addAction(a)
+            self._strategy_actions.append((a, cle))
+        # elle suit le document : le menu se lit sur l'onglet de devant
+        menu.aboutToShow.connect(self._show_strategy)
 
         self.w_preflight = QAction('Vérifier avant l\'export', self,
                                    checkable=True)
@@ -3806,6 +3909,14 @@ class MainWindow(QMainWindow):
         # --- ? ---
         menu = bar.addMenu('&?')
         menu.addAction(self._act(
+            'Guide des paramètres…', lambda: self._open_guide(),
+            tip='Ce que chaque réglage fait au métal, et les formes d\'onde '
+                'de la source'))
+        for titre, _page in plugins.REGISTRY.guides:
+            menu.addAction(self._act(
+                f'{titre}…', lambda _=False, t=titre: self._open_guide(t)))
+        menu.addSeparator()
+        menu.addAction(self._act(
             'Ce qui a été rattrapé…', self._show_avale,
             tip='Les erreurs que TauDrive a rattrapées sans arrêter le '
                 'travail — une vignette, une police, une clé de registre'))
@@ -3864,6 +3975,10 @@ class MainWindow(QMainWindow):
             return
         dialogue.exec()
         dialogue.deleteLater()
+
+    def _open_guide(self, page: str = '') -> None:
+        from .guide import Guide
+        Guide(self, page).exec()
 
     def _show_avale(self) -> None:
         """Montre ce que l'application a rattrapé sans le dire.
@@ -3961,11 +4076,43 @@ class MainWindow(QMainWindow):
             self._close_tab(index)
 
     def _open_recent(self, path: str) -> None:
-        for tab in self.tabs_all():
-            if tab.file_path == path:
-                self.tabs.setCurrentWidget(tab)
-                return
-        self._load_into_tab(path)
+        """Ouvre un document **tel qu'il est sur le disque**.
+
+        S'il est déjà ouvert, le montrer ne suffit pas : on rouvre un
+        fichier pour retrouver ce qu'il contient, et l'onglet montrait ce
+        qu'on en avait fait depuis. Un onglet modifié reste à sa place,
+        avec ses retouches, et le fichier arrive dans un onglet neuf. Un
+        onglet sans retouche n'a rien à garder : il reste s'il est à
+        jour, et cède sa place si le fichier a changé.
+        """
+        memes = self._tabs_of(path)
+        propre = next((t for t in memes if not t.dirty), None)
+        if propre is None:
+            if self._load_into_tab(path) and memes:
+                self.statusBar().showMessage(
+                    f'« {pathlib.Path(path).name} » relu du disque dans un '
+                    f'nouvel onglet — l\'onglet modifié (*) est resté '
+                    f'ouvert', 8000)
+            return
+        if propre.empreinte and propre.empreinte == _empreinte(path):
+            self.tabs.setCurrentWidget(propre)
+            self.statusBar().showMessage(
+                f'« {pathlib.Path(path).name} » est déjà ouvert, et à jour',
+                4000)
+            return
+        place = self.tabs.indexOf(propre)
+        if self._load_into_tab(path):
+            self._close_tab(self.tabs.indexOf(propre))
+            self.tabs.tabBar().moveTab(self.tabs.currentIndex(), place)
+            self.statusBar().showMessage(
+                f'« {pathlib.Path(path).name} » relu du disque', 4000)
+
+    def _tabs_of(self, path: str) -> list[DocumentTab]:
+        """Les onglets qui tiennent ce fichier, quelle que soit la façon
+        dont son chemin est écrit."""
+        cle = _meme_chemin(path)
+        return [t for t in self.tabs_all()
+                if t.file_path and _meme_chemin(t.file_path) == cle]
 
     # -- documents ---------------------------------------------------------
 
@@ -4012,6 +4159,12 @@ class MainWindow(QMainWindow):
                 return False
             if not pathlib.Path(path).suffix:
                 path += DOC_SUFFIX
+        elif self._fichier_change(tab):
+            reponse = self._demande_ecrasement(pathlib.Path(path).name)
+            if reponse == 'sous':
+                return self._save_tab(tab, ask=True)
+            if reponse != 'remplacer':
+                return False
         try:
             pathlib.Path(path).write_text(serialize.dumps(tab.document),
                                           encoding='utf-8')
@@ -4020,11 +4173,46 @@ class MainWindow(QMainWindow):
             return False
         session.remember_file('enregistrer', path)
         tab.file_path = path
+        tab.empreinte = _empreinte(path)
         tab.dirty = False
         self._retitle(tab)
         session.remember_document(path)
         self.statusBar().showMessage(f'Enregistré : {path}', 4000)
         return True
+
+    def _fichier_change(self, tab: DocumentTab) -> bool:
+        """Le fichier de cet onglet a-t-il changé depuis qu'il l'a lu ?
+
+        Le même fichier peut être ouvert dans deux onglets, ou sur deux
+        postes : enregistrer l'un effacerait en silence le travail de
+        l'autre. Un onglet repris de la séance ne sait pas ce qu'il avait
+        lu ; il demande si un autre onglet tient le même fichier.
+        """
+        actuelle = _empreinte(tab.file_path)
+        if not actuelle:
+            return False                    # plus là : rien à écraser
+        if tab.empreinte:
+            return actuelle != tab.empreinte
+        return len(self._tabs_of(tab.file_path)) > 1
+
+    def _demande_ecrasement(self, nom: str) -> str:
+        """'remplacer', 'sous' ou 'annuler'."""
+        boite = QMessageBox(self)
+        boite.setWindowTitle('Enregistrer')
+        boite.setIcon(QMessageBox.Icon.Warning)
+        boite.setText(f'« {nom} » a changé depuis que cet onglet l\'a '
+                      f'ouvert.')
+        boite.setInformativeText(
+            'Il a été enregistré depuis un autre onglet, ou depuis un '
+            'autre poste. Le remplacer perd ces modifications-là.')
+        remplacer = boite.addButton('Remplacer', QMessageBox.DestructiveRole)
+        sous = boite.addButton('Enregistrer sous…', QMessageBox.AcceptRole)
+        annuler = boite.addButton('Annuler', QMessageBox.RejectRole)
+        boite.setDefaultButton(sous)
+        boite.setEscapeButton(annuler)
+        boite.exec()
+        return {remplacer: 'remplacer', sous: 'sous'}.get(
+            boite.clickedButton(), 'annuler')
 
     # -- réglages ----------------------------------------------------------
 
@@ -4057,6 +4245,25 @@ class MainWindow(QMainWindow):
     def _toggle_group(self, enabled: bool) -> None:
         self.group_recipes = enabled
         self._invalidate()
+
+    def _show_strategy(self) -> None:
+        for action, cle in self._strategy_actions:
+            action.setChecked(cle == self.document.strategy)
+
+    def _set_strategy(self, cle: str) -> None:
+        """Change la stratégie de gravure **de ce document**."""
+        if self.canvas is None or self.document.strategy == cle:
+            return
+        avant = self._current_metrics()[2]
+        self.document.strategy = cle
+        self.canvas.passes_cache = None
+        self._touch()
+        apres = self._current_metrics()[2]
+        self._update_status()
+        nom = next(n for c, n, _ in STRATEGIES if c == cle)
+        self.statusBar().showMessage(
+            f'Stratégie : {nom.lower()} — ~{apres:.1f} s au lieu de '
+            f'~{avant:.1f} s', 8000)
 
     def _recipe_saved(self, nom: str) -> None:
         """Une process vient d'être rangée : les listes doivent la voir."""
@@ -4111,18 +4318,14 @@ class MainWindow(QMainWindow):
                  'réactivable dans Paramètres', 4000)
 
     def _toggle_expert(self, enabled: bool) -> None:
-        """Le mode expert se déverrouille par code, jamais par simple clic."""
-        if enabled and not recipes.expert():
-            if not recipes.unlock(self):
-                self.w_expert.blockSignals(True)
-                self.w_expert.setChecked(False)
-                self.w_expert.blockSignals(False)
-                return
-        if not enabled:
+        """Le mode expert s'active d'un clic, pour cette session."""
+        if enabled:
+            recipes.unlock()
+        else:
             recipes.lock()
-        active = enabled and recipes.expert()
-        self.recipe.set_expert(active)
-        self._apply_expert_visibility(active)
+        self.recipe.set_expert(enabled)
+        self.recipes_panel._apply_expert()
+        self._apply_expert_visibility(enabled)
 
     def _apply_expert_visibility(self, expert: bool) -> None:
         """Source laser, réseau et lot/série : réservés au mode expert.
@@ -4130,7 +4333,7 @@ class MainWindow(QMainWindow):
         Un opérateur qui compose une plaque n'a que faire de l'état de la
         source ni de la numérotation de série — et
         un panneau de trop est un panneau où l'on clique par erreur. Ces
-        trois-là n'apparaissent qu'une fois le mode expert déverrouillé.
+        trois-là n'apparaissent qu'en mode expert.
 
         Leur entrée du menu *Affichage* disparaît avec eux : la laisser
         reviendrait à offrir le panneau d'un clic tout en prétendant
@@ -4213,6 +4416,8 @@ class MainWindow(QMainWindow):
             self._leave_library()
         if not self._leave_montages():
             return
+        if not self.recipes_panel.peut_quitter():
+            return
         self.recipes_panel.reload()
         self.center.setCurrentIndex(1)
         self._dock_insp.hide()
@@ -4223,14 +4428,19 @@ class MainWindow(QMainWindow):
             'Réglage des process — « Fermer les process » ou « Terminé » '
             'pour revenir au dessin', 8000)
 
-    def _leave_recipes(self) -> None:
-        """Rend les colonnes 2 et 3 au dessin et à ses propriétés."""
+    def _leave_recipes(self) -> bool:
+        """Rend les colonnes 2 et 3 au dessin et à ses propriétés. Faux si
+        l'opérateur a préféré rester pour ne pas perdre ses
+        modifications."""
+        if not self.recipes_panel.peut_quitter():
+            return False
         self.center.setCurrentIndex(0)
         self._dock_tools.hide()
         self._dock_insp.show()
         self._dock_insp.raise_()
         self._label_recipes_button()
         self._selection_changed()
+        return True
 
     def _recipes_stored(self, combien: int) -> None:
         """La bibliothèque vient d'être rangée : les listes doivent la voir."""
@@ -4457,8 +4667,8 @@ class MainWindow(QMainWindow):
             return
         if self.center.currentIndex() == 2:
             self._leave_library()
-        elif self.center.currentIndex() == 1:
-            self._leave_recipes()
+        elif self.center.currentIndex() == 1 and not self._leave_recipes():
+            return
         self.montages_panel.set_recipe(self._default_recipe())
         self.montages_panel.reload()
         self.center.setCurrentIndex(3)
@@ -4496,6 +4706,11 @@ class MainWindow(QMainWindow):
 
     def _label_center_buttons(self, *_) -> None:
         """Les trois boutons de réserve disent ce qu'ils feront."""
+        # Q et S n'agissent que sur ce qu'on voit : dans la bibliothèque,
+        # une lettre cherche un dessin
+        if hasattr(self, 'w_degrouper'):
+            for action in (self.w_grouper, self.w_degrouper):
+                action.setEnabled(self.center.currentIndex() == 0)
         for libelle in ('_label_library_button', '_label_recipes_button',
                         '_label_montages_button'):
             if hasattr(self, 'w_montages_action'):
@@ -4889,6 +5104,10 @@ class MainWindow(QMainWindow):
         if not chemin:
             return
         session.remember_file('reglages', chemin)
+        # l'import relit la bibliothèque : ce qui s'y règle en ce moment
+        # serait perdu
+        if not self.recipes_panel.peut_quitter():
+            return
         # Un `recettes.json` copié tel quel depuis l'autre poste — le
         # geste le plus simple, et le premier qu'on tente — n'est pas une
         # archive : il est reconnu et repris comme une bibliothèque.
@@ -5277,8 +5496,8 @@ class MainWindow(QMainWindow):
             return
         # depuis les process : le magasin d'outils leur appartient, il ne
         # reste pas ouvert à côté de la bibliothèque
-        if self.center.currentIndex() == 1:
-            self._leave_recipes()
+        if self.center.currentIndex() == 1 and not self._leave_recipes():
+            return
         self.library_panel.set_recipe(self._default_recipe())
         self.library_panel.reload()
         self.center.setCurrentIndex(2)
@@ -5320,6 +5539,39 @@ class MainWindow(QMainWindow):
         bouton = getattr(self, 'w_library_button', None)
         if routeur is not None and bouton is not None:
             routeur.refresh(bouton)
+
+    def _add_to_library(self) -> None:
+        """Range la sélection dans la bibliothèque du poste."""
+        formes = self.canvas.selected_shapes() if self.canvas else []
+        if not formes:
+            self.statusBar().showMessage(
+                'Sélectionnez d\'abord les formes à ranger dans la '
+                'bibliothèque', 5000)
+            return
+        # l'ordre du document, qui est celui de la gravure
+        voulues = {s.id for s in formes}
+        formes = [s for s in self.document.shapes if s.id in voulues]
+        ouverte = self.center.currentIndex() == 2
+        dialogue = librarypanel.RangerDialog(
+            self, len(formes),
+            formes[0].display_name() if len(formes) == 1
+            else self.document.name,
+            self.library_panel.tree.current_folder() if ouverte else '')
+        if dialogue.exec() != QDialog.DialogCode.Accepted:
+            return
+        nom, rayon = dialogue.choix()
+        try:
+            entree = drawings.add_shapes(formes, nom, rayon)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, 'Ajouter à la bibliothèque',
+                                f'Ajout impossible :\n{exc}')
+            return
+        if ouverte:
+            self.library_panel.reload()
+            self.library_panel.select_path(entree.path)
+        self.statusBar().showMessage(
+            f'« {entree.key()} » rangé dans la bibliothèque — '
+            f'{len(formes)} forme(s), process comprises', 6000)
 
     def _library_insert(self, entry) -> None:
         """Pose sur le plan de travail le dessin choisi dans l'arbre.
@@ -5572,6 +5824,9 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         a_dup = menu.addAction('Dupliquer')
         a_sup = menu.addAction('Supprimer')
+        a_biblio = menu.addAction('Ajouter à la bibliothèque…')
+        a_biblio.setToolTip('Range la sélection, process comprises, pour la '
+                            'reposer d\'un double-clic.')
         menu.addSeparator()
         a_haut = menu.addAction('Monter')
         a_bas = menu.addAction('Descendre')
@@ -5632,6 +5887,8 @@ class MainWindow(QMainWindow):
             self._reorder(shape_id, -1 if choisi is a_haut else 1)
         elif choisi is a_coupon:
             self._coupon_from_selection()
+        elif choisi is a_biblio:
+            self._add_to_library()
         elif a_cadre is not None and choisi is a_cadre:
             self._detach_frame(shape_id)
         elif a_separer is not None and choisi is a_separer:
@@ -6677,6 +6934,7 @@ class MainWindow(QMainWindow):
         context = variables.make_context()
         return (self.optimize, self.group_recipes, self.document.copies,
                 self.document.serial_start, self.document.serial_step,
+                self.document.strategy,
                 # le groupe et la visibilité changent les remplissages :
                 # un groupe alterne le pair-impair entre ses membres
                 tuple((geometry_key(s, context), round(s.x, 6),
@@ -6765,6 +7023,8 @@ class MainWindow(QMainWindow):
                f'gravé {length:.1f} mm · à vide {travel:.1f} mm · '
                f'{allumages} allumage(s) · '
                f'~{duration:.1f} s · pas {self.canvas.nudge_step:g} mm')
+        if self.document.strategy == 'rows':
+            msg += ' · ligne par ligne'
         selected = len(self.canvas.selected_ids())
         if selected > 1:
             msg += f' · {selected} formes sélectionnées'
@@ -7097,8 +7357,10 @@ class MainWindow(QMainWindow):
             return
         if self.center.currentIndex() == 2:
             self._leave_library()
-        elif self.center.currentIndex() == 1:
-            self._leave_recipes()
+        elif not (self._leave_recipes() if self.center.currentIndex() == 1
+                  else self.recipes_panel.peut_quitter()):
+            event.ignore()
+            return
         self._save_session()
         session.save_window(self)
         self.laser.closeEvent(event)

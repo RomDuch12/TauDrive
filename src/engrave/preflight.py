@@ -13,6 +13,7 @@ Réglable dans *Paramètres ▸ Vérifier avant l'export*.
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import Qt
@@ -138,6 +139,9 @@ def inspect(document: Document, *, destination: str = '',
     report.recipes = sorted(vues.values())
 
     _notes(document, report, passes)
+    if getattr(document, 'strategy', 'shapes') == 'rows' and passes:
+        _note_strategie(document, report, optimize, group_by_recipe,
+                        reglages)
     _note_codes(document, report, reglages['context'], now)
     if denses:
         from .toolpath import _millions, _virgule
@@ -160,6 +164,19 @@ def inspect(document: Document, *, destination: str = '',
                        memo, reglages)
     report.notes.sort(key=lambda n: _RANG.get(n[0], 9))
     return report
+
+
+def _note_strategie(document: Document, report: Report, optimize: bool,
+                    group_by_recipe: bool, reglages: dict) -> None:
+    """Ligne par ligne : ce que ce choix coûte, mesuré sur ce travail."""
+    autre = total_duration_s(build_passes(
+        dataclasses.replace(document, strategy='shapes'), optimize=optimize,
+        group_by_recipe=group_by_recipe, **reglages))
+    report.notes.append((
+        INFO,
+        f'Gravé ligne par ligne : ~{report.duration_s:.1f} s, contre '
+        f'~{autre:.1f} s forme par forme (Paramètres ▸ Stratégie de '
+        f'gravure).'))
 
 
 def _note_codes(document: Document, report: Report, contexte: dict,

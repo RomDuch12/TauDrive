@@ -7,12 +7,15 @@ en général.
 Trois parties, dans l'ordre où l'on en a besoin :
 
 1. **la physique** — ce que chaque réglage fait au métal ;
-2. **ce que la source tient** — les treize formes d'onde, et l'audit des
+2. **ce que la source tient** — les seize formes d'onde, et l'audit des
    recommandations qui circulent ;
 3. **remplissage et oscillation** — les deux transformations de
    trajectoire que TauDrive ajoute, et ce qu'elles coûtent ;
 4. **formats de fichier** — ce qui s'importe, ce qui s'exporte, et ce
    qu'il faut installer pour le CorelDRAW.
+
+Un plugin peut y ajouter ses pages (`plugins.Api.add_guide`) : un atelier
+y met ce qu'il a appris sur sa machine.
 
 Le guide est produit **à partir des données du programme** : la table des
 couples, l'audit des recommandations, les constantes d'oscillation. Il ne
@@ -113,82 +116,84 @@ pour chaque recommandation, et le signale quand il descend sous 2.</p>
 réglé : à 200 m/min, il faut 120 kHz ou plus ; à 80 m/min, 80 kHz
 suffisent — pas de 0,0167 mm, soit un recouvrement de 2×.</p>
 
-<h2>Le rapport cyclique</h2>
+<h2>L'énergie d'un tir, ce qui lie puissance et fréquence</h2>
 
-<p><code>&tau; &times; f</code> donne la fraction du temps pendant
-laquelle la source émet. Au-delà de <b>5 %</b>, une MOPA de cette classe
-ne tient plus sa puissance de crête : l'impulsion s'affaisse, et le
-réglage ne fait plus ce qu'il annonce.</p>
+<p>La source délivre une puissance moyenne ; chaque tir en reçoit sa
+part : <code>énergie = puissance / f</code>. À 30 W, un tir porte
+375 µJ à 80 kHz, et 67 µJ à 450 kHz.</p>
 
-<p>Les treize formes d'onde de la source vont de 0,26 % à 1,85 % — la
-table est cohérente d'un bout à l'autre. Six outils du magasin dépassent
-5 %, dont un à 25 % : ceux-là n'ont probablement jamais été validés sur
-pièce.</p>
+<p>Mais cette part a un maximum. Chaque forme d'onde a une <b>fréquence
+de coupure</b> : au-dessus, la source donne toute la puissance demandée ;
+au-dessous, elle la baisse pour tenir sa puissance de crête. Descendre
+sous la coupure ne creuse donc pas plus — on perd de la puissance, sans
+gagner d'énergie par tir. Voir l'onglet <b>La source</b>.</p>
 """
 
 
 def source_html() -> str:
     """Les formes d'onde, et l'audit des recommandations."""
-    table = couples.factory()
-    lignes = [style(), '<h2>Les treize formes d\'onde de la source</h2>',
-              '<p>Chaque durée d\'impulsion a sa <b>fréquence de répétition '
-              'nominale</b>. La section suivante montre que ce n\'est pas '
-              'un plafond dur — mais c\'est le point de fonctionnement '
-              'annoncé, et le repère à partir duquel juger.</p>',
-              '<table><tr><th>&tau; (ns)</th><th>f nominale (kHz)</th>'
-              '<th>rapport cyclique</th><th>usage typique</th></tr>']
+    lignes = [style(),
+              f'<h2>Les {len(couples.WAVEFORMS)} formes d\'onde de la '
+              f'source</h2>',
+              '<p>Chaque durée d\'impulsion a sa <b>fréquence de '
+              'coupure</b>. C\'est un <b>plancher, non un plafond</b> : à la '
+              'coupure et au-dessus, la source donne toute la puissance '
+              'demandée ; au-dessous, elle la baisse en proportion. À la '
+              'coupure, un tir porte le plus d\'énergie : c\'est là qu\'on '
+              'creuse. Plus haut, les tirs sont plus nombreux et plus '
+              'légers : c\'est là qu\'on marque fin.</p>',
+              '<table><tr><th>&tau; (ns)</th><th>coupure (kHz)</th>'
+              '<th>f max (kHz)</th><th>énergie par tir</th>'
+              '<th>usage typique</th></tr>']
     usages = {
         2: 'marquage couleur, nettoyage de fond',
-        9: 'marquage fin, couleur',
+        4: 'marquage couleur, polissage',
+        6: 'noir sur alu anodisé, couleur',
+        9: 'noir sur alu anodisé, marquage fin',
         13: 'marquage fin',
-        20: 'marquage courant',
-        30: 'marquage noir sur acier',
-        45: 'marquage contrasté',
-        60: 'marquage courant, satinage',
+        20: 'marquage courant, aplats légers',
+        30: 'marquage fin sur acier et inox',
+        45: 'relief fin, marquage contrasté',
+        60: 'textes fins, codes',
         80: 'satinage, blanchiment',
-        100: 'blanc givré sur alu',
-        200: 'gravure, début de relief',
-        250: 'gravure',
+        100: 'gravure franche, blanc sur alu',
+        150: 'gravure de l\'aluminium',
+        200: 'gravure profonde',
+        250: 'gravure profonde',
         350: 'gravure profonde',
-        500: 'gravure profonde, sublimation du laiton',
+        500: 'gravure profonde',
     }
-    for c in table:
+    for w in couples.WAVEFORMS:
+        energie = couples.pulse_energy_uj(w.cutoff_khz, w.pulse_width_ns)
         lignes.append(
-            f'<tr><td><b>{c.pulse_width_ns:g}</b></td>'
-            f'<td>{c.frequency_khz:g}</td>'
-            f'<td>{c.duty_percent():.2f} %</td>'
-            f'<td class="note">{usages.get(c.pulse_width_ns, "")}</td></tr>')
+            f'<tr><td><b>{w.pulse_width_ns:g}</b></td>'
+            f'<td><b>{w.cutoff_khz:g}</b></td><td>{w.max_khz():g}</td>'
+            f'<td>{float(f"{energie:.2g}"):g} µJ</td>'
+            f'<td class="note">{usages.get(w.pulse_width_ns, "")}</td></tr>')
     lignes.append('</table>')
     lignes.append(
-        '<p class="note">Relevée sur la machine : la table est dans le '
-        'firmware de la source, que la GUI JPT interroge en RS-232 au '
-        'démarrage. Aucun fichier livré ne la porte.</p>')
-    lignes.append(
-        '<h2>La table est nominale, pas impérative</h2>'
-        '<p>Le magasin de la machine — 72 outils qui <b>ont gravé</b> — '
-        'dépasse régulièrement ces plafonds :</p>'
-        '<table><tr><th>&tau; (ns)</th><th>table</th><th>magasin</th>'
-        '<th>rapport</th></tr>')
-    from . import advice as _a
-    for c in table:
-        vu = _a.observed_max(c.pulse_width_ns)
-        if vu is None or vu <= c.frequency_khz:
-            continue
+        f'<p class="note">Source : {_escape(couples.MANUAL)}, modèle '
+        f'30 W. À partir de {couples.LONG_PULSE_NS} ns, la source bride la '
+        f'fréquence à {couples.LONG_PULSE_MAX_KHZ:g} kHz pour se protéger. '
+        f'L\'énergie par tir est calculée à pleine puissance.</p>')
+
+    ecarts = couples.magazine_issues()
+    if ecarts:
         lignes.append(
-            f'<tr><td>{c.pulse_width_ns:g}</td>'
-            f'<td>{c.frequency_khz:g}</td><td><b>{vu:g}</b></td>'
-            f'<td>&times;{vu / c.frequency_khz:.1f}</td></tr>')
-    lignes.append('</table>')
-    lignes.append(
-        '<p>Les dépassements modérés ont tous un rapport cyclique sain : '
-        'la table est donc vraisemblablement la liste des formes d\'onde '
-        'avec leur <b>fréquence nominale</b>, et non un plafond dur.</p>'
-        '<p>C\'est pourquoi l\'audit ne <span class="refuse">refuse</span> '
-        'que ce qui est hors de portée physique — au-delà de 500 ns, de '
-        '200 m/min, ou de 5 % de rapport cyclique — et se contente d\'une '
-        '<span class="reserve">réserve</span> pour ce qui sort de la table '
-        'sans sortir de la machine. Refuser sur la seule table serait '
-        'crier au loup.</p>')
+            '<h2>Les outils du magasin à regarder de près</h2>'
+            '<p>Ceux-là ne donnent pas ce que leurs valeurs annoncent. Ils '
+            'ont pu graver, et donner satisfaction — mais autrement que '
+            'prévu, et baisser leur fréquence ou monter leur puissance n\'y '
+            'fera pas ce qu\'on attend.</p>'
+            '<table><tr><th>Outil</th><th>Couple</th>'
+            '<th>Ce que fait la source</th></tr>')
+        for outil, couple, niveau, phrase in ecarts:
+            classe = 'refuse' if niveau == 'alarm' else 'reserve'
+            lignes.append(
+                f'<tr><td>{_escape(outil)}</td>'
+                f'<td><code>{couple.key()}</code></td>'
+                f'<td class="{classe}">{_escape(phrase)}</td></tr>')
+        lignes.append('</table>')
 
     atelier = couples.workshop()
     if atelier:
@@ -440,25 +445,48 @@ def formats_html() -> str:
     return chr(10).join(lignes)
 
 
-class Guide(QDialog):
-    """Le guide des paramètres, ouvert par le bouton **?**."""
+def plugin_pages() -> list[tuple[str, str]]:
+    """Les pages des plugins, `(titre, html)`, style du thème compris.
 
-    def __init__(self, parent=None) -> None:
+    Une page en erreur ne prive pas du guide : elle dit son erreur.
+    """
+    from .plugins import REGISTRY
+    pages = []
+    for titre, contenu in REGISTRY.guides:
+        try:
+            corps = contenu() if callable(contenu) else contenu
+        except Exception as exc:                       # noqa: BLE001
+            corps = f'<p class="refuse">Page illisible : {_escape(exc)}</p>'
+        pages.append((titre, style() + str(corps)))
+    return pages
+
+
+class Guide(QDialog):
+    """Le guide des paramètres, ouvert par le bouton **?**.
+
+    `page` — le titre de la page montrée d'abord : le menu Aide ouvre
+    ainsi directement celle d'un plugin.
+    """
+
+    def __init__(self, parent=None, page: str = '') -> None:
         super().__init__(parent)
         self.setWindowTitle('Guide des paramètres laser')
         self.setMinimumSize(760, 560)
 
         dehors = QVBoxLayout(self)
         self.w_tabs = QTabWidget()
-        for titre, contenu in (('Physique', physics_html()),
+        for titre, contenu in [('Physique', physics_html()),
                                ('La source', source_html()),
                                ('Remplissage et oscillation',
                                 strategy_html()),
-                               ('Formats de fichier', formats_html())):
+                               ('Formats de fichier', formats_html()),
+                               *plugin_pages()]:
             vue = QTextBrowser()
             vue.setOpenExternalLinks(False)
             vue.setHtml(contenu)
             self.w_tabs.addTab(vue, titre)
+            if titre == page:
+                self.w_tabs.setCurrentWidget(vue)
         dehors.addWidget(self.w_tabs, 1)
 
         boutons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)

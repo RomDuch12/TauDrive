@@ -23,7 +23,7 @@ Les champs d'ici corrigent l'ensemble :
 from __future__ import annotations
 
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtCore import QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QDoubleSpinBox,
                                QHBoxLayout, QLabel, QPlainTextEdit,
                                QSizePolicy, QSpinBox, QWidget)
@@ -55,6 +55,19 @@ class _NoWheelMixin:
         self.setFocusPolicy(Qt.StrongFocus)
         self.setButtonSymbols(QAbstractSpinBox.NoButtons)
         self.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+    def event(self, event) -> bool:
+        """Une **lettre** tapée dans un champ de nombre n'y ferait rien :
+        elle est laissée aux raccourcis de la fenêtre — Q groupe, S
+        dégroupe. Un nombre en cours de frappe, lui, va jusqu'au bout,
+        unité comprise (« 100 ns »)."""
+        if (event.type() == QEvent.ShortcutOverride
+                and event.modifiers() == Qt.NoModifier
+                and event.text().isalpha()
+                and not self.lineEdit().isModified()):
+            event.ignore()
+            return True
+        return super().event(event)
 
     def focusInEvent(self, event) -> None:
         super().focusInEvent(event)
@@ -127,6 +140,10 @@ class _Decimal(_NoWheelMixin, QDoubleSpinBox):
         return text.replace('.', separator)
 
     def valueFromText(self, text: str) -> float:
+        # le texte montré est abrégé : le relire tel quel — Entrée, sans
+        # avoir rien tapé — arrondissait une profondeur de 4,673 µm à 4,7
+        if text == self.textFromValue(self.value()):
+            return self.value()
         return super().valueFromText(self._normalise(text))
 
     def validate(self, text: str, position: int):
@@ -193,6 +210,10 @@ class _Field(QWidget):
 
     def setRange(self, lo, hi) -> None:
         self._spin.setRange(lo, hi)
+
+    def decimals(self) -> int:
+        return self._spin.decimals() if hasattr(self._spin, 'decimals') \
+            else 0
 
     def setDecimals(self, n: int) -> None:
         if hasattr(self._spin, 'setDecimals'):

@@ -1180,8 +1180,8 @@ def main() -> int:
                    (model.default_recipe().name, model.default_recipe().tool_number,
                     model.default_recipe().speed_mm_min), ('Process', 1, 40000.0)))
     r.append(check('aucun couple d\'atelier au cœur', couples.workshop(), []))
-    r.append(check('couples constructeur gardés (13 formes d\'onde)',
-                   len(couples.factory()), 13))
+    r.append(check('couples constructeur gardés (16 formes d\'onde)',
+                   len(couples.factory()), 16))
     from engrave import gabarits
     r.append(check('gabarit livré : l\'exemple du cœur',
                    (gabarits.livre()['donnee'], gabarits.livre()['entraxe_mm']),

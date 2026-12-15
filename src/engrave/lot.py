@@ -94,7 +94,8 @@ def measure(shapes: list[Shape], document: Document) -> tuple[float, float]:
     if not vivantes or len(vivantes) > MEASURE_LIMIT:
         return 0.0, 0.0
     part = Document(shapes=list(vivantes), field_w=document.field_w,
-                    field_h=document.field_h, name=document.name)
+                    field_h=document.field_h, name=document.name,
+                    strategy=document.strategy)
     try:
         passes = build_passes(part)
     except Exception:

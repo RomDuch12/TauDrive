@@ -23,6 +23,7 @@ sien ; mais on le voit avant, et on décoche.
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import json
 import pathlib
@@ -64,9 +65,15 @@ def _entete() -> dict:
 
 def _ecrire(path, contenu: dict, suffixe: str) -> pathlib.Path:
     cible = pathlib.Path(path)
-    if not str(cible).lower().endswith(suffixe):
-        cible = cible.with_name(cible.name + suffixe) if not cible.suffix \
-            else cible.with_suffix('').with_name(cible.stem + suffixe)
+    if not cible.name.lower().endswith(suffixe):
+        # seul un suffixe que le sélecteur a pu poser se remplace : dans
+        # « Laiton 1.5 », « .5 » est une partie du nom
+        nom = cible.name
+        for pose in (suffixe.rpartition('.')[0], '.json'):
+            if nom.lower().endswith(pose):
+                nom = nom[:-len(pose)]
+                break
+        cible = cible.with_name(nom + suffixe)
     try:
         cible.parent.mkdir(parents=True, exist_ok=True)
         cible.write_text(json.dumps(contenu, indent=2, ensure_ascii=False),
@@ -79,7 +86,10 @@ def _ecrire(path, contenu: dict, suffixe: str) -> pathlib.Path:
 def _lire(path, cle: str, quoi: str) -> tuple[list[dict], dict]:
     """Les entrées sous `cle`, et l'en-tête. Refuse ce qui n'est pas ça."""
     try:
-        brut = json.loads(pathlib.Path(path).read_text(encoding='utf-8'))
+        # `utf-8-sig` : le Bloc-notes et PowerShell posent une marque en
+        # tête, qui n'est pas du JSON
+        brut = json.loads(
+            pathlib.Path(path).read_text(encoding='utf-8-sig'))
     except OSError as exc:
         raise EchangeError(f'lecture impossible : {exc}') from None
     except ValueError as exc:
@@ -113,10 +123,22 @@ def ecrire_process(path, recipes) -> pathlib.Path:
 
 
 def lire_process(path) -> tuple[list, dict]:
-    """Les process d'un fichier d'échange, et son en-tête."""
+    """Les process d'un fichier d'échange, et son en-tête.
+
+    Deux process du **même nom** dans le fichier sont gardées toutes les
+    deux, la seconde sous un nom libre : la bibliothèque n'en admet pas
+    deux pareils, et reprendre l'une aurait effacé l'autre en silence.
+    """
     from .model import recipe_from_dict
+    from .recipes import unique_name
     entrees, entete = _lire(path, 'recipes', 'des process')
-    return [recipe_from_dict(e) for e in entrees], entete
+    venues: list = []
+    for brute in entrees:
+        r = recipe_from_dict(brute)
+        nom = unique_name(r.name, venues)
+        venues.append(r if nom == r.name
+                      else dataclasses.replace(r, name=nom))
+    return venues, entete
 
 
 # --------------------------------------------------------------------------
@@ -138,7 +160,8 @@ def genre(path) -> str:
     """Ce qu'un fichier JSON contient : `process`, `codes`, `montages`,
     ou `''` si ce n'est rien de connu — sans lever."""
     try:
-        brut = json.loads(pathlib.Path(path).read_text(encoding='utf-8'))
+        brut = json.loads(
+            pathlib.Path(path).read_text(encoding='utf-8-sig'))
     except (OSError, ValueError):
         return ''
     if isinstance(brut, dict):

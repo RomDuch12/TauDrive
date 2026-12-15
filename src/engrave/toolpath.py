@@ -403,7 +403,8 @@ def code_extent(shape: Code, context: dict | None = None):
     return -half_w, -half_h, half_w, half_h
 
 
-def code_fill(shape: Code, context: dict | None = None) -> list[G.Polyline]:
+def code_fill(shape: Code, context: dict | None = None, *,
+              link: bool | None = None) -> list[G.Polyline]:
     """Remplissage d'un code, en balayage alterné.
 
     Un code n'est **lisible que plein**. Le remplissage est produit ici,
@@ -423,7 +424,12 @@ def code_fill(shape: Code, context: dict | None = None) -> list[G.Polyline]:
     Dans les deux cas le balayage se fait bande par bande en alternant le
     sens : le trajet à vide reste minime sans qu'aucun ordonnancement
     n'ait à intervenir.
+
+    `link` remplace, s'il est donné, le « Enchaîner les tracés » de la
+    process : la gravure ligne par ligne veut des rangées détachées.
     """
+    if link is None:
+        link = getattr(shape.recipe, 'link_paths', False)
     matrix = code_matrix(shape, context)
     if not matrix:
         return []
@@ -436,7 +442,7 @@ def code_fill(shape: Code, context: dict | None = None) -> list[G.Polyline]:
     half_w, half_h = cols * mx / 2, rows * my / 2
 
     if shape.frame in ('rect', 'circle'):
-        return _code_fill_negative(shape, matrix, mx, my, step)
+        return _code_fill_negative(shape, matrix, mx, my, step, link)
 
     out: list[G.Polyline] = []
     for y, start, length in barcode.runs(matrix):
@@ -452,7 +458,7 @@ def code_fill(shape: Code, context: dict | None = None) -> list[G.Polyline]:
             yy = bottom + my * (i + 0.5) / count
             out.append([(x2, yy), (x1, yy)] if flip else [(x1, yy), (x2, yy)])
             flip = not flip
-    if getattr(shape.recipe, 'link_paths', False):
+    if link:
         # Un module sombre est dans la zone ; le reste n'y est pas. Les
         # liens restent donc sur les arêtes des modules : une rangée de
         # modules contigus se grave d'un trait, un module isolé aussi.
@@ -549,7 +555,7 @@ def _refus_code(refus: list[tuple[str, str]],
 
 
 def _code_fill_negative(shape: Code, matrix, mx: float, my: float,
-                        step: float) -> list[G.Polyline]:
+                        step: float, link: bool) -> list[G.Polyline]:
     """Creuse le fond du cadre en épargnant les modules sombres.
 
     Le calcul est fait ligne à ligne plutôt que par la règle pair-impair
@@ -631,7 +637,7 @@ def _code_fill_negative(shape: Code, matrix, mx: float, my: float,
                 continue
             out.append([(b, yy), (a, yy)] if flip else [(a, yy), (b, yy)])
             flip = not flip
-    if getattr(shape.recipe, 'link_paths', False):
+    if link:
         # en négatif, la zone est le fond du cadre **moins** les modules
         def fond(x: float, y: float) -> bool:
             if circle:
@@ -1398,11 +1404,7 @@ def thicken(polylines: list[G.Polyline], width: float,
     # chacun poserait en plus son propre jeu de passages parallèles
     polylines = dedupe(polylines)
 
-    def ferme(poly: G.Polyline) -> bool:
-        # au micron, comme `G.chain_open` qui les a joints : un contour de
-        # fragments DXF ne se referme qu'à l'arrondi du logiciel de dessin
-        return len(poly) > 3 and math.hypot(poly[0][0] - poly[-1][0],
-                                            poly[0][1] - poly[-1][1]) <= 1e-3
+    ferme = _est_ferme
 
     # d'un seul côté, les fragments qui se touchent sont d'abord joints
     # pour décaler : quatre LINE d'un DXF font un rectangle, qui a un
@@ -2474,6 +2476,7 @@ def geometry_key(shape: Shape, context: dict | None = None,
               r.hatch_angle_step_deg, r.hatch_cross, r.hatch_inset_mm,
               getattr(r, 'link_paths', False),
               getattr(r, 'fill_style', 'hatch'),
+              getattr(r, 'hatch_outline', True),
               r.wobble, r.wobble_amp_mm, r.wobble_pitch_mm,
               # Le plafond d'oscillation vaut pour toutes les passes de la
               # forme (`_couches`) : leur nombre décide si elle oscille ou
@@ -2982,7 +2985,8 @@ def unthickened_shapes(document: Document) -> list[Shape]:
 
 
 def fill_contours(shape: Shape, contours: list[G.Polyline],
-                  pass_index: int = 0) -> list[G.Polyline]:
+                  pass_index: int = 0,
+                  nappe: int | None = None) -> list[G.Polyline]:
     """Le remplissage d'une forme, retrait, croisement et rotation compris.
 
     Trois réglages viennent s'ajouter au pas et à l'angle :
@@ -2994,6 +2998,10 @@ def fill_contours(shape: Shape, contours: list[G.Polyline],
       une surface homogène en un seul passage ;
     * **rotation par passe** — sans elle, les creux du premier passage
       guident le second et le fond sort strié.
+
+    `nappe` — 0, ou 1 pour la croisée — ne rend que celle-là, en rangées
+    **détachées** : la gravure ligne par ligne les mêle à celles des autres
+    formes — voir `_en_rangees`.
     """
     r = shape.recipe
     if r.hatch_mm <= 0 or not contours:
@@ -3018,6 +3026,10 @@ def fill_contours(shape: Shape, contours: list[G.Polyline],
         # demi-spot qu'une case vide sur la pièce
         zone = rentre or contours
     angle = r.hatch_angle_deg + pass_index * r.hatch_angle_step_deg
+    if nappe is not None:
+        if nappe and not r.hatch_cross:
+            return []
+        return G.hatch(zone, r.hatch_mm, angle + 90.0 * nappe)
     # rangées enchaînées : un allumage par île plutôt qu'un par segment
     remplir = G.hatch_linked if getattr(r, 'link_paths', False) \
         else G.hatch
@@ -3030,8 +3042,12 @@ def fill_contours(shape: Shape, contours: list[G.Polyline],
 def _local_cached(shape: Shape, context: dict | None,
                   pass_index: int = 0,
                   zone: GroupZone | None = None,
-                  brut: bool = False) -> list[G.Polyline]:
+                  brut: bool = False, part: str = '') -> list[G.Polyline]:
     """Trajectoires locales d'une forme, mémorisées.
+
+    `part` n'en rend qu'une partie, pour la gravure ligne par ligne :
+    'contour', ou 'rangees' et 'rangees90' — les nappes du remplissage,
+    en rangées détachées.
 
     `brut` rend une entrée compacte telle quelle, sans la déplier : à qui
     la translate de toute façon, la déplier d'abord ferait deux passages
@@ -3042,6 +3058,8 @@ def _local_cached(shape: Shape, context: dict | None,
         # le remplissage dépend alors des autres membres du groupe : leur
         # part entre dans la clé — voir `group_zones`
         key = key + zone.signature()
+    if key is not None and part:
+        key = key + (part,)
     if key is not None:
         with _VERROU:
             hit = _CACHE.get(key)
@@ -3058,17 +3076,23 @@ def _local_cached(shape: Shape, context: dict | None,
                               else frozenset())
     if not contours:
         return []
-    polylines = _outline_of(shape, contours)
-    nb_contour = len(polylines)
+    nappe = {'rangees': 0, 'rangees90': 1}.get(part)
     if isinstance(shape, Code):
         # un code se remplit lui-même : le hachurage générique, à balayage
         # global, traverserait des centaines de rectangles et coûterait
         # cent fois plus cher pour un résultat identique
-        polylines += code_fill(shape, context)
+        remplissage = ([] if nappe == 1 else code_fill(
+            shape, context, link=None if nappe is None else False))
     else:
-        polylines += fill_contours(
+        remplissage = fill_contours(
             shape, contours if zone is None else zone.contours(contours),
-            pass_index)
+            pass_index, nappe)
+    # le contour d'abord : c'est ce que compte `_nb_contours`
+    polylines = ([] if nappe is not None
+                 else _outline_of(shape, contours, bool(remplissage)))
+    nb_contour = len(polylines)
+    if part != 'contour':
+        polylines += remplissage
     if shape.line_width_mm > 0:
         step = line_step(shape)
         # un code n'a pas de contour à lui : ses arêtes de modules, jointes,
@@ -3213,14 +3237,31 @@ def local_polylines(shape: Shape, context: dict | None = None,
     return out
 
 
-def _outline_of(shape: Shape, contours: list[G.Polyline]) -> list[G.Polyline]:
+def _outline_of(shape: Shape, contours: list[G.Polyline],
+                rempli: bool = True) -> list[G.Polyline]:
     """Les contours tels qu'ils seront gravés : fragments joints si la
-    process le demande — voir `Recipe.link_paths`."""
+    process le demande — voir `Recipe.link_paths` — et sans ceux qu'elle
+    ne veut pas graver — voir `Recipe.hatch_outline`.
+
+    `rempli` : la forme a un remplissage. Sans lui, le contour est tout ce
+    qu'il y a à graver, et il reste.
+    """
     if getattr(shape.recipe, 'link_paths', False):
         # les doublons exacts d'abord : une LINE recopiée, avalée par une
         # chaîne, échappait ensuite à `dedupe` et se gravait deux fois
-        return G.chain_open(dedupe(contours))
+        contours = G.chain_open(dedupe(contours))
+    if rempli and not getattr(shape.recipe, 'hatch_outline', True):
+        # un trait ouvert n'a pas de dedans : rien ne le remplacerait
+        return [c for c in contours if not _est_ferme(c)]
     return list(contours)
+
+
+def _est_ferme(poly: G.Polyline) -> bool:
+    """Vrai si le tracé revient à son point de départ, au micron — comme
+    dans `thicken` : un contour de fragments DXF ne se referme qu'à
+    l'arrondi du logiciel de dessin."""
+    return len(poly) > 3 and math.hypot(poly[0][0] - poly[-1][0],
+                                        poly[0][1] - poly[-1][1]) <= 1e-3
 
 
 def _nb_contours(shape: Shape, context: dict | None,
@@ -3247,13 +3288,16 @@ def _nb_contours(shape: Shape, context: dict | None,
 
 def shape_polylines(shape: Shape, context: dict | None = None,
                     pass_index: int = 0,
-                    zone: GroupZone | None = None) -> list[G.Polyline]:
+                    zone: GroupZone | None = None,
+                    part: str = '') -> list[G.Polyline]:
     """Contours placés d'une forme, hachurage compris.
 
     `zone` est la part de son groupe dans son remplissage : sans elle, la
-    forme est remplie pour elle seule — voir `group_zones`.
+    forme est remplie pour elle seule — voir `group_zones`. `part` : une
+    partie seulement — voir `_local_cached`.
     """
-    local = _local_cached(shape, context, pass_index, zone, brut=True)
+    local = _local_cached(shape, context, pass_index, zone, brut=True,
+                          part=part)
     if not local:
         return []
     dx, dy = shape.x, shape.y
@@ -3387,6 +3431,150 @@ def build_shape_pass(shape: Shape, *, optimize: bool = False,
                 source_name=shape.display_name())
 
 
+def _en_rangees(shape: Shape, context: dict | None, pass_index: int,
+                zone: GroupZone | None) -> tuple[list, list[G.Polyline]]:
+    """Une forme découpée pour la gravure ligne par ligne : ses nappes —
+    `(angle, écart, rangées)`, l'angle sur le plan de travail — et le
+    reste, gravé d'un bloc après elles.
+
+    Restent d'un bloc : un contour seul, les anneaux, qui n'ont pas de
+    rangées, et une oscillation, comptée sur la forme entière — voir
+    `wobble.MAX_POINTS`.
+    """
+    r = shape.recipe
+
+    def trajectoires(part: str = '') -> list[G.Polyline]:
+        return shape_polylines(shape, context, pass_index, zone, part=part)
+
+    code = isinstance(shape, Code)
+    if _oscille(r) or not (code or (
+            r.hatch_mm > 0 and getattr(r, 'fill_style', 'hatch') != 'rings')):
+        return [], trajectoires()
+    if code:
+        matrix = code_matrix(shape, context)
+        if not matrix:
+            return [], []
+        mx, my = code_modules(shape, matrix)
+        # l'écart réel de ses rangées — voir `code_fill`
+        ecart = my / max(2, int(round(my / _pas_du_code(shape, mx, my))))
+        angles = [0.0]
+    else:
+        ecart = r.hatch_mm
+        base = r.hatch_angle_deg + pass_index * r.hatch_angle_step_deg
+        angles = [base, base + 90.0] if r.hatch_cross else [base]
+    angles = [a + shape.rotation_deg for a in angles]
+
+    if shape.line_width_mm > 0 and (
+            code or getattr(shape, 'line_side', 'both') == 'both'):
+        # Épaissis ensemble, contour et remplissage sont aussi **rognés**
+        # l'un contre l'autre, pour ne rien graver deux fois : on ne les
+        # calcule pas à part, on trie le résultat. Est une rangée tout
+        # segment parallèle à une nappe.
+        nappes = [(a, min(ecart, line_step(shape)), []) for a in angles]
+        reste = []
+        for poly in trajectoires():
+            if len(poly) == 2:
+                (x0, y0), (x1, y1) = poly
+                sens = math.degrees(math.atan2(y1 - y0, x1 - x0))
+                nappe = next((n for n in nappes if abs(
+                    (sens - n[0] + 90.0) % 180.0 - 90.0) < 0.01), None)
+                if nappe is not None:
+                    nappe[2].append(poly)
+                    continue
+            reste.append(poly)
+        return nappes, reste
+    return ([(a, ecart, trajectoires(part))
+             for a, part in zip(angles, ('rangees', 'rangees90'))],
+            trajectoires('contour'))
+
+
+def _balaye(nappes: list[tuple[float, float, list[G.Polyline]]]
+            ) -> list[G.Polyline]:
+    """Les rangées de plusieurs formes, **balayées ensemble** : ligne après
+    ligne, d'un bout à l'autre du travail, en alternant le sens.
+
+    Ce sont les rangées que chaque forme graverait seule, aux mêmes places
+    — seul leur ordre change. Celles qui n'ont pas la même direction
+    (nappe croisée, forme tournée) se gravent l'une après l'autre : une
+    ligne ne peut en suivre qu'une.
+    """
+    par_angle: dict[float, list] = {}
+    pas: dict[float, float] = {}
+    for angle, ecart, tracees in nappes:
+        if tracees:
+            # 0 et 180° sont la même direction
+            cle = round(angle % 180.0, 4) % 180.0
+            par_angle.setdefault(cle, []).extend(tracees)
+            pas[cle] = min(pas.get(cle, ecart), ecart)
+
+    sortie: list[G.Polyline] = []
+    for angle, tracees in par_angle.items():
+        c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        hauteur = max(pas[angle], 1e-3)
+        lignes: dict[int, list] = {}
+        for poly in tracees:
+            u0 = poly[0][0] * c + poly[0][1] * s
+            u1 = poly[-1][0] * c + poly[-1][1] * s
+            v = ((poly[0][1] + poly[-1][1]) * c
+                 - (poly[0][0] + poly[-1][0]) * s) / 2
+            if u1 < u0:
+                poly, u0, u1 = poly[::-1], u1, u0
+            # un millième de pas de jeu : deux formes alignées ont leurs
+            # rangées à la même hauteur, à l'arrondi près
+            lignes.setdefault(math.floor(v / hauteur + 1e-3),
+                              []).append((u0, v, u1, poly))
+        for rang, cle in enumerate(sorted(lignes)):
+            ligne = sorted(lignes[cle], key=lambda e: e[:3])
+            if rang % 2:
+                sortie.extend(e[3][::-1] for e in reversed(ligne))
+            else:
+                sortie.extend(e[3] for e in ligne)
+    return sortie
+
+
+def _passes_par_rangees(shapes: list[Shape], zones: dict[str, GroupZone],
+                        context: dict | None, optimize: bool,
+                        time_budget_s: float) -> list[Pass]:
+    """Les passes d'un travail gravé **ligne par ligne** — voir
+    `build_passes`. Une process après l'autre : elles n'ont ni la même
+    vitesse ni le même outil."""
+    par_process: dict[Recipe, list[Shape]] = {}
+    for shape in shapes:
+        par_process.setdefault(shape.recipe, []).append(shape)
+    budget = time_budget_s / max(1, len(par_process))
+
+    passes: list[Pass] = []
+    cursor = (0.0, 0.0)
+    for recipe, membres in par_process.items():
+        traces: list[G.Polyline] = []
+        couches = _couches(recipe)
+        for i in range(max(1, recipe.passes)):
+            if i < couches:
+                # les contours et les formes d'un bloc, après les rangées :
+                # ils nettoient le bord que le balayage a laissé
+                decoupe = [_en_rangees(s, context, i, zones.get(s.id))
+                           for s in membres]
+                rangees = _balaye([n for nappes, _ in decoupe
+                                   for n in nappes])
+                reste = [t for _, bloc in decoupe for t in bloc]
+                if optimize and reste:
+                    fin = Pass(recipe, rangees).end_point(cursor)
+                    reste = ordering.optimize(reste, start=fin,
+                                              time_budget_s=budget / couches)
+                traces = rangees + reste
+            if not traces:
+                break
+            seule = membres[0] if len(membres) == 1 else None
+            passes.append(Pass(
+                recipe=recipe, polylines=traces,
+                source_id=seule.id if seule else '',
+                source_name=(seule.display_name() if seule
+                             else f'{recipe.name} (ligne par ligne)'),
+                index=i, z_mm=recipe.depth_of(i) + 0.0))
+            cursor = passes[-1].end_point(cursor)
+    return passes
+
+
 def build_passes(document: Document, *, optimize: bool = False,
                  group_by_recipe: bool = False,
                  time_budget_s: float = 0.3,
@@ -3404,6 +3592,12 @@ def build_passes(document: Document, *, optimize: bool = False,
 
     Une recette demandant plusieurs passages produit autant de passes.
 
+    Un document en stratégie **'rows'** (`Document.strategy`) est balayé
+    ligne par ligne : toutes les formes d'une même process ensemble,
+    rangée après rangée, puis leurs contours. Les traits gravés sont les
+    mêmes, dans un autre ordre ; `group_by_recipe` n'y change rien, le
+    regroupement en fait partie, et `optimize` n'y touche qu'aux contours.
+
     `time_budget_s` est un budget **total** partagé entre les passes, pas
     un budget par passe : sans cela le temps de calcul serait proportionnel
     au nombre de formes, ce qui devient vite intenable sur une série.
@@ -3413,6 +3607,9 @@ def build_passes(document: Document, *, optimize: bool = False,
     shapes = [s for s in document.shapes if s.visible]
     # le remplissage d'un groupe alterne d'un membre à l'autre
     zones = group_zones(shapes, context)
+    if getattr(document, 'strategy', 'shapes') == 'rows':
+        return _passes_par_rangees(shapes, zones, context, optimize,
+                                   time_budget_s)
 
     base: list[Pass] = []
     cursor = (0.0, 0.0)

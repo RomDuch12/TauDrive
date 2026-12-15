@@ -11,9 +11,10 @@ import json
 import math
 from typing import Any
 
-from .model import (CODE_KINDS, ILLISIBLE, LONGUEUR_MAX_MM, Circle, Code,
-                    Document, Path, Rect, Recipe, Shape, Text, _conformes,
-                    _new_id, note_repair, recipe_from_dict, value_like)
+from .model import (CODE_KINDS, ILLISIBLE, LONGUEUR_MAX_MM, STRATEGIES,
+                    Circle, Code, Document, Path, Rect, Recipe, Shape, Text,
+                    _conformes, _new_id, note_repair, recipe_from_dict,
+                    recipe_to_dict, value_like)
 
 FORMAT_VERSION = 1
 
@@ -55,7 +56,7 @@ def shape_to_dict(shape: Shape) -> dict[str, Any]:
         # champ `kind` — la symbologie — qui écrasait celui-ci
         'type': _shape_kind(shape),
         **{k: v for k, v in champs.items() if k != 'recipe'},
-        'recipe': dataclasses.asdict(shape.recipe),
+        'recipe': recipe_to_dict(shape.recipe),
     }
 
 
@@ -211,8 +212,12 @@ def document_to_dict(document: Document) -> dict[str, Any]:
         # La process du moment, pour que rouvrir le travail la retrouve.
         # Une version antérieure ignore la clé : elle ne lit que les
         # champs qu'elle connaît.
-        'last_recipe': (dataclasses.asdict(document.last_recipe)
+        'last_recipe': (recipe_to_dict(document.last_recipe)
                         if document.last_recipe is not None else None),
+        # absente quand c'est la stratégie d'origine : un fichier qui n'en
+        # use pas est le même qu'avant
+        **({'strategy': document.strategy}
+           if document.strategy != 'shapes' else {}),
         'shapes': [shape_to_dict(s) for s in document.shapes],
     }
 
@@ -254,6 +259,11 @@ def document_from_dict(data: dict[str, Any],
         serial_start=nombre('serial_start', 1, entier=True),
         serial_step=nombre('serial_step', 1, entier=True),
     )
+    strategie = data.get('strategy', 'shapes')
+    if strategie in [cle for cle, _, _ in STRATEGIES]:
+        document.strategy = strategie
+    else:
+        note_repair(report, f'document : strategy = {strategie!r:.40}')
     reglages = data.get('coupon')
     if isinstance(reglages, dict):
         document.coupon = dict(reglages)

@@ -42,13 +42,14 @@ import time
 
 from PySide6.QtCore import QEventLoop, QObject, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout,
-                               QInputDialog, QLabel, QMessageBox,
+from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox,
+                               QFileDialog, QFormLayout, QHBoxLayout,
+                               QInputDialog, QLabel, QLineEdit, QMessageBox,
                                QProgressDialog, QPushButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import drawings, icons, session, sketch, theme, thumbs
-from . import theme
+from .widgets import Combo
 
 #: Points au-delà desquels l'aperçu décime le tracé.
 #:
@@ -472,6 +473,68 @@ class LibraryTree(QTreeWidget):
             self.activated_entry.emit(entree)
 
 
+class RangerDialog(QDialog):
+    """Sous quel nom, et dans quel rayon, ranger la sélection."""
+
+    def __init__(self, parent, combien: int, nom: str,
+                 rayon: str = '') -> None:
+        super().__init__(parent)
+        self.setWindowTitle('Ajouter à la bibliothèque')
+        self.setMinimumWidth(380)
+        dehors = QVBoxLayout(self)
+        texte = QLabel(
+            f'<b>{combien} forme{"s" if combien > 1 else ""}</b>, avec '
+            f'{"leurs" if combien > 1 else "sa"} process — le dessin, lui, '
+            f'ne change pas.')
+        texte.setWordWrap(True)
+        dehors.addWidget(texte)
+        f = QFormLayout()
+        self.w_nom = QLineEdit(nom)
+        self.w_rayon = Combo()
+        self.w_rayon.setEditable(True)
+        self.w_rayon.addItem('')
+        self.w_rayon.addItems(drawings.folders())
+        self.w_rayon.setCurrentText(rayon)
+        self.w_rayon.lineEdit().setPlaceholderText(
+            'à la racine — ou un nouveau : Clients/Exemple')
+        f.addRow('Nom', self.w_nom)
+        f.addRow('Rayon', self.w_rayon)
+        dehors.addLayout(f)
+        self.w_note = QLabel('')
+        self.w_note.setWordWrap(True)
+        self.w_note.setStyleSheet(theme.css('text_dim', 11))
+        dehors.addWidget(self.w_note)
+        self.boutons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel)
+        self.boutons.button(QDialogButtonBox.StandardButton.Ok).setText(
+            'Ajouter')
+        self.boutons.accepted.connect(self.accept)
+        self.boutons.rejected.connect(self.reject)
+        dehors.addWidget(self.boutons)
+        self._pris = {e.key().lower() for e in drawings.entries()
+                      if e.suffix() == '.taudrive' and not e.delivered}
+        self.w_nom.textChanged.connect(self._dire)
+        self.w_rayon.currentTextChanged.connect(self._dire)
+        self.w_nom.selectAll()
+        self._dire()
+
+    def choix(self) -> tuple[str, str]:
+        return (drawings._clean(self.w_nom.text()),
+                drawings.clean_folder(self.w_rayon.currentText()))
+
+    def _dire(self, *_) -> None:
+        nom, rayon = self.choix()
+        self.boutons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(
+            bool(nom))
+        clef = f'{rayon}/{nom}' if rayon else nom
+        self.w_note.setText(
+            'Donnez un nom au dessin.' if not nom else
+            f'« {nom} » existe déjà dans ce rayon : le nouveau sera '
+            f'numéroté, l\'ancien reste.' if clef.lower() in self._pris
+            else f'Dans {drawings.user_dir()}')
+
+
 class DrawingLibrary(QWidget):
     """Bibliothèque de dessins : aperçu en colonne 2, arbre en colonne 3.
 
@@ -482,6 +545,7 @@ class DrawingLibrary(QWidget):
 
     chosen_entry = Signal(object)           # poser ce dessin
     done = Signal()                         # revenir au plan de travail
+    selection_asked = Signal()              # ranger la sélection du plan
 
     def __init__(self, parent=None, recipe=None) -> None:
         super().__init__(parent)
@@ -516,6 +580,9 @@ class DrawingLibrary(QWidget):
                 ('Ajouter…', self._add,
                  'Range une copie d\'un fichier DXF ou TauDrive dans la '
                  'bibliothèque du poste'),
+                ('Ajouter la sélection…', self._add_selection,
+                 'Range dans la bibliothèque du poste les formes '
+                 'sélectionnées sur le plan de travail, avec leurs process'),
                 ('Renommer…', self._rename, 'Renomme un dessin du poste'),
                 ('Supprimer', self._remove, 'Efface un dessin du poste'),
                 ('Nouveau rayon…', self._new_shelf,
@@ -778,12 +845,18 @@ class DrawingLibrary(QWidget):
         import copy as _copy
 
         from .model import _new_id
-        neuves = []
+        neuves, liens = [], {}
         for forme in self._full[1]:
             fraiche = _copy.deepcopy(forme)
-            fraiche.id = _new_id()
+            fraiche.id = liens[forme.id] = _new_id()
             fraiche.group = ''
             neuves.append(fraiche)
+        # le texte lisible d'une plaque suit **son** code, celui qu'on
+        # vient de poser : le lien gardait l'identifiant du fichier, et
+        # retaper la donnée du code laissait l'ancien texte dessous
+        for fraiche in neuves:
+            if getattr(fraiche, 'follows', ''):
+                fraiche.follows = liens.get(fraiche.follows, '')
         return neuves
 
     def _add(self) -> None:
@@ -807,13 +880,22 @@ class DrawingLibrary(QWidget):
             return
         session.remember_file('dxf', chemin)
         self.reload()
-        self._select_key(entry.key())
+        self.select_path(entry.path)
 
-    def _select_key(self, clef: str) -> None:
-        for entree in drawings.entries():
-            if entree.key() == clef:
-                self.tree.fill(drawings.entries())
-                break
+    def _add_selection(self) -> None:
+        self.selection_asked.emit()
+
+    def select_path(self, chemin) -> bool:
+        """Désigne dans l'arbre le dessin rangé à ce chemin."""
+        def cherche(noeud) -> bool:
+            entree = noeud.data(0, Qt.UserRole)
+            if entree is not None and entree.path == chemin:
+                self.tree.setCurrentItem(noeud)
+                return True
+            return any(cherche(noeud.child(i))
+                       for i in range(noeud.childCount()))
+        return any(cherche(self.tree.topLevelItem(i))
+                   for i in range(self.tree.topLevelItemCount()))
 
     def _rename(self) -> None:
         entry = self.current()

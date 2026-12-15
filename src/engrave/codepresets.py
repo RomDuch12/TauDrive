@@ -352,8 +352,8 @@ class CodePresetManager(QDialog):
         depart = pathlib.Path(session.start_folder('reglages'))
         chemin, _ = QFileDialog.getSaveFileName(
             self, 'Exporter les préréglages de code',
-            str(depart / f'codes {echange.poste()}'
-                + echange.SUFFIX_CODES),
+            str(depart / (f'codes {echange.poste()}'.strip()
+                          + echange.SUFFIX_CODES)),
             echange.FILTRE_CODES)
         if not chemin:
             return

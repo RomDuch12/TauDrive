@@ -101,10 +101,11 @@ seule porte vers le cœur ; ce qu'il déclare, le cœur le consulte :
 | `add_couples(…)` | couples d'atelier nommés, mode expert | `couples.workshop()` |
 | `set_drawings_dir(dossier)` | dessins livrés | `drawings.delivered_dir()` |
 | `set_montage(gabarit)` | gabarit du montage en service | `gabarits.livre()` |
+| `add_guide(titre, page)` | page du guide des paramètres, et son entrée du menu *?* | `guide.plugin_pages()` |
 | `set_machine(nom)`, `add_about(ligne)` | *? ▸ À propos* | `app.machine_label()` |
 | `add_autotest(nom, fn)` | contrôles de l'autotest, grappe `plugins` | `TauDrive.exe --autotest plugins` |
 
-Les **couples constructeur** de la source (`couples.FACTORY`, treize
+Les **couples constructeur** de la source (`couples.FACTORY`, seize
 formes d'onde) sont des limites de la source, pas des données d'atelier :
 ils restent au cœur.
 

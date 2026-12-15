@@ -9,8 +9,8 @@ Ce module fait deux choses.
 
 1. Il porte une **table de recommandations** par matière et par rendu.
 2. Il les **audite** contre ce que la machine sait réellement faire :
-   la table des formes d'onde de sa source, sa vitesse maximale, son
-   diamètre de spot. Chaque recommandation sort avec un verdict, et
+   les formes d'onde de sa source, sa vitesse maximale, son diamètre de
+   spot. Chaque recommandation sort avec un verdict, et
    celles qui ne passent pas sont **montrées barrées, pas cachées** —
    savoir qu'un réglage est hors d'atteinte vaut mieux que de le
    chercher.
@@ -75,9 +75,6 @@ class Advice:
         pas = self.pitch_mm()
         return SPOT_MM / pas if pas > 0 else 0.0
 
-    def duty_percent(self) -> float:
-        return self.pulse_width_ns * 1e-9 * self.frequency_khz * 1e3 * 100.0
-
     def label(self) -> str:
         return f'{self.material} — {self.goal}'
 
@@ -90,8 +87,9 @@ class Verdict:
     """Ce que l'audit d'une recommandation a trouvé."""
     advice: Advice
     level: str = TENU
-    #: Fréquence maximale admise pour cette durée d'impulsion, ou None si
-    #: la durée n'est pas une forme d'onde de la source.
+    #: Plage utile de la forme d'onde retenue, en kHz : sa coupure, et sa
+    #: fréquence maximale. `None` au-delà de la plus longue.
+    f_min_khz: float | None = None
     f_max_khz: float | None = None
     notes: list[str] = field(default_factory=list)
 
@@ -102,51 +100,10 @@ class Verdict:
 #: Durée d'impulsion la plus longue que la source produise, en ns.
 TAU_MAX_NS = 500
 
-#: Rapport cyclique au-delà duquel la source ne tient plus sa puissance
-#: de crête. C'est une limite de physique, pas de table.
-DUTY_MAX = 5.0
-
-
-def max_frequency(pulse_ns: float) -> tuple[float | None, int | None]:
-    """Fréquence de la table constructeur pour cette durée d'impulsion.
-
-    Rend `(f_table, tau_reference)`, la référence étant la forme d'onde
-    **la plus proche** — la source n'en connaît que treize, et une durée
-    intermédiaire n'existe pas.
-
-    Rend `(None, None)` au-delà de la plus longue forme d'onde.
-    """
-    table = sorted(couples.factory(), key=lambda c: c.pulse_width_ns)
-    if not table or pulse_ns > TAU_MAX_NS + 1e-9:
-        return None, None
-    proche = min(table, key=lambda c: abs(c.pulse_width_ns - pulse_ns))
-    return proche.frequency_khz, proche.pulse_width_ns
-
-
-_OBSERVED: dict[int, float] | None = None
-
-
-def observed_max(pulse_ns: float) -> float | None:
-    """Fréquence la plus haute que le **magasin** porte à cette durée.
-
-    C'est la contre-épreuve indispensable de la table constructeur : les
-    72 outils de `dbpunte.mag` ont gravé, et plusieurs tournent bien
-    au-dessus du plafond annoncé — 30 ns y va jusqu'à 450 kHz là où la
-    table s'arrête à 135. Voir §2 de `parametres-laser.md`.
-
-    Rend `None` si aucun outil n'emploie cette durée.
-    """
-    global _OBSERVED
-    if _OBSERVED is None:
-        vus: dict[int, float] = {}
-        for c in couples.from_magazine():
-            tau = int(c.pulse_width_ns)
-            vus[tau] = max(vus.get(tau, 0.0), c.frequency_khz)
-        _OBSERVED = vus
-    if not _OBSERVED:
-        return None
-    tau = min(_OBSERVED, key=lambda t: abs(t - pulse_ns))
-    return _OBSERVED[tau] if abs(tau - pulse_ns) <= 6 else None
+#: Part de puissance en deçà de laquelle une fréquence sous la coupure
+#: mérite une réserve. À 35 kHz pour une coupure de 37, la perte est de
+#: 5 % : rien qui se voie sur la pièce.
+SHARE_MIN = 0.9
 
 
 def audit(advice: Advice) -> Verdict:
@@ -154,40 +111,40 @@ def audit(advice: Advice) -> Verdict:
 
     **Deux degrés, et ils ne disent pas la même chose.**
 
-    *Refusé* est réservé à ce qui est hors de portée physique : une durée
-    d'impulsion que la source ne produit pas, une vitesse que les axes
-    n'atteignent pas, un rapport cyclique auquel la puissance de crête
-    s'effondre. Ce sont des murs.
+    *Refusé* est réservé à ce que la machine ne fera pas : une durée
+    d'impulsion que la source ne produit pas, une fréquence au-delà de
+    celle qu'elle tient, une vitesse que les axes n'atteignent pas.
 
-    *Réserve* couvre ce qui **sort de la table constructeur sans sortir
-    de la machine**. La contre-épreuve est le magasin : ses 72 outils ont
-    gravé, et plusieurs tournent bien au-dessus du plafond annoncé —
-    30 ns y va jusqu'à 450 kHz là où la table s'arrête à 135. La table
-    est donc vraisemblablement **nominale et non impérative**, et
-    refuser sur elle seule serait crier au loup.
+    *Réserve* couvre ce que la machine fera **autrement qu'annoncé** :
+    une fréquence sous la coupure de la forme d'onde, où la source baisse
+    sa puissance ; une durée qui n'est pas une de ses formes d'onde ; un
+    pas d'impulsion plus large que le spot.
+
+    Au-dessus de la coupure, il n'y a rien à redire : c'est la plage
+    normale. Voir `couples.WAVEFORMS`.
     """
     verdict = Verdict(advice=advice)
-    f_max, tau_ref = max_frequency(advice.pulse_width_ns)
-    verdict.f_max_khz = f_max
 
     def abaisser(niveau: str) -> None:
         rang = {TENU: 0, RESERVE: 1, REFUSE: 2}
         if rang[niveau] > rang[verdict.level]:
             verdict.level = niveau
 
-    if f_max is None:
+    if advice.pulse_width_ns > TAU_MAX_NS + 1e-9:
         verdict.level = REFUSE
         verdict.notes.append(
             f'Impulsion de {advice.pulse_width_ns:g} ns : au-delà des '
             f'{TAU_MAX_NS} ns de la source.')
         return verdict
 
-    if advice.duty_percent() > DUTY_MAX:
+    onde = couples.waveform(advice.pulse_width_ns)
+    verdict.f_min_khz, verdict.f_max_khz = onde.cutoff_khz, onde.max_khz()
+    tau_ref = onde.pulse_width_ns
+    if advice.frequency_khz > onde.max_khz() + 1e-9:
         abaisser(REFUSE)
         verdict.notes.append(
-            f'Rapport cyclique {advice.duty_percent():.1f} % : au-delà de '
-            f'{DUTY_MAX:g} %, la source ne tient pas sa puissance de '
-            f'crête. C\'est une limite de physique, pas de table.')
+            f'{advice.frequency_khz:g} kHz : à {tau_ref:g} ns, la source '
+            f's\'arrête à {onde.max_khz():g} kHz.')
 
     if advice.speed_mm_min() > V_MAX_MM_MIN + 1e-6:
         abaisser(REFUSE)
@@ -198,26 +155,19 @@ def audit(advice: Advice) -> Verdict:
     if tau_ref != advice.pulse_width_ns:
         abaisser(RESERVE)
         verdict.notes.append(
-            f'{advice.pulse_width_ns:g} ns n\'est pas une des treize '
-            f'formes d\'onde ; la plus proche est {tau_ref:g} ns.')
+            f'{advice.pulse_width_ns:g} ns n\'est pas une des '
+            f'{len(couples.WAVEFORMS)} formes d\'onde ; la plus proche est '
+            f'{tau_ref:g} ns.')
 
-    if advice.frequency_khz > f_max + 1e-9:
-        abaisser(RESERVE)
-        vu = observed_max(advice.pulse_width_ns)
-        if vu is not None and vu >= advice.frequency_khz - 1e-9:
-            verdict.notes.append(
-                f'{advice.frequency_khz:g} kHz dépasse les {f_max:g} kHz '
-                f'que la table donne à {tau_ref:g} ns — mais le magasin de '
-                f'la machine y monte jusqu\'à {vu:g} kHz. La table est '
-                f'donc nominale, et non impérative : à essayer sur chute.')
-        else:
-            plafond = (f', et le magasin ne dépasse pas {vu:g} kHz'
-                       if vu else '')
-            verdict.notes.append(
-                f'{advice.frequency_khz:g} kHz dépasse les {f_max:g} kHz '
-                f'de la forme d\'onde {tau_ref:g} ns{plafond}. À cette '
-                f'fréquence, la table demande '
-                f'{_shortest_for(advice.frequency_khz)}.')
+    part = couples.power_share(advice.frequency_khz, advice.pulse_width_ns)
+    if part < 0.995:
+        if part < SHARE_MIN:
+            abaisser(RESERVE)
+        verdict.notes.append(
+            f'{advice.frequency_khz:g} kHz est sous la coupure de la forme '
+            f'd\'onde {tau_ref:g} ns ({onde.cutoff_khz:g} kHz) : la source '
+            f'ne donnera que {part * 100:.0f} % de la puissance réglée, '
+            f'sans plus d\'énergie par tir.')
 
     recouvrement = advice.overlap()
     if recouvrement and recouvrement < OVERLAP_MIN:
@@ -237,15 +187,6 @@ def audit(advice: Advice) -> Verdict:
     return verdict
 
 
-def _shortest_for(f_khz: float) -> str:
-    """La forme d'onde la plus longue qui tienne cette fréquence."""
-    tenables = [c for c in couples.factory() if c.frequency_khz >= f_khz]
-    if not tenables:
-        return 'aucune forme d\'onde de la source'
-    meilleur = max(tenables, key=lambda c: c.pulse_width_ns)
-    return f'{meilleur.pulse_width_ns:g} ns au plus'
-
-
 #: Recommandations soumises à l'audit.
 #:
 #: Elles viennent d'un assistant conversationnel interrogé sur les
@@ -261,9 +202,9 @@ def _shortest_for(f_khz: float) -> str:
 #: * **impulsion longue** (200 à 500 ns) — l'énergie s'accumule : c'est
 #:   ainsi qu'on creuse ou qu'on fait fondre.
 #:
-#: Ce qui ne l'est pas, c'est la disponibilité des couples sur *cette*
-#: source : trois des sept recommandations demandent une fréquence que la
-#: forme d'onde ne tient pas.
+#: Confrontées à la table du fabricant, cinq sur sept tiennent telles
+#: quelles. Les deux autres n'ont qu'un défaut d'ajustement : 25 kHz est
+#: sous la coupure de 500 ns, et 10 ns n'est pas une forme d'onde.
 SUGGESTED: tuple[Advice, ...] = (
     Advice('Acier (inox, carbone)', 'gravure profonde 3D',
            35, 500, 400,
@@ -311,25 +252,21 @@ def corrected(advice: Advice) -> Advice | None:
     Deux gestes, dans cet ordre :
 
     1. la durée d'impulsion est **ramenée à la forme d'onde la plus
-       proche** — la source n'en connaît que treize, et une valeur
-       intermédiaire n'existe simplement pas ;
-    2. la fréquence est **rabattue** sous le plafond de cette forme
-       d'onde, si elle le dépassait.
+       proche** — une valeur intermédiaire n'existe simplement pas ;
+    2. la fréquence est **ramenée dans la plage** de cette forme d'onde :
+       remontée à sa coupure si elle était nettement dessous, rabattue à
+       son maximum si elle le dépassait.
 
-    L'intention est ainsi préservée : une impulsion courte reste courte,
-    elle tire seulement moins souvent. Le résultat est toujours un couple
-    de la table constructeur, donc un point de fonctionnement réel.
+    Entre les deux, elle n'est pas touchée : toute la plage est bonne.
 
     Rend `None` quand il n'y a rien à corriger.
     """
     import dataclasses
-    table = couples.factory()
-    if not table:
-        return None
-    proche = min(table,
-                 key=lambda c: abs(c.pulse_width_ns - advice.pulse_width_ns))
-    tau = proche.pulse_width_ns
-    f = min(advice.frequency_khz, proche.frequency_khz)
+    onde = couples.waveform(advice.pulse_width_ns)
+    tau = onde.pulse_width_ns
+    f = min(advice.frequency_khz, onde.max_khz())
+    if couples.power_share(f, tau) < SHARE_MIN:
+        f = onde.cutoff_khz
     if (tau == advice.pulse_width_ns
             and abs(f - advice.frequency_khz) < 1e-9):
         return None

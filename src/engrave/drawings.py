@@ -202,12 +202,25 @@ def _subdirs(folder: pathlib.Path, depth: int):
             continue
 
 
+def _rayon(propre: str) -> pathlib.Path:
+    """Le dossier d'un rayon du poste, créé s'il manque.
+
+    L'étagère est sondée à neuf : constatée absente en ouvrant la
+    bibliothèque, elle le restait quelques secondes après sa création, et
+    le premier dessin ajouté ne paraissait pas."""
+    racine = user_dir()
+    dossier = racine / propre if propre else racine
+    dossier.mkdir(parents=True, exist_ok=True)
+    session.reachable(str(racine), fresh=True)
+    return dossier
+
+
 def make_folder(folder: str) -> str:
     """Crée un rayon dans la bibliothèque du poste. Rend son chemin relatif."""
     propre = clean_folder(folder)
     if not propre:
         raise ValueError('nom de rayon vide')
-    (user_dir() / propre).mkdir(parents=True, exist_ok=True)
+    _rayon(propre)
     return propre
 
 
@@ -234,9 +247,7 @@ def move(entry: Entry, folder: str) -> Entry:
     if entry.delivered:
         raise ValueError('un dessin livré ne se déplace pas')
     propre = clean_folder(folder)
-    dossier = user_dir() / propre if propre else user_dir()
-    dossier.mkdir(parents=True, exist_ok=True)
-    cible = _free_name(dossier / entry.path.name, ignore=entry.path)
+    cible = _free_name(_rayon(propre) / entry.path.name, ignore=entry.path)
     if cible == entry.path:
         return entry
     entry.path.rename(cible)
@@ -266,11 +277,47 @@ def add(source: str | pathlib.Path, name: str = '',
     if source.suffix.lower() not in SUFFIXES:
         raise ValueError(f'format non géré : {source.suffix or "sans suffixe"}')
     rangement = clean_folder(folder)
-    dossier = user_dir() / rangement if rangement else user_dir()
-    dossier.mkdir(parents=True, exist_ok=True)
+    dossier = _rayon(rangement)
     cible = dossier / f'{_clean(name) or source.stem}{source.suffix.lower()}'
     cible = _free_name(cible)
     shutil.copy2(source, cible)
+    return Entry(cible.stem, cible, False, rangement)
+
+
+def add_shapes(shapes, name: str, folder: str = '') -> Entry:
+    """Range des **formes** dans la bibliothèque du poste, process
+    comprises : un `.taudrive` de plus, centré sur l'origine — la pose
+    suivante le met au milieu du champ, d'où qu'il vienne.
+
+    Les formes données ne sont pas touchées. Un nom déjà pris dans le
+    rayon est numéroté, comme partout dans la bibliothèque.
+    """
+    import copy
+
+    from . import serialize
+    from .model import Document
+    from .toolpath import shape_extent
+    if not shapes:
+        raise ValueError('aucune forme à ranger')
+    propre = _clean(name)
+    if not propre:
+        raise ValueError('nom vide')
+    formes = [copy.copy(s) for s in shapes]
+    boites = [b for b in (shape_extent(s) for s in formes) if b]
+    if boites:
+        dx = -(min(b[0] for b in boites) + max(b[2] for b in boites)) / 2
+        dy = -(min(b[1] for b in boites) + max(b[3] for b in boites)) / 2
+        for s in formes:
+            s.x, s.y = s.x + dx, s.y + dy
+    texte = serialize.dumps(Document(name=propre, shapes=formes))
+
+    rangement = clean_folder(folder)
+    cible = _free_name(_rayon(rangement) / f'{propre}.taudrive')
+    # écrit à côté puis renommé : un partage qui tombe ne laisse pas un
+    # dessin tronqué dans la bibliothèque de l'atelier
+    brouillon = cible.with_name(cible.name + '.tmp')
+    brouillon.write_text(texte, encoding='utf-8')
+    brouillon.replace(cible)
     return Entry(cible.stem, cible, False, rangement)
 
 

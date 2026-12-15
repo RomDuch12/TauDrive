@@ -73,6 +73,8 @@ DOMAINES = (
     ('dossiers', 'mémoire des chemins, réglages, couteau, vignettes'),
     ('vectoriel', 'DXF, PDF, SVG, cotations, texte, montage, conversion'),
     ('gravure', 'remplissage, oscillation, lot, esquisse, vérification'),
+    ('usage', 'process échangées et enregistrées, réouverture, stratégie, '
+              'bibliothèque, formes d\'onde'),
     ('plugins', 'mécanisme des plugins, contrôles des plugins posés'),
 )
 
@@ -1278,7 +1280,10 @@ def autotest() -> int:
               f'{avant_lib} → {len(_LIB)} process')
         window.recipe.w_power.setValue(44.0)
         app.processEvents()
+        # la question posée (mettre à jour ou créer) : réponse « créer »
+        window.recipe._demande_mise_a_jour = lambda _n, _l: 'creer'
         window.recipe._save_recipe()
+        del window.recipe._demande_mise_a_jour
         app.processEvents()
         # Créer, jamais écraser : l'ancienne reste, la nouvelle prend un rang.
         check('process : réenregistrer crée, n\'écrase pas',
@@ -3357,12 +3362,9 @@ def autotest() -> int:
               'décombine, Alt+W centre, Ctrl+I importe — chacun seul à le '
               'réclamer (EX-267)',
               all(_raccs_dm.get(_k) == [_v] for _k, _v in _voulus_dm.items())
-              and all(_a.shortcutContext() == _Qt_dm.WidgetWithChildrenShortcut
-                      and window.tabs in _a.associatedObjects()
-                      and window.shape_list in _a.associatedObjects()
-                      for _a in (window.w_grouper, window.w_degrouper))
               and all(_a.shortcutContext() == _Qt_dm.WindowShortcut
-                      for _a in (window.w_combine, window.w_uncombine)),
+                      for _a in (window.w_grouper, window.w_degrouper,
+                                 window.w_combine, window.w_uncombine)),
               ' · '.join(f'{_k} {_v}' for _k, _v in _voulus_dm.items()))
 
         _onglet_cb = window.new_tab()
@@ -7448,14 +7450,17 @@ def autotest() -> int:
         _verdicts = _adv.audited()
         _tenus = [v for v in _verdicts if v.level == _adv.TENU]
         check('recommandations : auditées contre la table de la source',
-              len(_verdicts) == 7 and len(_tenus) == 3
+              len(_verdicts) == 7 and len(_tenus) == 5
               and not any(v.level == _adv.REFUSE for v in _verdicts)
               and all(_adv.audit(_adv.corrected(v.advice)).level == _adv.TENU
                       for v in _verdicts if _adv.corrected(v.advice)),
               f'{len(_tenus)} tenues sur {len(_verdicts)}, '
               f'les autres rabattues sur un couple réel')
-        check('recommandations : hors table = réserve, hors physique = refus',
+        check('recommandations : sous la coupure = réserve, hors de portée '
+              '= refus',
               _adv.audit(_adv.Advice('e', 'x', 180, 30, 600)).level
+              == _adv.TENU
+              and _adv.audit(_adv.Advice('e', 'x', 90, 30, 600)).level
               == _adv.RESERVE
               and _adv.audit(_adv.Advice('e', 'x', 135, 30, 600)).level
               == _adv.TENU
@@ -7463,12 +7468,8 @@ def autotest() -> int:
               == _adv.REFUSE
               and _adv.audit(_adv.Advice('e', 'x', 1000, 300, 600)).level
               == _adv.REFUSE,
-              '180-30 réserve · 135-30 tenu · 900 ns et 30 % refusés')
-        check('recommandations : le magasin sert de contre-épreuve à la table',
-              _adv.observed_max(30) == 450.0 and _adv.observed_max(20) == 500.0
-              and any('magasin' in n for n in
-                      _adv.audit(_adv.Advice('e', 'x', 180, 30, 600)).notes),
-              f'30 ns : table 135 kHz, magasin {_adv.observed_max(30):g} kHz')
+              '180-30 et 135-30 tenus · 90-30 réserve · 900 ns et '
+              '1000 kHz en 300 ns refusés')
         check('recommandations : le pas d' + chr(39) + 'impulsion est mesuré',
               abs(_adv.Advice('e', 'x', 80, 100, 1200).pitch_mm() - 0.015) < 1e-9
               and abs(_adv.Advice('e', 'x', 80, 100, 1200).overlap() - 2.0) < 1e-9,
@@ -7479,12 +7480,12 @@ def autotest() -> int:
         _pages = [_guide.w_tabs.widget(i).toPlainText()
                   for i in range(_guide.w_tabs.count())]
         check('guide : trois pages, nourries des données du programme',
-              len(_pages) == 3 and all(len(t) > 1500 for t in _pages)
-              and '37-500' in _pages[1] or '500' in _pages[1],
+              len(_pages) >= 3 and all(len(t) > 1500 for t in _pages)
+              and 'coupure' in _pages[1] and '150' in _pages[1],
               ' · '.join(_guide.w_tabs.tabText(i)
                          for i in range(_guide.w_tabs.count())))
         check('guide : l' + chr(39) + 'audit y figure, refus compris',
-              'refusé' in _pages[1] and 'tenu' in _pages[1]
+              'réserve' in _pages[1] and 'tenu' in _pages[1]
               and 'scanner' in _pages[2],
               f'{len(_pages[1])} caractères sur la source')
         _guide.deleteLater()
@@ -7508,23 +7509,22 @@ def autotest() -> int:
         from engrave.model import Path as PathShape
 
         table = _couples.factory()
-        check('couples : les treize formes d' + chr(39) + 'onde de la source',
+        check('couples : les seize formes d' + chr(39) + 'onde de la source',
               [c.key() for c in table]
-              == ['1300-2', '375-9', '250-13', '170-20', '135-30', '110-45',
-                  '100-60', '90-80', '80-100', '37-200', '37-250', '37-350',
-                  '37-500']
+              == ['1300-2', '750-4', '480-6', '375-9', '250-13', '170-20',
+                  '135-30', '110-45', '100-60', '90-80', '80-100', '45-150',
+                  '37-200', '37-250', '37-350', '37-500']
               and all(c.origin == 'constructeur' for c in table),
               f'{len(table)} couples · '
               + ' '.join(c.key() for c in table[:4]) + ' …')
-        check('couples : la table est cohérente, aucun rapport cyclique '
-              'aberrant',
-              all(c.duty_percent() < 5.0 for c in table)
+        check('couples : la table est cohérente, chacun à pleine puissance',
+              all(_couples.power_share(c.frequency_khz, c.pulse_width_ns)
+                  == 1.0 for c in table)
               and all(a.pulse_width_ns < b.pulse_width_ns
                       for a, b in zip(table, table[1:]))
               and all(a.frequency_khz >= b.frequency_khz
                       for a, b in zip(table, table[1:])),
-              f'{min(c.duty_percent() for c in table):.2f} % → '
-              f'{max(c.duty_percent() for c in table):.2f} %')
+              f'{len(table)} couples à la coupure')
         check('couples : « 1300-2 », « 1300/2 » et « 1300 2 » se lisent pareil',
               _couples.parse('1300-2') == _couples.parse('1300/2')
               == _couples.parse('1300 2')
@@ -7558,7 +7558,7 @@ def autotest() -> int:
         check('coupon : un couple pose fréquence **et** impulsion d' + chr(39)
               + 'un bloc',
               len(cases_c) == 6
-              and reglages_c == {(1300.0, 2), (375.0, 9), (250.0, 13)}
+              and reglages_c == {(1300.0, 2), (750.0, 4), (480.0, 6)}
               and any('1300-2' in f.name for f in cases_c),
               ' · '.join(sorted(f'{f:g}-{t:g}' for f, t in reglages_c)))
 
@@ -7604,10 +7604,11 @@ def autotest() -> int:
               apres_c > avant_c + 1 and plein > len(table)
               and all(c.origin == 'poste' for c in gestionnaire._couples),
               f'{avant_c} → {apres_c} couple(s) du poste')
-        check('couples : un rapport cyclique élevé est signalé',
-              _couples.Couple(1000, 250).duty_percent() > 5.0
-              and _couples.Couple(80, 20).duty_percent() < 1.0,
-              f'1000-250 : {_couples.Couple(1000, 250).duty_percent():.0f} %')
+        check('couples : hors de portée et sous la coupure sont signalés',
+              _couples.diagnose(1000, 250)[0] == 'alarm'
+              and _couples.diagnose(80, 20)[0] == 'warn'
+              and _couples.diagnose(170, 20)[0] == 'ok',
+              _couples.diagnose(1000, 250)[1])
         gestionnaire.reject()
         gestionnaire.deleteLater()
 
@@ -9364,7 +9365,11 @@ def autotest() -> int:
         _f_l = _doc_l.shapes[0]
         _ancien_l = {'type': 'path', **{
             _k: _v for _k, _v in _dc_l.asdict(_f_l).items()
-            if _k != 'recipe'}, 'recipe': _dc_l.asdict(_f_l.recipe)}
+            if _k != 'recipe'},
+            # ce qu'écrivait la 1.271 : le contour, gravé, ne se dit pas
+            'recipe': {_k: _v for _k, _v
+                       in _dc_l.asdict(_f_l.recipe).items()
+                       if _k != 'hatch_outline'}}
         _meme_dict_l = (_json_l.dumps(_ancien_l, ensure_ascii=False)
                         == _json_l.dumps(_ser_l.shape_to_dict(_f_l),
                                          ensure_ascii=False))
@@ -9478,6 +9483,9 @@ def autotest() -> int:
         except Exception as exc:
             check('client laser JPT', False, exc)
 
+    if domaine('usage'):
+        _usage_grappe(app, window, check)
+
     if domaine('plugins'):
         _plugins_grappe(check)
 
@@ -9488,6 +9496,446 @@ def autotest() -> int:
         for label in rates:
             print(f'  · {label}')
     return 1 if rates else 0
+
+
+def _usage_grappe(app, window, check) -> None:
+    """Grappe `usage` : ce qu'on fait tous les jours, par les vrais boutons.
+
+    Échange et enregistrement des process, mode expert, réouverture d'un
+    fichier, stratégie de gravure, remplissage sans contour, sélection
+    rangée dans la bibliothèque, formes d'onde de la source (EX-272 à
+    EX-279). Bibliothèques de process et de dessins dans un bac à part ;
+    les boîtes de dialogue sont remplacées par des réponses écrites.
+    """
+    import dataclasses
+    import json
+    import tempfile
+
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import (QDialog, QFileDialog, QMessageBox,
+                                   QPushButton)
+
+    from engrave import (couples, drawings, echange, guide, journal,
+                         librarypanel, lot, model, preflight, recipes,
+                         serialize, session, toolpath)
+    from engrave.model import Circle, Code, Document, Rect, Recipe, Text
+
+    dits: list = []
+    reponses: list = []
+
+    def questionner(*a, **_k):
+        dits.append(a[2])
+        return reponses.pop(0) if reponses else QMessageBox.Cancel
+
+    garde = (recipes.library_dir, QMessageBox.question,
+             QMessageBox.information, QMessageBox.warning,
+             QFileDialog.getSaveFileName, QFileDialog.getOpenFileName,
+             echange.ChoixImport.exec, librarypanel.RangerDialog.exec,
+             session.default_folder('bibliotheque'), recipes.expert(),
+             list(model.RECIPE_LIBRARY))
+    temporaire = tempfile.TemporaryDirectory()
+    bac = pathlib.Path(temporaire.name)
+    panneau = window.recipes_panel
+
+    def bouton(texte: str) -> QPushButton:
+        return next(b for b in panneau.findChildren(QPushButton)
+                    if b.text() == texte)
+
+    def rangees() -> dict:
+        return {r.name: r for r in recipes.load_local()}
+
+    try:
+        recipes.library_dir = lambda: bac / 'poste'
+        QMessageBox.question = staticmethod(questionner)
+        QMessageBox.information = staticmethod(lambda *a, **k: None)
+        QMessageBox.warning = staticmethod(
+            lambda *a, **k: dits.append('W ' + a[2]))
+        recipes.save_local([Recipe('A', 50.0, 100.0, 60, 60000.0),
+                            Recipe('B', 60.0, 100.0, 60, 60000.0)])
+        recipes.install_local()
+        panneau.reload()
+        if window.center.currentIndex() != 0:
+            window.center.setCurrentIndex(0)
+        onglet = window.new_tab()
+        app.processEvents()
+
+        # --- échange des process, par les boutons -------------------------
+        QFileDialog.getSaveFileName = staticmethod(
+            lambda *a, **k: (str(bac / 'Laiton 1.5'), ''))
+        window._manage_recipes()
+        app.processEvents()
+        bouton('Exporter…').click()
+        sorti = bac / 'Laiton 1.5.process.json'
+        contenu = (json.loads(sorti.read_text(encoding='utf-8'))
+                   if sorti.exists() else {})
+        check('process : le bouton « Exporter… » écrit le fichier, nom '
+              'compris',
+              [r['name'] for r in contenu.get('recipes', [])] == ['A', 'B']
+              and 'hatch_outline' not in contenu['recipes'][0]
+              and not dits, sorti.name)
+        contenu['recipes'] = [
+            dict(contenu['recipes'][0], name='Venue', power_percent=33),
+            dict(contenu['recipes'][0], name='Venue', power_percent=44,
+                 champ_d_ailleurs=1),
+            dict(contenu['recipes'][0], power_percent=12)]
+        venu = bac / 'venu.process.json'
+        venu.write_text(json.dumps(contenu), encoding='utf-8-sig')
+        QFileDialog.getOpenFileName = staticmethod(
+            lambda *a, **k: (str(venu), ''))
+        echange.ChoixImport.exec = lambda _s: QDialog.DialogCode.Accepted
+        bouton('Importer…').click()
+        lues = {n: r.power_percent for n, r in rangees().items()}
+        check('process : le bouton « Importer… » relit, homonymes gardés, '
+              'marque d\'octets admise',
+              lues == {'A': 12.0, 'B': 60.0, 'Venue': 33.0, 'Venue 2': 44.0}
+              and not panneau.modifiee(), str(lues))
+
+        # --- modifications non enregistrées -------------------------------
+        panneau.select_row(0)
+        panneau.w_power.setValue(61)
+        app.processEvents()
+        annonce = panneau.w_dirty.text()
+        reponses[:] = [QMessageBox.Cancel]
+        window._toggle_recipes()
+        reste = window.center.currentIndex() == 1
+        reponses[:] = [QMessageBox.Cancel]
+        window.close()
+        ouverte = window.isVisible()
+        reponses[:] = [QMessageBox.Discard]
+        window._toggle_recipes()
+        quitte = window.center.currentIndex() == 0
+        check('process : quitter avec des modifications prévient — rester, '
+              'ou les abandonner',
+              'A' in annonce and reste and ouverte and quitte
+              and rangees()['A'].power_percent == 12.0 and len(dits) == 3,
+              annonce)
+        window._toggle_recipes()
+        panneau.select_row(0)
+        panneau.w_power.setValue(62)
+        reponses[:] = [QMessageBox.Save]
+        panneau.w_done.click()
+        dits.clear()
+        window._toggle_recipes()
+        window._toggle_recipes()
+        check('process : « Enregistrer » les garde, et rien n\'est demandé '
+              'quand rien n\'a changé',
+              rangees()['A'].power_percent == 62.0 and not dits
+              and window.center.currentIndex() == 0)
+
+        # --- colonne 1 : mettre à jour ou créer ---------------------------
+        z = Recipe('Z', 55.0, 37.5, 200, 60000.0, depth_step_mm=0.004673)
+        onglet.document.add(Rect(width=5, height=5, recipe=z))
+        onglet.reload()
+        window._refresh_list()
+        forme = onglet.document.shapes[0]
+        onglet.select(forme.id)
+        app.processEvents()
+        window.recipe.w_power.setValue(56)
+        app.processEvents()
+        check('mode simple : une fréquence à décimale et une profondeur fine '
+              'ne s\'arrondissent pas',
+              forme.recipe.frequency_khz == 37.5
+              and forme.recipe.depth_step_mm == 0.004673
+              and forme.recipe.power_percent == 56.0,
+              f'{forme.recipe.frequency_khz:g} kHz · '
+              f'{forme.recipe.depth_step_mm * 1000:g} µm')
+        demande = type(window.recipe)._demande_mise_a_jour
+        try:
+            window.recipe._save_recipe()
+            suite = []
+            for puissance, reponse in ((57, 'mettre a jour'), (58, 'creer'),
+                                       (59, 'annuler')):
+                window.recipe._demande_mise_a_jour = \
+                    lambda _n, _l, r=reponse: r
+                window.recipe.w_power.setValue(puissance)
+                window.recipe._save_recipe()
+                suite.append({n: r.power_percent
+                              for n, r in rangees().items()
+                              if n.startswith('Z')})
+        finally:
+            window.recipe._demande_mise_a_jour = \
+                demande.__get__(window.recipe)
+        check('process : même nom, on choisit — mettre à jour, créer, ou '
+              'rien',
+              suite == [{'Z': 57.0}, {'Z': 57.0, 'Z 2': 58.0},
+                        {'Z': 57.0, 'Z 2': 58.0}], str(suite))
+
+        # --- mode expert, sans code ---------------------------------------
+        recipes.lock()
+        window._toggle_recipes()
+        panneau.w_expert_button.click()
+        app.processEvents()
+        ouvert = (recipes.expert() and window.w_expert.isChecked()
+                  and panneau.w_freq.isEnabled())
+        window._toggle_recipes()
+        window.w_expert.setChecked(False)
+        app.processEvents()
+        check('mode expert : un clic l\'ouvre, sans code, et le referme',
+              ouvert and not recipes.expert()
+              and not hasattr(recipes, 'EXPERT_CODE'))
+
+        # --- Q et S dans toute la fenêtre ---------------------------------
+        def reclame(widget, touche, texte) -> bool:
+            ev = QKeyEvent(QEvent.ShortcutOverride, touche, Qt.NoModifier,
+                           texte)
+            ev.ignore()
+            app.sendEvent(widget, ev)
+            return ev.isAccepted()
+        champ = window.recipe.w_power.spin
+        champ.lineEdit().setModified(False)
+        rendues = not any(reclame(champ, k, t) for k, t in
+                          ((Qt.Key_Q, 'q'), (Qt.Key_S, 's')))
+        champ.lineEdit().setModified(True)
+        gardee = reclame(champ, Qt.Key_S, 's')
+        champ.lineEdit().setModified(False)
+        actives = window.w_grouper.isEnabled()
+        window._toggle_recipes()
+        coupees = not (window.w_grouper.isEnabled()
+                       or window.w_degrouper.isEnabled())
+        window._toggle_recipes()
+        check('Q et S : un champ de nombre les rend à la fenêtre, une saisie '
+              'en cours les garde, hors du plan elles se taisent',
+              rendues and gardee and actives and coupees
+              and window.w_grouper.isEnabled())
+
+        # --- rouvrir un fichier déjà ouvert -------------------------------
+        fichier = bac / 'rouvrir.taudrive'
+        onglet.file_path = str(fichier)
+        window.tabs.setCurrentWidget(onglet)
+        window._save()
+        nombre = window.tabs.count()
+        window._open_recent(str(fichier))
+        meme = window.tabs.count() == nombre and window.canvas is onglet
+        onglet.document.shapes[0].width = 9
+        window._touch()
+        window._open_recent(str(fichier))
+        app.processEvents()
+        second = window.canvas
+        check('ouvrir : un fichier déjà ouvert et modifié se relit du disque, '
+              'dans un onglet neuf',
+              meme and second is not onglet
+              and window.tabs.count() == nombre + 1
+              and second.document.shapes[0].width == 5
+              and onglet.document.shapes[0].width == 9 and onglet.dirty,
+              f'onglet modifié {onglet.document.shapes[0].width:g} mm · '
+              f'relu {second.document.shapes[0].width:g} mm')
+        texte = json.loads(fichier.read_text(encoding='utf-8'))
+        texte['shapes'][0]['width'] = 3
+        fichier.write_text(json.dumps(texte), encoding='utf-8')
+        nombre = window.tabs.count()
+        window._open_recent(str(fichier))
+        app.processEvents()
+        relu = window.canvas
+        check('ouvrir : un onglet sans retouche cède sa place si le fichier a '
+              'changé',
+              window.tabs.count() == nombre
+              and relu.document.shapes[0].width == 3)
+        ecraser = type(window)._demande_ecrasement
+        try:
+            window._demande_ecrasement = lambda _n: 'annuler'
+            refuse = not window._save_tab(onglet, ask=False)
+            intact = serialize.loads(fichier.read_text(
+                encoding='utf-8')).shapes[0].width
+            window._demande_ecrasement = lambda _n: 'remplacer'
+            garde_9 = window._save_tab(onglet, ask=False)
+        finally:
+            window._demande_ecrasement = ecraser.__get__(window)
+        check('enregistrer : un fichier changé depuis sa lecture ne '
+              's\'écrase pas en silence',
+              refuse and intact == 3 and garde_9 and serialize.loads(
+                  fichier.read_text(encoding='utf-8')).shapes[0].width == 9)
+
+        # --- stratégie de gravure et contour ------------------------------
+        hachure = Recipe('H', 80.0, 100.0, 60, 60000.0, hatch_mm=0.5)
+
+        def plaque(strategie='shapes', **champs) -> Document:
+            r = dataclasses.replace(hachure, **champs)
+            return Document(name='s', strategy=strategie, shapes=[
+                Rect(x=-12, width=10, height=6, recipe=r),
+                Circle(x=12, y=1, width=8, height=8, recipe=r)])
+
+        def traits(doc) -> list:
+            return [tuple(p) for q in toolpath.build_passes(doc)
+                    for p in q.polylines if len(p) > 1]
+
+        def non_orientes(liste) -> list:
+            return sorted(min(tuple((round(x, 6), round(y, 6)) for x, y in p),
+                              tuple((round(x, 6), round(y, 6))
+                                    for x, y in reversed(p)))
+                          for p in liste)
+        parforme, parligne = traits(plaque()), traits(plaque('rows'))
+        niveaux = [p[0][1] for p in parligne if len(p) == 2
+                   and abs(p[0][1] - p[1][1]) < 1e-9]
+        check('stratégie : ligne par ligne, les mêmes traits dans un autre '
+              'ordre, du bas vers le haut',
+              non_orientes(parforme) == non_orientes(parligne)
+              and parforme != parligne and len(niveaux) > 10
+              and (niveaux == sorted(niveaux)
+                   or niveaux == sorted(niveaux, reverse=True)),
+              f'{len(parligne)} traits, {len(niveaux)} rangées')
+        variantes = {
+            'croisé': dict(hatch_cross=True),
+            'retrait': dict(hatch_inset_mm=0.2),
+            'angle tournant, 3 passes': dict(passes=3,
+                                             hatch_angle_step_deg=30.0),
+            'anneaux': dict(fill_style='rings'),
+            'sans contour': dict(hatch_outline=False)}
+        ecarts = [n for n, c in variantes.items()
+                  if non_orientes(traits(plaque(**c)))
+                  != non_orientes(traits(plaque('rows', **c)))]
+        check('stratégie : mêmes traits pour chaque remplissage',
+              not ecarts, 'écart : ' + ', '.join(ecarts) if ecarts
+              else ' · '.join(variantes))
+        sans = traits(plaque(hatch_outline=False))
+        check('remplissage sans contour : les rangées seules, et le défaut ne '
+              'change pas',
+              len(sans) == len(parforme) - 2
+              and set(non_orientes(sans)) < set(non_orientes(parforme))
+              and 'hatch_outline' not in model.recipe_to_dict(hachure)
+              and model.recipe_from_dict({}).hatch_outline is True,
+              f'{len(parforme)} traits avec, {len(sans)} sans')
+        ecrit = serialize.dumps(plaque('rows', hatch_outline=False))
+        relu_s = serialize.loads(ecrit)
+        abimes = []
+        for valeur in ([], {}, None, 3, 'zigzag'):
+            rapport: list = []
+            d = serialize.loads(json.dumps(
+                dict(json.loads(serialize.dumps(plaque())),
+                     strategy=valeur)), rapport)
+            abimes.append(d.strategy == 'shapes' and len(rapport) == 1)
+        check('stratégie : une valeur illisible retombe sur l\'origine, et '
+              'c\'est dit', all(abimes), f'{sum(abimes)}/{len(abimes)}')
+        check('stratégie et contour : écrits et relus ; un document '
+              'd\'origine ne porte ni l\'un ni l\'autre',
+              relu_s.strategy == 'rows'
+              and not relu_s.shapes[0].recipe.hatch_outline
+              and 'strategy' not in serialize.dumps(plaque())
+              and 'hatch_outline' not in serialize.dumps(plaque()))
+        check('stratégie : le lot, le journal et la vérification la '
+              'suivent',
+              lot.measure(plaque().shapes, plaque('rows'))[1]
+              == toolpath.total_duration_s(toolpath.build_passes(
+                  plaque('rows')))
+              and 'strategie' in journal.snapshot(plaque('rows'))
+              and 'strategie' not in journal.snapshot(plaque())
+              and any('ligne par ligne' in n for _, n in
+                      preflight.inspect(plaque('rows')).notes)
+              and not any('ligne par ligne' in n for _, n in
+                          preflight.inspect(plaque()).notes))
+        window.tabs.setCurrentWidget(relu)
+        relu.document.shapes[:] = plaque().shapes
+        relu.reload()
+        window._record_history()
+        window._set_strategy('rows')
+        window._record_history()
+        window._show_strategy()
+        coche = [c for a, c in window._strategy_actions if a.isChecked()]
+        window._undo()
+        defait = window.document.strategy
+        window._redo()
+        check('stratégie : le menu la pose sur ce document, et elle '
+              's\'annule',
+              coche == ['rows'] and defait == 'shapes'
+              and window.document.strategy == 'rows')
+
+        # --- sélection rangée dans la bibliothèque ------------------------
+        session.set_default_folder('bibliotheque', str(bac / 'dessins'))
+        code = Code(data='AB12', module_mm=0.5, x=30, y=10, recipe=z)
+        libelle = Text(text='AB12', x=30, y=2, size_mm=3, recipe=z)
+        libelle.follows = code.id
+        for s in (code, libelle):
+            window.document.add(s)
+        window.canvas.reload()
+        window.canvas.select_many([code.id, libelle.id])
+        app.processEvents()
+
+        def ranger(boite):
+            boite.w_nom.setText('Plaque')
+            boite.w_rayon.setCurrentText('Clients/Essai')
+            return QDialog.DialogCode.Accepted
+        librarypanel.RangerDialog.exec = ranger
+        window._add_to_library()
+        window._add_to_library()
+        dessins = [e for e in drawings.entries() if not e.delivered]
+        formes = drawings.load(dessins[0]) if dessins else []
+        boites = [toolpath.shape_extent(s) for s in formes]
+        check('bibliothèque : la sélection s\'y range avec ses process, '
+              'centrée, sans rien écraser',
+              [e.key() for e in dessins]
+              == ['Clients/Essai/Plaque', 'Clients/Essai/Plaque-02']
+              and abs(min(b[0] for b in boites)
+                      + max(b[2] for b in boites)) < 1e-6
+              and formes[0].recipe == z and code.x == 30,
+              ' · '.join(e.key() for e in dessins))
+        window._library()
+        app.processEvents()
+        designe = window.library_panel.select_path(dessins[0].path)
+        window._library_insert(dessins[0])
+        app.processEvents()
+        pose_c, pose_t = window.document.shapes[-2:]
+        check('bibliothèque : reposé, le texte suit son propre code',
+              designe and pose_t.follows == pose_c.id
+              and pose_c.id != code.id
+              and window.center.currentIndex() == 0)
+
+        # --- formes d'onde de la source -----------------------------------
+        onde = couples.export_waveforms(bac / 'ondes.json')
+        lu = json.loads(onde.read_text(encoding='utf-8'))
+        durees = [w['impulsion_ns'] for w in lu['formes_onde']]
+        check('formes d\'onde : les seize du manuel, dans un fichier lisible '
+              'ailleurs',
+              lu['format'] == 'taudrive-formes-onde' and lu['version'] == 1
+              and durees == [2, 4, 6, 9, 13, 20, 30, 45, 60, 80, 100, 150,
+                             200, 250, 350, 500]
+              and all(w['coupure_khz'] < w['max_khz'] <= 4000
+                      for w in lu['formes_onde'])
+              and all(w['max_khz'] <= 400 for w in lu['formes_onde']
+                      if w['impulsion_ns'] >= 80),
+              f'{len(durees)} formes d\'onde')
+        check('couples : la coupure est un plancher — pleine puissance '
+              'au-dessus, part proportionnelle au-dessous',
+              couples.power_share(80, 100) == 1.0
+              and couples.power_share(200, 100) == 1.0
+              and abs(couples.power_share(40, 100) - 0.5) < 1e-9
+              and abs(couples.pulse_energy_uj(80, 100) - 375) < 1e-6
+              and couples.pulse_energy_uj(40, 100)
+              == couples.pulse_energy_uj(80, 100)
+              and [couples.diagnose(f, 100)[0] for f in (200, 40, 1000)]
+              == ['ok', 'warn', 'alarm'],
+              couples.diagnose(40, 100)[1])
+        from engrave import plugins
+        avant_g = list(plugins.REGISTRY.guides)
+        plugins.REGISTRY.guides[:] = [('Page d\'essai', lambda: '<p>ok</p>'),
+                                      ('Cassée', lambda: 1 / 0)]
+        try:
+            g = guide.Guide(window, 'Page d\'essai')
+            titres = [g.w_tabs.tabText(i) for i in range(g.w_tabs.count())]
+            devant = g.w_tabs.tabText(g.w_tabs.currentIndex())
+            casse = g.w_tabs.widget(g.w_tabs.count() - 1).toPlainText()
+            g.deleteLater()
+        finally:
+            plugins.REGISTRY.guides[:] = avant_g
+        check('guide : un plugin y ajoute sa page, une page cassée le dit',
+              titres[-2:] == ['Page d\'essai', 'Cassée']
+              and devant == 'Page d\'essai' and 'illisible' in casse,
+              ' · '.join(titres))
+    finally:
+        (recipes.library_dir, QMessageBox.question, QMessageBox.information,
+         QMessageBox.warning, QFileDialog.getSaveFileName,
+         QFileDialog.getOpenFileName, echange.ChoixImport.exec,
+         librarypanel.RangerDialog.exec, dossier_b, expert_b,
+         biblio_b) = garde
+        session.set_default_folder('bibliotheque', dossier_b)
+        if expert_b:
+            recipes.unlock()
+        else:
+            recipes.lock()
+        model.RECIPE_LIBRARY[:] = biblio_b
+        panneau.reload()
+        if window.center.currentIndex() != 0:
+            window.center.setCurrentIndex(0)
+        temporaire.cleanup()
 
 
 def _plugins_grappe(check) -> None:

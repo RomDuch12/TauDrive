@@ -26,7 +26,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog,
                                QDialogButtonBox, QFrame, QScrollArea,
                                QFormLayout, QGroupBox, QHBoxLayout,
-                               QInputDialog, QLabel, QLineEdit,
+                               QLabel, QLineEdit,
                                QMessageBox, QPushButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -37,38 +37,23 @@ from .model import (RECIPE_LIBRARY, SPEED_FROM_DISPLAY,
                     set_recipe_library)
 from .widgets import Combo, IntSpin, Spin
 
-#: Code de déverrouillage du mode expert.
-EXPERT_CODE = '1664'
-
 _expert = False
 
 
 def expert() -> bool:
-    """Vrai si le mode expert est déverrouillé pour cette session."""
+    """Vrai si le mode expert est actif pour cette session."""
     return _expert
 
 
-def unlock(parent=None) -> bool:
-    """Demande le code et déverrouille le mode expert. Rend l'état obtenu.
+def unlock() -> None:
+    """Active le mode expert, pour cette session.
 
-    Le code n'est jamais mémorisé sur le disque : le mode expert se
-    redemande à chaque lancement, ce qui est le comportement voulu sur un
-    poste d'atelier partagé.
+    Sans code, depuis la 1.272 : il s'active d'un clic. Rien n'est retenu
+    sur le disque — TauDrive s'ouvre toujours en mode simple, et le poste
+    se rend au suivant sans panneau ni réglage de trop.
     """
     global _expert
-    if _expert:
-        return True
-    code, ok = QInputDialog.getText(
-        parent, 'Mode expert',
-        'Fréquence et durée d\'impulsion agissent directement sur la\n'
-        'source MOPA. Code d\'accès :', QLineEdit.Password)
-    if not ok:
-        return False
-    if code.strip() != EXPERT_CODE:
-        QMessageBox.warning(parent, 'Mode expert', 'Code incorrect.')
-        return False
     _expert = True
-    return True
 
 
 def lock() -> None:
@@ -251,6 +236,22 @@ def fill_combo(combo, library, *, texte=None, first=None) -> None:
     combo.setModel(model)
 
 
+def saisi(champ, ancien: float, facteur: float = 1.0) -> float:
+    """La valeur d'un champ numérique, **sans l'arrondi de l'affichage**.
+
+    Un formulaire se relit en entier à la moindre retouche. Une fréquence
+    de 37,5 kHz se montre « 38 » en mode simple : changer la puissance la
+    réécrivait aussi, arrondie. Tant que le champ montre encore
+    l'ancienne valeur, c'est elle qu'on garde. `facteur` : du champ au
+    modèle.
+    """
+    montre = min(max(round(ancien / facteur, champ.decimals()),
+                     champ.minimum()), champ.maximum())
+    if abs(champ.value() - montre) < 0.5 * 10 ** -champ.decimals():
+        return ancien
+    return champ.value() * facteur
+
+
 def combo_index(combo, recipe, *, same=None) -> int:
     """Rang de `recipe` dans une liste remplie par `fill_combo`, -1 sinon.
 
@@ -290,6 +291,27 @@ FILL_STYLE_TIP = (
     'rotation et croisement ne s’y appliquent pas.')
 
 
+#: L'infobulle du contour, la même aux deux endroits.
+OUTLINE_TIP = (
+    'Coché : le bord de la forme est gravé d’un trait, en plus du '
+    'remplissage.\nDécoché : seules les rangées sont gravées — bord moins '
+    'marqué, moins d’allumages.\nUne forme sans remplissage et un trait '
+    'ouvert gardent toujours leur tracé.')
+
+
+def couple_note(frequency_khz: float, pulse_ns: float,
+                power_percent: float = 100.0) -> str:
+    """Ce que la source fera de ce couple, en une phrase colorée (HTML) :
+    énergie d'un tir, puissance perdue sous la coupure, fréquence bridée.
+    La même sous les deux formulaires."""
+    from . import couples
+    niveau, phrase = couples.diagnose(frequency_khz, pulse_ns, power_percent)
+    palette = theme.current()
+    couleur = {'ok': palette.text_dim, 'warn': palette.warn,
+               'alarm': palette.alarm}[niveau]
+    return f'<span style="color:{couleur}">{phrase}</span>'
+
+
 def _summary(recipe: Recipe, court: bool = False) -> str:
     '''Nom, outil, passes, profondeur, remplissage et oscillation.
 
@@ -314,6 +336,8 @@ def _summary(recipe: Recipe, court: bool = False) -> str:
             detail += ' en anneaux'
         elif recipe.hatch_cross:
             detail += '✕'
+        if not getattr(recipe, 'hatch_outline', True):
+            detail += ' sans contour'
     if getattr(recipe, 'link_paths', False):
         detail += ' · enchaîné'
     if recipe.wobble != 'none' and recipe.wobble_amp_mm > 0:
@@ -339,12 +363,16 @@ class RecipeManager(QWidget):
 
     saved = Signal(int)            # nombre de recettes rangées
     done = Signal()                # l'opérateur a fini de régler
+    expert_asked = Signal()        # mode expert activé d'ici
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle('Gestionnaire de process')
         self.setMinimumWidth(340)
         self.recipes: list[Recipe] = list(RECIPE_LIBRARY) or list(factory_recipes())
+        #: La bibliothèque telle qu'elle est **enregistrée** : l'écart avec
+        #: `recipes` est ce qu'on perdrait en partant — voir `modifiee`.
+        self._rangees: list[Recipe] = list(self.recipes)
         self._current = -1
         self._guard = False
 
@@ -455,14 +483,19 @@ class RecipeManager(QWidget):
         f.addRow('Nb passes', self.w_passes)
         ed.addWidget(g_laser)
 
-        self.g_expert = QGroupBox('Impulsion — mode expert')
+        self.g_expert = QGroupBox('Impulsion')
         f = QFormLayout(self.g_expert)
         theme.tidy_form(f)
-        self.w_freq = self._float(1, 1300, ' kHz', 2, step=1.0)
+        self.w_freq = self._float(1, 4000, ' kHz', 2, step=1.0)
         self.w_pulse = self._int(1, 65535, 'Durée d\'impulsion, en '
                                            'nanosecondes (source MOPA)')
         f.addRow('Fréquence', self.w_freq)
         f.addRow('Impulsion', self.w_pulse)
+        self.w_couple_info = QLabel('')
+        self.w_couple_info.setWordWrap(True)
+        self.w_couple_info.setTextFormat(Qt.RichText)
+        self.w_couple_info.setStyleSheet('font-size:11px;')
+        f.addRow('', self.w_couple_info)
         self.w_lock = QLabel('')
         self.w_lock.setWordWrap(True)
         f.addRow('', self.w_lock)
@@ -552,6 +585,9 @@ class RecipeManager(QWidget):
         self.w_fill.setToolTip(FILL_STYLE_TIP)
         self.w_fill.currentIndexChanged.connect(self._fill_style_shown)
         self.w_fill.currentIndexChanged.connect(self._edited)
+        self.w_outline = QCheckBox('Graver le contour')
+        self.w_outline.setToolTip(OUTLINE_TIP)
+        self.w_outline.toggled.connect(self._edited)
         self.w_hinset = self._float(0, 2, ' mm', 3, step=0.005)
         self.w_hinset.setToolTip(
             'Retrait du remplissage par rapport au contour.\n'
@@ -560,6 +596,7 @@ class RecipeManager(QWidget):
             'exactement sur le contour.')
         f.addRow('Pas hachurage', self.w_hatch)
         f.addRow('Style', self.w_fill)
+        f.addRow('', self.w_outline)
         f.addRow('Angle', self.w_hangle)
         f.addRow('Rotation / passe', self.w_hstep)
         f.addRow('', self.w_hcross)
@@ -608,6 +645,14 @@ class RecipeManager(QWidget):
         defile.setWidget(self.editor)
         split.addWidget(defile, 1)
 
+        # Ce qui n'est pas enregistré se voit avant de partir, et pas
+        # seulement dans la question qu'on pose alors.
+        self.w_dirty = QLabel('')
+        self.w_dirty.setWordWrap(True)
+        self.w_dirty.setStyleSheet(theme.css('warn', 11))
+        self.w_dirty.hide()
+        outer.addWidget(self.w_dirty)
+
         barre = QHBoxLayout()
         self.w_save = QPushButton('Enregistrer')
         self.w_save.setToolTip('Range la bibliothèque sur le poste et la '
@@ -616,16 +661,20 @@ class RecipeManager(QWidget):
         self.w_revert = QPushButton('Rétablir')
         self.w_revert.setToolTip('Relit la bibliothèque enregistrée et '
                                  'abandonne les modifications en cours.')
-        self.w_revert.clicked.connect(self.reload)
-        self.w_expert_button = QPushButton('Déverrouiller le mode expert')
+        self.w_revert.clicked.connect(self._revert)
+        self.w_expert_button = QPushButton('Mode expert')
+        self.w_expert_button.setToolTip(
+            'Ouvre le réglage de la fréquence et de la durée d\'impulsion, '
+            'pour cette session.')
         self.w_expert_button.clicked.connect(self._unlock)
         # « Terminé » rend les colonnes au dessin. Il est distinct
         # d'« Enregistrer » : on range une recette sans forcément avoir
         # fini de régler les autres.
         self.w_done = QPushButton('Terminé')
         self.w_done.setDefault(True)
-        self.w_done.setToolTip('Revient au plan de travail. Les process '
-                               'enregistrées sont conservées.')
+        self.w_done.setToolTip('Revient au plan de travail. Des '
+                               'modifications non enregistrées sont '
+                               'signalées d\'abord.')
         self.w_done.clicked.connect(self.done.emit)
         # Le guide des paramètres, à portée du réglage : c'est ici qu'on
         # se demande quelle durée d'impulsion la source tient, et non
@@ -634,7 +683,7 @@ class RecipeManager(QWidget):
         self.w_guide.setFixedWidth(34)
         self.w_guide.setToolTip(
             'Guide des paramètres : ce que chaque réglage fait au métal, '
-            'les treize formes d\'onde de la source, et ce que valent les '
+            'les formes d\'onde de la source, et ce que valent les '
             'recommandations qui circulent.')
         self.w_guide.clicked.connect(self._open_guide)
         barre.addWidget(self.w_guide)
@@ -667,8 +716,9 @@ class RecipeManager(QWidget):
     # -- mode expert -------------------------------------------------------
 
     def _unlock(self) -> None:
-        if unlock(self):
-            self._apply_expert()
+        unlock()
+        self._apply_expert()
+        self.expert_asked.emit()
 
     def _apply_expert(self) -> None:
         on = expert()
@@ -680,8 +730,8 @@ class RecipeManager(QWidget):
             self.w_lock.setStyleSheet(theme.css('ok', 11))
         else:
             self.w_lock.setText(
-                'Verrouillé. Ces deux valeurs agissent directement sur la '
-                'source : un code est demandé pour les modifier.')
+                'Ces deux valeurs agissent directement sur la source : '
+                'elles se règlent en mode expert.')
             self.w_lock.setStyleSheet(theme.css('text_dim', 11))
 
     # -- liste -------------------------------------------------------------
@@ -732,6 +782,7 @@ class RecipeManager(QWidget):
                 parent.setExpanded(dossier not in self._replies)
 
         self._guard = False
+        self._dire_modifs()
         if choisi is not None:
             self.w_list.setCurrentItem(choisi)
         elif select >= 0:
@@ -820,6 +871,7 @@ class RecipeManager(QWidget):
         self.w_fill.setCurrentIndex(max(0, self.w_fill.findData(
             getattr(r, 'fill_style', 'hatch'))))
         self._fill_style_shown()
+        self.w_outline.setChecked(getattr(r, 'hatch_outline', True))
         self.w_hinset.setValue(r.hatch_inset_mm)
         self.w_wob.setCurrentIndex(max(0, self.w_wob.findData(r.wobble)))
         self.w_wamp.setValue(r.wobble_amp_mm)
@@ -831,6 +883,75 @@ class RecipeManager(QWidget):
         self.w_depth_total.setValue(r.depth_total_mm)
         self._guard = False
         self._describe_depth(r)
+        self._dire_couple(r)
+
+    def _dire_couple(self, r: Recipe) -> None:
+        self.w_couple_info.setText(couple_note(
+            r.frequency_khz, r.pulse_width_ns, r.power_percent))
+
+    # -- modifications en suspens -----------------------------------------
+
+    def modifications(self) -> list[str]:
+        """Ce qui diffère de la bibliothèque enregistrée, en clair."""
+        avant = {r.name: r for r in self._rangees}
+        apres = {r.name: r for r in self.recipes}
+        dits = [f'« {nom} » modifiée' for nom, r in apres.items()
+                if nom in avant and avant[nom] != r]
+        dits += [f'« {nom} » ajoutée' for nom in apres if nom not in avant]
+        dits += [f'« {nom} » retirée' for nom in avant if nom not in apres]
+        if len(apres) < len(self.recipes):
+            dits.append('deux process du même nom')
+        if not dits and self.recipes != self._rangees:
+            dits = ['ordre de la liste']
+        return dits
+
+    def modifiee(self) -> bool:
+        """Vrai s'il y a quelque chose à perdre."""
+        return self.recipes != self._rangees
+
+    def _dire_modifs(self) -> None:
+        dits = self.modifications() if self.modifiee() else []
+        self.w_dirty.setVisible(bool(dits))
+        self.w_dirty.setText(
+            'Non enregistré : ' + ', '.join(dits[:3])
+            + (f' et {len(dits) - 3} autre(s)' if len(dits) > 3 else '')
+            if dits else '')
+
+    def peut_quitter(self) -> bool:
+        """Vrai si l'on peut partir ou relire : rien en suspens, ou
+        l'opérateur a tranché.
+
+        Quitter le gestionnaire, l'ouvrir de nouveau, importer des
+        réglages relisaient la bibliothèque : une demi-heure de réglages
+        non enregistrés disparaissait sans un mot.
+        """
+        if not self.modifiee():
+            return True
+        dits = self.modifications()
+        reste = f'\n… et {len(dits) - 8} autre(s)' if len(dits) > 8 else ''
+        reponse = QMessageBox.question(
+            self, 'Process',
+            'Enregistrer les modifications des process ?\n\n• '
+            + '\n• '.join(dits[:8]) + reste,
+            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
+            QMessageBox.Save)
+        if reponse == QMessageBox.Save:
+            return self._save()
+        if reponse == QMessageBox.Discard:
+            self.reload()
+            return True
+        return False
+
+    def _revert(self) -> None:
+        """*Rétablir* : relit la bibliothèque, après avoir dit ce qui s'en
+        va."""
+        if self.modifiee() and QMessageBox.question(
+                self, 'Rétablir',
+                'Abandonner les modifications non enregistrées ?\n\n• '
+                + '\n• '.join(self.modifications()[:8])) != \
+                QMessageBox.StandardButton.Yes:
+            return
+        self.reload()
 
     def _fill_style_shown(self, *_) -> None:
         """Angle, rotation et croisement n'ont pas de sens en anneaux."""
@@ -847,34 +968,40 @@ class RecipeManager(QWidget):
         """
         if self._guard or not (0 <= self._current < len(self.recipes)):
             return
+        avant = self.recipes[self._current]
         self.recipes[self._current] = dataclasses.replace(
-            self.recipes[self._current],
+            avant,
             name=self.w_name.text().strip() or 'sans nom',
             folder=self.w_folder.text().strip(),
             tool_number=self.w_tool.value(),
-            power_percent=self.w_power.value(),
-            speed_mm_min=self.w_speed.value() * SPEED_FROM_DISPLAY,
+            power_percent=saisi(self.w_power, avant.power_percent),
+            speed_mm_min=saisi(self.w_speed, avant.speed_mm_min,
+                               SPEED_FROM_DISPLAY),
             passes=self.w_passes.value(),
-            frequency_khz=self.w_freq.value(),
+            frequency_khz=saisi(self.w_freq, avant.frequency_khz),
             pulse_width_ns=self.w_pulse.value(),
-            hatch_mm=self.w_hatch.value(),
-            hatch_angle_deg=self.w_hangle.value(),
-            hatch_angle_step_deg=self.w_hstep.value(),
+            hatch_mm=saisi(self.w_hatch, avant.hatch_mm),
+            hatch_angle_deg=saisi(self.w_hangle, avant.hatch_angle_deg),
+            hatch_angle_step_deg=saisi(self.w_hstep,
+                                       avant.hatch_angle_step_deg),
             hatch_cross=self.w_hcross.isChecked(),
             link_paths=self.w_link.isChecked(),
             fill_style=self.w_fill.currentData() or 'hatch',
-            hatch_inset_mm=self.w_hinset.value(),
+            hatch_outline=self.w_outline.isChecked(),
+            hatch_inset_mm=saisi(self.w_hinset, avant.hatch_inset_mm),
             wobble=self.w_wob.currentData() or 'none',
-            wobble_amp_mm=self.w_wamp.value(),
-            wobble_pitch_mm=self.w_wpitch.value(),
+            wobble_amp_mm=saisi(self.w_wamp, avant.wobble_amp_mm),
+            wobble_pitch_mm=saisi(self.w_wpitch, avant.wobble_pitch_mm),
             depth_mode=self.w_depth_mode.currentData() or 'step',
-            depth_step_mm=self.w_depth_step.value(),
-            depth_total_mm=self.w_depth_total.value(),
+            depth_step_mm=saisi(self.w_depth_step, avant.depth_step_mm),
+            depth_total_mm=saisi(self.w_depth_total, avant.depth_total_mm),
             treatment=self.w_treatment.currentData(),
         )
         self._describe_depth(self.recipes[self._current])
         self._decrire_oscillation()
         r = self.recipes[self._current]
+        self._dire_couple(r)
+        self._dire_modifs()
         item = self.w_list.currentItem()
         if item is not None and item.data(0, Qt.UserRole) == self._current:
             # changer de dossier change de branche : il faut reconstruire,
@@ -952,6 +1079,7 @@ class RecipeManager(QWidget):
         modele = self.w_treatment.currentData()
         self.recipes[self._current] = dataclasses.replace(
             self.recipes[self._current], treatment=modele)
+        self._dire_modifs()
         self.w_treat_info.setText(modele.describe() if modele else
                                   'Le dessin est gravé tel quel.')
 
@@ -964,6 +1092,7 @@ class RecipeManager(QWidget):
         qui suivait la réécrivait par-dessus, effaçant l'import.
         """
         self.recipes = load_local()
+        self._rangees = list(self.recipes)
         set_recipe_library(self.recipes)
         self._refresh_list(min(self._current, len(self.recipes) - 1))
         if self.recipes:
@@ -1076,8 +1205,8 @@ class RecipeManager(QWidget):
         depart = pathlib.Path(session.start_folder('reglages'))
         chemin, _ = QFileDialog.getSaveFileName(
             self, 'Exporter les process',
-            str(depart / f'process {echange.poste()}'
-                + echange.SUFFIX_PROCESS),
+            str(depart / (f'process {echange.poste()}'.strip()
+                          + echange.SUFFIX_PROCESS)),
             echange.FILTRE_PROCESS)
         if not chemin:
             return
@@ -1124,10 +1253,13 @@ class RecipeManager(QWidget):
         # vient d'arriver
         self._replies -= {r.folder for r in retenues
                           if getattr(r, 'folder', '')}
-        self._refresh_list(len(self.recipes) - 1)
+        self._refresh_list(next(
+            (i for i, r in enumerate(self.recipes)
+             if r.name == retenues[0].name), len(self.recipes) - 1))
         self._save()
 
-    def _save(self) -> None:
+    def _save(self) -> bool:
+        """Range la bibliothèque. Faux si elle n'a pas pu l'être."""
         names = [r.name for r in self.recipes]
         doubles = {n for n in names if names.count(n) > 1}
         if doubles:
@@ -1137,7 +1269,18 @@ class RecipeManager(QWidget):
                 + ', '.join(sorted(doubles))
                 + '.\nLa liste déroulante ne permettrait plus de les '
                   'distinguer.')
-            return
-        save_local(self.recipes)
-        set_recipe_library(self.recipes)
+            return False
+        try:
+            save_local(self.recipes)
+        except OSError as exc:
+            QMessageBox.warning(
+                self, 'Process',
+                f'La bibliothèque n\'a pas pu être enregistrée :\n{exc}')
+            return False
+        self._rangees = list(self.recipes)
+        # une copie : la liste du gestionnaire s'édite sur place, et la
+        # bibliothèque ne doit montrer que ce qui est enregistré
+        set_recipe_library(self._rangees)
+        self._dire_modifs()
         self.saved.emit(len(self.recipes))
+        return True

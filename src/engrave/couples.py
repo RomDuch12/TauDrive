@@ -1,11 +1,12 @@
 """Couples fréquence / impulsion / F-T pulse couples.
 
 Sur une source **MOPA**, la durée d'impulsion et la fréquence ne sont pas
-deux réglages libres : chaque forme d'onde a sa fréquence de répétition
-maximale, et l'énergie par impulsion s'effondre au-delà. Les régler
-séparément dans un coupon d'essai produit donc des cases qui ne veulent
-rien dire — une impulsion de 2 ns à 50 kHz ne marque rien, une de 250 ns
-à 1000 kHz est hors d'atteinte.
+deux réglages libres : chaque forme d'onde a sa **fréquence de coupure**.
+Au-dessus, la source donne toute sa puissance ; au-dessous, elle la
+baisse pour tenir sa puissance de crête. Les régler séparément dans un
+coupon d'essai produit donc des cases qui ne veulent rien dire — une
+impulsion de 2 ns à 50 kHz ne reçoit que 4 % de la puissance demandée,
+une de 250 ns à 1000 kHz est bridée par la source.
 
 Ce qui se fait varier utilement, c'est le **couple** : *1300-2*, *375-9*,
 *250-13* — la fréquence en kHz, puis la durée en ns. Un axe de coupon
@@ -14,10 +15,9 @@ réglages d'un bloc.
 
 **Deux tables.**
 
-* La **table constructeur** : les treize formes d'onde de la source,
-  chacune avec sa fréquence de répétition maximale. Lecture seule, et
-  seule disponible en mode normal — un opérateur ne doit pas pouvoir
-  inventer un couple que la source refusera.
+* La **table constructeur** : les seize formes d'onde de la source,
+  chacune à sa fréquence de coupure — le point où un tir porte le plus
+  d'énergie. Lecture seule, et seule disponible en mode normal.
 * Les **couples d'atelier**, réservés au mode expert, avec un
   gestionnaire complet. C'est là qu'on range ce qu'on a mesuré sur pièce,
   **sous le nom du travail qu'il sert** — *Client A fin* — car c'est
@@ -26,12 +26,18 @@ réglages d'un bloc.
   (`plugins.Api.add_couples`), le cœur libre n'en a aucun.
 
 Un troisième jeu se **récolte** : les couples réellement portés par les
-72 outils du magasin de la machine. Ceux-là ne sont pas supposés, ils
+outils du magasin de la machine. Ceux-là ne sont pas supposés, ils
 ont gravé.
+
+`diagnose` dit ce que la source fera d'un couple quelconque — puissance
+disponible, énergie par tir, bridage — et `export_waveforms` écrit la
+table dans un fichier que d'autres logiciels peuvent lire.
 """
 from __future__ import annotations
 
 import dataclasses
+import json
+import pathlib
 from dataclasses import dataclass
 
 from PySide6.QtCore import Qt
@@ -73,46 +79,213 @@ class Couple:
         titre += f'{self.pulse_width_ns:g} ns)'
         return f'{titre}   —   {self.name}' if self.name else titre
 
-    def duty_percent(self) -> float:
-        """Rapport cyclique τ × f, en %. Au-delà de 5 %, on est suspect."""
-        return self.pulse_width_ns * 1e-9 * self.frequency_khz * 1e3 * 100.0
-
     def values(self) -> dict:
         """Ce qu'il pose dans une process."""
         return {'frequency_khz': float(self.frequency_khz),
                 'pulse_width_ns': int(self.pulse_width_ns)}
 
 
-#: Table constructeur de la source JPT MOPA 30 W de la TAU 10×10 SMART.
+@dataclass(frozen=True)
+class Waveform:
+    """Une forme d'onde de la source : une ligne de la table du fabricant."""
+    pulse_width_ns: int
+    #: Fréquence de coupure du modèle 20 W, en kHz.
+    cutoff_20w_khz: float
+    #: Fréquence de coupure du modèle 30 W — celui de la machine.
+    cutoff_khz: float
+    #: Fréquence maximale de cette forme d'onde, en kHz.
+    top_khz: float
+
+    def max_khz(self) -> float:
+        """Fréquence maximale **utile**, bridage de protection compris."""
+        if self.pulse_width_ns >= LONG_PULSE_NS:
+            return min(self.top_khz, LONG_PULSE_MAX_KHZ)
+        return self.top_khz
+
+    def couple(self) -> Couple:
+        return Couple(self.cutoff_khz, self.pulse_width_ns, 'constructeur')
+
+
+#: Modèle de la source, et ce que son manuel en dit.
+SOURCE = 'JPT YDFLP-E-30-M7-S-R'
+MANUAL = ('JPT, YDFLP-E-20/30-M7 User Manual V1.4, '
+          'table 4 « Cut-off Frequency Value »')
+#: Puissance moyenne de la source, en watts.
+SOURCE_W = 30.0
+#: Énergie maximale d'un tir, en millijoules.
+PULSE_MAX_MJ = 0.8
+#: À partir de cette durée d'impulsion, la source bride la fréquence
+#: « pour la sécurité et la durée de vie » — note de la table 4.
+LONG_PULSE_NS = 80
+LONG_PULSE_MAX_KHZ = 400.0
+
+#: **Les seize formes d'onde** de la source JPT MOPA 30 W (série M7).
 #:
-#: Les **treize formes d'onde** de la source, avec la fréquence de
-#: répétition maximale de chacune. Relevée sur la machine : aucun fichier
-#: livré ne la porte — la table est dans le firmware, et la GUI JPT
-#: l'interroge en RS-232 au démarrage (cf. `limites-machine.md` §2).
+#: La fréquence de la table est une **coupure, non un plafond** : le
+#: manuel garantit la puissance attendue au-dessus, et dit qu'au-dessous
+#: la puissance baisse d'autant pour tenir la puissance de crête. Chaque
+#: couple de la table est donc le point où cette forme d'onde porte **le
+#: plus d'énergie par tir** ; monter en fréquence divise cette énergie,
+#: descendre fait perdre de la puissance sans rien gagner par tir.
 #:
-#: La lecture est franche : plus l'impulsion est longue, plus la
-#: fréquence plafonne bas. De 2 ns à 1300 kHz — impulsions très courtes,
-#: cadence très haute, marquage superficiel — jusqu'à 500 ns à 37 kHz,
-#: où chaque impulsion porte toute son énergie et creuse.
+#: Treize de ces lignes avaient été relevées sur la machine, dont la
+#: source rend la table en RS-232 : elles sont, valeur pour valeur, la
+#: colonne 30 W du manuel — c'est ce qui a identifié le modèle. Les
+#: trois autres (4, 6 et 150 ns) viennent du manuel seul.
 #:
-#: Les quatre dernières partagent 37 kHz : au-delà de 200 ns, c'est
-#: l'énergie par impulsion qui commande, et la source ne suit plus en
-#: cadence.
-FACTORY: tuple[Couple, ...] = (
-    Couple(1300, 2, 'constructeur'),
-    Couple(375, 9, 'constructeur'),
-    Couple(250, 13, 'constructeur'),
-    Couple(170, 20, 'constructeur'),
-    Couple(135, 30, 'constructeur'),
-    Couple(110, 45, 'constructeur'),
-    Couple(100, 60, 'constructeur'),
-    Couple(90, 80, 'constructeur'),
-    Couple(80, 100, 'constructeur'),
-    Couple(37, 200, 'constructeur'),
-    Couple(37, 250, 'constructeur'),
-    Couple(37, 350, 'constructeur'),
-    Couple(37, 500, 'constructeur'),
+#: Jusqu'à la 1.271, cette table était lue à l'envers, comme une
+#: fréquence à ne pas dépasser.
+WAVEFORMS: tuple[Waveform, ...] = (
+    Waveform(2, 850, 1300, 4000),
+    Waveform(4, 500, 750, 4000),
+    Waveform(6, 320, 480, 4000),
+    Waveform(9, 250, 375, 4000),
+    Waveform(13, 170, 250, 3000),
+    Waveform(20, 115, 170, 3000),
+    Waveform(30, 90, 135, 3000),
+    Waveform(45, 75, 110, 2000),
+    Waveform(60, 65, 100, 2000),
+    Waveform(80, 60, 90, 2000),
+    Waveform(100, 55, 80, 1000),
+    Waveform(150, 30, 45, 1000),
+    Waveform(200, 25, 37, 1000),
+    Waveform(250, 25, 37, 900),
+    Waveform(350, 25, 37, 600),
+    Waveform(500, 25, 37, 500),
 )
+
+#: Les mêmes, en couples : chaque forme d'onde à sa coupure.
+FACTORY: tuple[Couple, ...] = tuple(w.couple() for w in WAVEFORMS)
+
+
+def waveform(pulse_ns: float) -> Waveform:
+    """La forme d'onde la plus proche de cette durée d'impulsion."""
+    return min(WAVEFORMS, key=lambda w: abs(w.pulse_width_ns - pulse_ns))
+
+
+def power_share(f_khz: float, pulse_ns: float) -> float:
+    """Part de la puissance demandée que la source donnera, de 0 à 1.
+
+    Toute, à la coupure et au-dessus ; au-dessous, l'énergie par tir
+    reste celle de la coupure et la puissance suit la fréquence.
+    """
+    if f_khz <= 0:
+        return 0.0
+    return min(1.0, f_khz / waveform(pulse_ns).cutoff_khz)
+
+
+def pulse_energy_uj(f_khz: float, pulse_ns: float,
+                    power_percent: float = 100.0) -> float:
+    """Énergie d'un tir, en microjoules — ordre de grandeur.
+
+    Puissance moyenne sur fréquence, la fréquence comptée au moins à la
+    coupure : en dessous, baisser f ne donne pas plus d'énergie par tir.
+    """
+    f = max(f_khz, waveform(pulse_ns).cutoff_khz)
+    return SOURCE_W * power_percent / 100.0 / f * 1000.0
+
+
+def diagnose(f_khz: float, pulse_ns: float,
+             power_percent: float = 100.0) -> tuple[str, str]:
+    """Ce que la source fera de ce couple : `(niveau, phrase)`.
+
+    `niveau` : 'ok' ; 'warn' si la source ne donnera pas ce qui est
+    affiché — fréquence sous la coupure, ou durée qui n'est pas une de
+    ses formes d'onde ; 'alarm' si la fréquence dépasse ce qu'elle tient.
+    """
+    w = waveform(pulse_ns)
+    tau = f'{w.pulse_width_ns:g} ns'
+    if w.pulse_width_ns != pulse_ns:
+        tau += f' (la plus proche de {pulse_ns:g} ns)'
+    if pulse_ns > WAVEFORMS[-1].pulse_width_ns:
+        return 'alarm', ('La source ne va que jusqu\'à '
+                         f'{WAVEFORMS[-1].pulse_width_ns} ns.')
+    if f_khz > w.max_khz():
+        raison = (' (bridage des impulsions de 80 ns et plus)'
+                  if w.max_khz() < w.top_khz else '')
+        return 'alarm', (f'À {tau}, la source s\'arrête à '
+                         f'{w.max_khz():g} kHz{raison}.')
+    energie = pulse_energy_uj(f_khz, pulse_ns, power_percent)
+    tir = f'≈ {_round_uj(energie)} µJ par tir'
+    part = power_share(f_khz, pulse_ns)
+    if part < 0.995:
+        return 'warn', (
+            f'Sous la coupure de {w.cutoff_khz:g} kHz à {tau} : la source '
+            f'ne donnera que {part * 100:.0f} % de la puissance réglée. '
+            f'{tir[0].upper()}{tir[1:]}.')
+    if w.pulse_width_ns != pulse_ns:
+        return 'warn', (
+            f'{pulse_ns:g} ns n\'est pas une forme d\'onde de la source ; '
+            f'la plus proche est {w.pulse_width_ns:g} ns. '
+            f'{tir[0].upper()}{tir[1:]}.')
+    return 'ok', f'Toute la puissance · {tir}.'
+
+
+def _round_uj(energie: float) -> str:
+    """Deux chiffres significatifs : c'est un ordre de grandeur."""
+    return f'{float(f"{energie:.2g}"):g}'.replace('.', ',')
+
+
+#: Format du fichier d'échange de la table — voir `export_waveforms`.
+WAVEFORMS_FORMAT = 'taudrive-formes-onde'
+
+
+def waveforms_dict() -> dict:
+    """La table, telle qu'elle s'écrit pour un autre logiciel."""
+    return {
+        'format': WAVEFORMS_FORMAT,
+        'version': 1,
+        'source': {
+            'fabricant': 'JPT', 'modele': 'YDFLP-E-30-M7-S-R',
+            'type': 'MOPA à fibre, 1064 nm',
+            'puissance_w': SOURCE_W, 'energie_max_mj': PULSE_MAX_MJ,
+            'impulsion_ns': [WAVEFORMS[0].pulse_width_ns,
+                             WAVEFORMS[-1].pulse_width_ns],
+            'frequence_khz': [1, 4000],
+        },
+        'reference': MANUAL,
+        'champs': {
+            'impulsion_ns': 'durée d\'impulsion T ; la source n\'en connaît '
+                            'pas d\'autre',
+            'coupure_khz': 'fréquence F de coupure, modèle 30 W : toute la '
+                           'puissance au-dessus ; au-dessous, la puissance '
+                           'baisse comme F / coupure',
+            'coupure_20w_khz': 'la même, modèle 20 W (YDFLP-E-20-M7-S-R)',
+            'max_khz': 'fréquence maximale utile, bridage compris',
+            'max_manuel_khz': 'fréquence maximale de la table du manuel',
+            'energie_uj': 'énergie d\'un tir à la coupure, pleine puissance '
+                          '(calculée : puissance / coupure)',
+            'couple': 'écriture d\'atelier « F-T », à la coupure',
+        },
+        'regles': [
+            'Choisir d\'abord T, puis F au-dessus de coupure_khz et '
+            'au-dessous de max_khz.',
+            f'À partir de {LONG_PULSE_NS} ns, la source bride F à '
+            f'{LONG_PULSE_MAX_KHZ:g} kHz.',
+            'Énergie d\'un tir (µJ) = puissance_w × P% / 100 / '
+            'max(F, coupure_khz) × 1000.',
+        ],
+        'formes_onde': [
+            {'impulsion_ns': w.pulse_width_ns,
+             'coupure_khz': w.cutoff_khz,
+             'coupure_20w_khz': w.cutoff_20w_khz,
+             'max_khz': w.max_khz(),
+             'max_manuel_khz': w.top_khz,
+             'energie_uj': float(
+                 f'{pulse_energy_uj(w.cutoff_khz, w.pulse_width_ns):.3g}'),
+             'couple': w.couple().key()}
+            for w in WAVEFORMS],
+    }
+
+
+def export_waveforms(path) -> pathlib.Path:
+    """Écrit la table des formes d'onde en JSON. Rend le chemin."""
+    cible = pathlib.Path(path)
+    cible.parent.mkdir(parents=True, exist_ok=True)
+    cible.write_text(json.dumps(waveforms_dict(), indent=2,
+                                ensure_ascii=False) + '\n',
+                     encoding='utf-8')
+    return cible
 
 
 #: Couples mesurés à l'atelier, nommés d'après le travail qu'ils servent.
@@ -199,6 +372,24 @@ def from_magazine() -> list[Couple]:
                   key=lambda c: (c.pulse_width_ns, c.frequency_khz))
 
 
+def magazine_issues() -> list[tuple[str, Couple, str, str]]:
+    """Les outils du magasin dont le couple ne donne pas ce qu'il affiche :
+    `(outil, couple, niveau, phrase)`, les plus graves d'abord."""
+    from . import toolstore
+    out = []
+    for outil in toolstore.tools():
+        if outil.separator() or not outil.frequency_hz or not outil.pulse_width_ns:
+            continue
+        couple = Couple(round(outil.frequency_hz / 1000.0, 3),
+                        int(outil.pulse_width_ns), 'magasin')
+        niveau, phrase = diagnose(couple.frequency_khz, couple.pulse_width_ns,
+                                  outil.power_percent)
+        if niveau != 'ok':
+            out.append((f'T{outil.number} {outil.name}', couple, niveau,
+                        phrase))
+    return sorted(out, key=lambda e: e[2] != 'alarm')
+
+
 def available(expert: bool = False) -> list[Couple]:
     """Couples proposés : la table seule en mode normal, tout en expert.
 
@@ -247,8 +438,9 @@ class CoupleManager(QDialog):
         dehors = QVBoxLayout(self)
         dehors.addWidget(QLabel(
             'Sur une source MOPA, la durée d\'impulsion et la fréquence '
-            'vont par paires.<br>La table constructeur est en lecture '
-            'seule ; les couples du poste s\'ajoutent ici.'))
+            'vont par paires.<br>La table constructeur donne la fréquence '
+            'où chaque durée porte le plus d\'énergie : restez '
+            '<b>à cette fréquence ou au-dessus</b>.'))
 
         self.w_list = QListWidget()
         self.w_list.currentItemChanged.connect(lambda *_: self._selected())
@@ -334,16 +526,13 @@ class CoupleManager(QDialog):
         if couple is None:
             self.w_note.setText(f'{len(self._couples)} couple(s) du poste.')
             return
-        rapport = couple.duty_percent()
-        alerte = ('  —  rapport cyclique élevé, à vérifier sur la source'
-                  if rapport > 5.0 else '')
+        _niveau, phrase = diagnose(couple.frequency_khz,
+                                   couple.pulse_width_ns)
         venue = {'constructeur': 'table de la source, en lecture seule',
                  'atelier': 'mesuré sur pièce, livré avec TauDrive',
                  'magasin': 'porté par un outil de la machine'}.get(
                      couple.origin, 'couple du poste')
-        self.w_note.setText(
-            f'{couple.key()} · {venue} · rapport cyclique '
-            f'{rapport:.2f} %{alerte}')
+        self.w_note.setText(f'{couple.key()} · {venue} · {phrase}')
 
     # -- gestes ------------------------------------------------------------
 

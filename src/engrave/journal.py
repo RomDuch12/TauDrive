@@ -40,6 +40,7 @@ TRACKED: tuple[tuple[str, str, str], ...] = (
     ('passes', 'passes', '{:g}'),
     ('hatch_mm', 'hachure', '{:g} mm'),
     ('hatch_angle_deg', 'angle hachure', '{:g} deg'),
+    ('hatch_outline', 'contour', '{}'),
     ('depth_mode', 'mode profondeur', '{}'),
     ('depth_step_mm', 'profondeur/passe', '{:g} mm'),
     ('depth_total_mm', 'profondeur totale', '{:g} mm'),
@@ -57,6 +58,8 @@ def _format(field: str, value, gabarit: str) -> str:
             return f'{float(value) * SPEED_TO_DISPLAY:g} {SPEED_UNIT}'
         except (TypeError, ValueError):
             return str(value)
+    if field == 'hatch_outline':
+        return 'grave' if value else 'non grave'
     try:
         return gabarit.format(value)
     except (TypeError, ValueError):
@@ -83,6 +86,10 @@ def snapshot(document: Document, *, optimize: bool = False,
         'masquees': sum(1 for s in document.shapes if not s.visible),
         'optimiser': bool(optimize),
         'grouper': bool(group_by_recipe),
+        # absente quand c'est la stratégie d'origine : le premier export
+        # d'un travail d'avant n'annonce pas un changement qui n'en est pas
+        **({'strategie': 'ligne par ligne'}
+           if document.strategy == 'rows' else {}),
         'recipes': recettes,
     }
 
@@ -97,6 +104,10 @@ def differences(avant: dict, apres: dict) -> list[str]:
                          ('grouper', 'grouper par process')):
         if avant.get(cle) != apres.get(cle):
             out.append(f'{libelle} : {avant.get(cle)} -> {apres.get(cle)}')
+    if avant.get('strategie') != apres.get('strategie'):
+        out.append('strategie : '
+                   f'{avant.get("strategie") or "forme par forme"} -> '
+                   f'{apres.get("strategie") or "forme par forme"}')
 
     anciennes = avant.get('recipes', avant.get('process', {}))
     nouvelles = apres.get('recipes', apres.get('process', {}))
@@ -107,7 +118,9 @@ def differences(avant: dict, apres: dict) -> list[str]:
     for nom in sorted(set(anciennes) & set(nouvelles)):
         a, b = anciennes[nom], nouvelles[nom]
         for champ, libelle, gabarit in TRACKED:
-            if a.get(champ) != b.get(champ):
+            # un champ que l'ancien état ne suivait pas est inconnu, et
+            # non changé
+            if champ in a and a[champ] != b.get(champ):
                 out.append(f'{nom} - {libelle} : '
                            f'{_format(champ, a.get(champ), gabarit)} -> '
                            f'{_format(champ, b.get(champ), gabarit)}')

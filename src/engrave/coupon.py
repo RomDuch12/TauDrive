@@ -444,7 +444,7 @@ FIXED: tuple[tuple[str, float, float, int, bool], ...] = (
     ('hatch_mm', 0.0, 5.0, 3, False),
     ('passes', 1, 50, 0, False),
     ('depth_total_mm', 0.0, 5.0, 3, False),
-    ('frequency_khz', 1.0, 1300.0, 1, True),
+    ('frequency_khz', 1.0, 4000.0, 1, True),
     ('pulse_width_ns', 1, 65535, 0, True),
 )
 

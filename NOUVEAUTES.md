@@ -82,3 +82,38 @@ chaque version publiée.
   n'est plus embarqué.
 - Le dépôt public a son propre README : ce que fait TauDrive, sécurité,
   indépendance vis-à-vis des fabricants, plugins.
+
+### v1.272.0 — couples F-T corrigés, process, stratégie, bibliothèque
+
+- **Couples fréquence-impulsion** : la fréquence de la table est une
+  **coupure**, un plancher — au-dessous, la source baisse la puissance.
+  TauDrive la lisait comme un maximum. Seize formes d'onde au lieu de
+  treize, d'après le manuel du constructeur. Sous les champs d'une process,
+  TauDrive dit ce que la source fera : pleine puissance, part perdue,
+  fréquence hors d'atteinte, énergie par tir (EX-272). Aucune process n'est
+  modifiée.
+- **Mode expert** sans mot de passe : un clic. Il se coupe toujours en
+  quittant TauDrive (EX-273).
+- **Process** : le bouton *Exporter…* plantait, il marche ; *Importer…*
+  garde deux process du même nom. Les modifications non enregistrées sont
+  affichées, et TauDrive demande avant de les perdre — Enregistrer,
+  Abandonner ou Annuler. Réenregistrer sous un nom existant propose de
+  mettre à jour ou de créer. Valider un champ sans rien y taper n'arrondit
+  plus sa valeur (EX-274).
+- **Graver le contour**, oui ou non : le remplissage seul, sans le tour des
+  formes (EX-275).
+- **Stratégie de gravure**, menu *Paramètres* : forme par forme, comme
+  avant, ou ligne par ligne sur toute la plaque. Les mêmes traits dans un
+  autre ordre ; c'est souvent plus long, et TauDrive donne les deux durées
+  (EX-276).
+- **Ouvrir** un fichier le relit du disque, même s'il est déjà ouvert : un
+  onglet modifié reste à côté. Enregistrer prévient si le fichier a changé
+  entre-temps (EX-277).
+- **Ajouter à la bibliothèque…** (Ctrl+Maj+B) range la sélection, avec ses
+  process (EX-278).
+- **Q** groupe et **S** dégroupe dans toute la fenêtre, et plus seulement
+  sur le dessin (EX-279).
+- Guide des paramètres au menu *?* ; un plugin peut y ajouter sa page.
+
+Pour revenir à une version plus ancienne : elle ouvre ces documents, mais
+grave le contour et l'ordre d'origine.

@@ -86,6 +86,7 @@ class Registry:
     montage: dict | None = None                              # gabarit livré
     machine: str = ''
     about: list = field(default_factory=list)
+    guides: list = field(default_factory=list)               # (titre, html)
     autotests: list = field(default_factory=list)            # (nom, fonction(check))
 
 
@@ -167,6 +168,16 @@ class Api:
 
     def add_about(self, line: str) -> None:
         self._r.about.append(str(line))
+
+    def add_guide(self, title: str, page) -> None:
+        """Page ajoutée au guide des paramètres (bouton **?**), et au menu
+        d'aide. `page` : du HTML, ou une fonction sans argument qui le
+        rend — appelée à l'ouverture, avec le magasin d'outils lu. Le
+        style du thème est posé devant ; `refuse`, `reserve`, `tenu` et
+        `note` y sont des classes prêtes."""
+        if not str(title).strip():
+            raise ValueError('une page de guide a un titre')
+        self._r.guides.append((str(title).strip(), page))
 
     def add_autotest(self, name: str, fn: Callable) -> None:
         """Contrôle de l'autotest (grappe `plugins`) : `fn(check)`, où

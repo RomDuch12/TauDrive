@@ -137,6 +137,17 @@ class Recipe:
     #: 'hatch' par défaut : une process d'avant grave comme avant, et
     #: l'ancienne version, qui ignore le champ, hachure.
     fill_style: str = 'hatch'
+    #: **Graver le contour** d'une forme remplie, en plus du remplissage.
+    #:
+    #: Décoché, seules les rangées sont gravées : le bord n'est plus
+    #: souligné d'un trait — aplat plus doux, moins d'allumages, et pas
+    #: de seconde chauffe au bord d'un texte fin. Une forme sans
+    #: remplissage, et un trait ouvert, gardent toujours leur tracé :
+    #: il n'y aurait rien d'autre à graver.
+    #:
+    #: Écrit dans les fichiers **seulement quand il est décoché** : une
+    #: process d'avant se relit et se réécrit sans y toucher.
+    hatch_outline: bool = True
 
     # --- oscillation du faisceau ---
     #: Forme de l'oscillation superposée : 'none' | 'circle' | 'eight' |
@@ -749,12 +760,23 @@ def recipe_from_dict(data: dict, report: list | None = None,
         values['treatment'] = brut
     elif brut is not None:
         note_repair(report, f'{where}traitement illisible, retiré')
+    # absent d'un fichier, ce champ veut dire « contour gravé » — voir
+    # `recipe_to_dict` — quoi qu'un plugin donne à une process neuve
+    values.setdefault('hatch_outline', True)
     return default_recipe(**values)
 
 
 def recipe_to_dict(recipe: Recipe) -> dict:
+    """La process en dictionnaire, telle qu'elle s'écrit partout.
+
+    Les champs ajoutés depuis la 1.272 n'y figurent que s'ils changent
+    quelque chose : un fichier sans eux se lit partout, VectorDrive
+    compris, sans « champ inconnu »."""
     import dataclasses as _dc
-    return _dc.asdict(recipe)
+    champs = _dc.asdict(recipe)
+    if recipe.hatch_outline:
+        del champs['hatch_outline']
+    return champs
 
 
 @dataclass
@@ -825,6 +847,20 @@ class Path(Shape):
         return f'tracé {len(self.polylines)} polyligne(s){origin}'
 
 
+#: Les stratégies de gravure d'un document : clé, nom, explication.
+STRATEGIES: tuple[tuple[str, str, str], ...] = (
+    ('shapes', 'Forme par forme',
+     'Chaque forme est finie — remplissage et contour — avant de passer à '
+     'la suivante. Les sauts sont courts, et l\'ordre est celui de la '
+     'liste des formes.'),
+    ('rows', 'Ligne par ligne',
+     'Le remplissage de toutes les formes d\'une même process est balayé '
+     'ensemble, rangée après rangée, d\'un bout à l\'autre du travail ; '
+     'les contours viennent après. La matière chauffe de façon plus '
+     'uniforme, au prix de sauts plus nombreux.'),
+)
+
+
 @dataclass
 class Document:
     """Un plan de travail et ses formes."""
@@ -860,6 +896,15 @@ class Document:
     #: suit le document — rouvrir le travail de la semaine dernière
     #: retrouve sa process.
     last_recipe: Recipe | None = None
+
+    #: **Stratégie de gravure** de tout le travail : 'shapes' — une forme
+    #: après l'autre — ou 'rows' — ligne par ligne, d'un bout à l'autre du
+    #: travail. Voir `toolpath.build_passes`.
+    #:
+    #: Elle suit le document, et non le poste : elle change l'ordre dans
+    #: lequel la matière chauffe, donc la pièce. Écrite dans le fichier
+    #: seulement si elle n'est pas 'shapes'.
+    strategy: str = 'shapes'
 
     #: Réglages du coupon d'essai qui a produit ce document, s'il en vient.
     #:
