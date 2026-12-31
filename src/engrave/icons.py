@@ -572,6 +572,11 @@ def icon(name: str, color: str | QColor | None = None) -> QIcon:
     return result
 
 
+def connues() -> dict[int, tuple[str, str]]:
+    """Le dessin et la teinte des icônes en service, par leur clé Qt."""
+    return {i.cacheKey(): nom for nom, i in _CACHE.items()}
+
+
 def clear_cache() -> None:
     """À appeler lors d'un changement de thème."""
     _CACHE.clear()

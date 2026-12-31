@@ -1,0 +1,574 @@
+//! Texte en contours, et choix de la police. Portage de `textvec.py` et
+//! `fontmap.py`.
+//!
+//! La taille d'un texte est sa **hauteur de capitale** ; un SVG ou un PDF
+//! donnent un cadratin : voir `rapport_cadratin`.
+
+use crate::geom::{bornes, contours_non_nuls, cubique, racine, se_touchent, Point, Polyligne};
+use crate::registre::{self, Ruche};
+use crate::{Erreur, Resultat};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use ttf_parser::{Face, GlyphId, OutlineBuilder, PlatformId};
+
+const DOSSIER: &str = "C:/Windows/Fonts";
+const DEFAUTS: [&str; 5] = ["arial.ttf", "segoeui.ttf", "calibri.ttf", "consola.ttf", "DejaVuSans.ttf"];
+const SUFFIXES: [&str; 4] = ["ttf", "otf", "ttc", "otc"];
+/// Les réglages de TauDrive, partagés : polices ajoutées, substitutions.
+const REGLAGES: &str = r"Software\Cielle\TauDrive\polices";
+
+const ALIAS: [(&str, &str); 14] = [
+    ("arial", "Arial"),
+    ("helvetica", "Arial"),
+    ("arialmt", "Arial"),
+    ("times new roman", "Times New Roman"),
+    ("times", "Times New Roman"),
+    ("timesnewromanpsmt", "Times New Roman"),
+    ("courier new", "Courier New"),
+    ("courier", "Courier New"),
+    ("couriernewpsmt", "Courier New"),
+    ("calibri", "Calibri"),
+    ("segoe ui", "Segoe UI"),
+    ("verdana", "Verdana"),
+    ("tahoma", "Tahoma"),
+    ("georgia", "Georgia"),
+];
+
+fn suffixe(p: &Path) -> String {
+    p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+/// `(chemin, rang)` d'une désignation : `msgothic.ttc#2`.
+fn designation(spec: &str) -> (&str, u32) {
+    if let Some((chemin, rang)) = spec.rsplit_once('#') {
+        if let Ok(n) = rang.parse() {
+            return (chemin, n);
+        }
+    }
+    (spec, 0)
+}
+
+// --- la liste des polices du poste -----------------------------------------
+
+fn u16be(b: &[u8], i: usize) -> Option<u32> {
+    Some(u32::from(u16::from_be_bytes(b.get(i..i + 2)?.try_into().ok()?)))
+}
+
+fn u32be(b: &[u8], i: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?))
+}
+
+fn morceau(f: &mut std::fs::File, ou: u64, taille: usize) -> Option<Vec<u8>> {
+    let mut v = vec![0; taille];
+    f.seek(SeekFrom::Start(ou)).ok()?;
+    f.read_exact(&mut v).ok()?;
+    Some(v)
+}
+
+/// Le nom complet d'une face, à défaut sa famille, dans la table `name`.
+/// Seule cette table est lue : la liste du poste se fait sans charger des
+/// centaines de mégaoctets.
+fn nom_face(f: &mut std::fs::File, debut: u64) -> Option<String> {
+    let entete = morceau(f, debut, 12)?;
+    let nb = u16be(&entete, 4)? as usize;
+    let tables = morceau(f, debut + 12, nb * 16)?;
+    let t = tables.chunks(16).find(|t| &t[..4] == b"name")?;
+    let (ou, taille) = (u32be(t, 8)?, u32be(t, 12)?);
+    let table = morceau(f, u64::from(ou), taille.min(4 << 20) as usize)?;
+    let (nb, base) = (u16be(&table, 2)? as usize, u16be(&table, 4)? as usize);
+    let mut meilleur = String::new();
+    for i in 0..nb {
+        let e = 6 + i * 12;
+        let id = u16be(&table, e + 6)?;
+        if id != 4 && id != 1 {
+            continue;
+        }
+        let (platef, codage) = (u16be(&table, e)?, u16be(&table, e + 2)?);
+        let (l, o) = (u16be(&table, e + 8)? as usize, u16be(&table, e + 10)? as usize);
+        let Some(brut) = table.get(base + o..base + o + l) else { continue };
+        let Some(nom) = decode_nom(platef, codage, brut) else { continue };
+        let nom = nom.trim().to_string();
+        if !nom.is_empty() && (meilleur.is_empty() || id == 4) {
+            meilleur = nom;
+            if id == 4 {
+                break;
+            }
+        }
+    }
+    Some(meilleur)
+}
+
+fn decode_nom(platef: u32, codage: u32, brut: &[u8]) -> Option<String> {
+    use encoding_rs::*;
+    let codec = match (platef, codage) {
+        (1, 0) => MACINTOSH,
+        (1, 1) | (3, 2) => SHIFT_JIS,
+        (1, 2) | (3, 4) => BIG5,
+        (1, 3) | (3, 5) => EUC_KR,
+        (1, 25) | (3, 3) => GBK,
+        (1, _) => return None,
+        _ => {
+            let mots: Vec<u16> = brut.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+            return String::from_utf16(&mots).ok();
+        }
+    };
+    codec.decode_without_bom_handling_and_without_replacement(brut).map(|c| c.into_owned())
+}
+
+/// Les faces d'un fichier : `(nom, désignation)`.
+fn faces(chemin: &Path) -> Vec<(String, String)> {
+    let base = chemin.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let texte = chemin.to_string_lossy().into_owned();
+    let seule = |nom: Option<String>| vec![(nom.filter(|n| !n.is_empty()).unwrap_or(base.clone()), texte.clone())];
+    let Ok(mut f) = std::fs::File::open(chemin) else {
+        return seule(None);
+    };
+    if !matches!(suffixe(chemin).as_str(), "ttc" | "otc") {
+        return seule(nom_face(&mut f, 0));
+    }
+    let rangs = (|| {
+        let tete = morceau(&mut f, 0, 12)?;
+        let nb = (&tete[..4] == b"ttcf").then(|| u32be(&tete, 8))??;
+        let table = morceau(&mut f, 12, nb.min(256) as usize * 4)?;
+        Some(table.chunks(4).filter_map(|c| u32be(c, 0)).collect::<Vec<_>>())
+    })();
+    match rangs {
+        None => seule(nom_face(&mut f, 0)),
+        Some(rangs) => rangs
+            .into_iter()
+            .enumerate()
+            .map(|(i, debut)| {
+                let nom = nom_face(&mut f, u64::from(debut)).filter(|n| !n.is_empty());
+                let spec = if i == 0 { texte.clone() } else { format!("{texte}#{i}") };
+                (nom.unwrap_or_else(|| format!("{base} {}", i + 1)), spec)
+            })
+            .collect(),
+    }
+}
+
+fn recense() -> Vec<(String, String)> {
+    let mut fichiers: Vec<PathBuf> = Vec::new();
+    let mut vus = HashSet::new();
+    let mut retenir = |p: PathBuf| {
+        if SUFFIXES.contains(&suffixe(&p).as_str())
+            && p.is_file()
+            && vus.insert(p.to_string_lossy().replace('/', "\\").to_lowercase())
+        {
+            fichiers.push(p);
+        }
+    };
+    let mut dossiers = vec![PathBuf::from(r"C:\Windows\Fonts")];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|l| !l.is_empty()) {
+        dossiers.push(PathBuf::from(local).join(r"Microsoft\Windows\Fonts"));
+    }
+    for d in dossiers {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            retenir(e.path());
+        }
+    }
+    for ruche in [Ruche::Machine, Ruche::Utilisateur] {
+        for v in registre::valeurs(ruche, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") {
+            let p = PathBuf::from(&v);
+            retenir(if p.is_absolute() { p } else { Path::new(r"C:\Windows\Fonts").join(p) });
+        }
+    }
+    for v in registre::lire(Ruche::Utilisateur, REGLAGES, "fichiers") {
+        retenir(PathBuf::from(v));
+    }
+    let mut noms = HashSet::new();
+    let mut liste: Vec<(String, String)> =
+        fichiers.iter().flat_map(|f| faces(f)).filter(|(nom, _)| noms.insert(nom.clone())).collect();
+    liste.sort_by_cached_key(|(nom, _)| nom.to_lowercase());
+    liste
+}
+
+// --- une police ouverte ----------------------------------------------------
+
+/// Glyphe et tolérance → contours.
+type Glyphes = HashMap<(u16, u64), Rc<Vec<Polyligne>>>;
+
+struct Police {
+    face: Face<'static>,
+    upem: f64,
+    /// Rang de la table de caractères retenue dans `cmap`.
+    table: Option<u16>,
+    /// Hauteur de capitale mesurée sur le dessin ; 0 si introuvable.
+    capitale: f64,
+    glyphes: RefCell<Glyphes>,
+}
+
+struct Crayon {
+    contours: Vec<Polyligne>,
+    courant: Polyligne,
+    tolerance: f64,
+}
+
+impl Crayon {
+    fn range(&mut self) {
+        let c = std::mem::take(&mut self.courant);
+        if c.len() > 2 {
+            self.contours.push(c);
+        }
+    }
+
+    fn courbe(&mut self, p1: Point, p2: Point, p3: Point) {
+        let p0 = *self.courant.last().unwrap_or(&p1);
+        self.courant.extend(cubique(p0, p1, p2, p3, self.tolerance));
+    }
+}
+
+fn pt(x: f32, y: f32) -> Point {
+    (f64::from(x), f64::from(y))
+}
+
+/// Une quadratique s'élève exactement en cubique.
+pub fn eleve(p0: Point, q: Point, p3: Point) -> (Point, Point) {
+    const K: f64 = 2.0 / 3.0;
+    ((p0.0 + K * (q.0 - p0.0), p0.1 + K * (q.1 - p0.1)), (p3.0 + K * (q.0 - p3.0), p3.1 + K * (q.1 - p3.1)))
+}
+
+impl OutlineBuilder for Crayon {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.range();
+        self.courant = vec![pt(x, y)];
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.courant.push(pt(x, y));
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let p0 = *self.courant.last().unwrap_or(&pt(x1, y1));
+        let (a, b) = eleve(p0, pt(x1, y1), pt(x, y));
+        self.courbe(a, b, pt(x, y));
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.courbe(pt(x1, y1), pt(x2, y2), pt(x, y));
+    }
+    fn close(&mut self) {
+        if let (Some(&a), Some(&b)) = (self.courant.first(), self.courant.last()) {
+            if a != b {
+                self.courant.push(a);
+            }
+        }
+        self.range();
+    }
+}
+
+/// Le plus haut point d'un glyphe, extrêmes des courbes compris.
+struct Sommet {
+    p: Point,
+    y: f64,
+}
+
+impl Sommet {
+    fn cub(&mut self, a: Point, b: Point, c: Point) {
+        let (y0, y1, y2, y3) = (self.p.1, a.1, b.1, c.1);
+        let (k3, k2, k1) = (y3 - 3.0 * y2 + 3.0 * y1 - y0, 3.0 * (y2 - 2.0 * y1 + y0), 3.0 * (y1 - y0));
+        let (qa, qb) = (3.0 * k3, 2.0 * k2);
+        let mut racines = Vec::new();
+        if qa.abs() < 1e-9 {
+            if qb.abs() > 1e-12 {
+                racines.push(-k1 / qb);
+            }
+        } else {
+            let d = qb * qb - 4.0 * qa * k1;
+            if d >= 0.0 {
+                racines.extend([(-qb + d.sqrt()) / (2.0 * qa), (-qb - d.sqrt()) / (2.0 * qa)]);
+            }
+        }
+        for t in racines.into_iter().filter(|t| (0.0..=1.0).contains(t)) {
+            self.y = self.y.max(((k3 * t + k2) * t + k1) * t + y0);
+        }
+        self.pose(c);
+    }
+    fn pose(&mut self, p: Point) {
+        self.p = p;
+        self.y = self.y.max(p.1);
+    }
+}
+
+impl OutlineBuilder for Sommet {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.pose(pt(x, y));
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.pose(pt(x, y));
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let (a, b) = eleve(self.p, pt(x1, y1), pt(x, y));
+        self.cub(a, b, pt(x, y));
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.cub(pt(x1, y1), pt(x2, y2), pt(x, y));
+    }
+    fn close(&mut self) {}
+}
+
+/// La table de caractères, **table symbole comprise** (Wingdings, AIGDT…).
+fn table_caracteres(face: &Face) -> Option<u16> {
+    let cmap = face.tables().cmap?;
+    let numero = |p: PlatformId| match p {
+        PlatformId::Unicode => 0,
+        PlatformId::Macintosh => 1,
+        PlatformId::Iso => 2,
+        PlatformId::Windows => 3,
+        PlatformId::Custom => 4,
+    };
+    let tables: Vec<(u16, u16)> = cmap.subtables.into_iter().map(|s| (numero(s.platform_id), s.encoding_id)).collect();
+    [(3, 10), (3, 1), (0, 6), (0, 4), (0, 3), (0, 2), (0, 1), (0, 0), (3, 0), (1, 0)]
+        .iter()
+        .find_map(|v| tables.iter().position(|t| t == v))
+        .or((!tables.is_empty()).then_some(0))
+        .map(|i| i as u16)
+}
+
+impl Police {
+    fn ouvrir(spec: &str) -> Option<Police> {
+        let (chemin, rang) = designation(spec);
+        // une poignée de polices par conversion : elles vivent autant que
+        // le programme
+        let octets: &'static [u8] = Box::leak(std::fs::read(chemin).ok()?.into_boxed_slice());
+        let face = Face::parse(octets, rang).ok()?;
+        let mut p = Police {
+            upem: f64::from(face.units_per_em()),
+            table: table_caracteres(&face),
+            face,
+            capitale: 0.0,
+            glyphes: RefCell::default(),
+        };
+        p.capitale = p.mesure_capitale();
+        Some(p)
+    }
+
+    fn cherche(&self, code: u32) -> Option<GlyphId> {
+        let t = self.face.tables().cmap?.subtables.get(self.table?)?;
+        t.glyph_index(code).filter(|g| g.0 != 0)
+    }
+
+    fn glyphe(&self, c: char) -> Option<GlyphId> {
+        self.cherche(c as u32).or_else(|| self.cherche(0xF000 + c as u32))
+    }
+
+    /// En TrueType, un glyphe se cale sur son approche gauche déclarée,
+    /// et non sur l'origine de son dessin.
+    fn decalage(&self, g: GlyphId) -> f64 {
+        let x_min = self.face.tables().glyf.and_then(|t| t.bbox(g)).map(|b| b.x_min);
+        x_min.zip(self.face.glyph_hor_side_bearing(g)).map_or(0.0, |(x, l)| f64::from(l) - f64::from(x))
+    }
+
+    fn mesure_capitale(&self) -> f64 {
+        for c in "HIEXTZ".chars() {
+            // sans la zone privée : une police de symboles n'a pas de
+            // capitales, et se cale sur sa hauteur déclarée
+            let Some(g) = self.cherche(c as u32) else { continue };
+            let mut s = Sommet { p: (0.0, 0.0), y: f64::NEG_INFINITY };
+            if self.face.outline_glyph(g, &mut s).is_some() && s.y > 0.0 {
+                return s.y;
+            }
+        }
+        0.0
+    }
+
+    /// La hauteur de capitale déclarée, sinon mesurée.
+    fn hauteur(&self) -> Option<f64> {
+        self.face
+            .capital_height()
+            .filter(|&c| c > 0)
+            .map(f64::from)
+            .or((self.capitale > 0.0).then_some(self.capitale))
+    }
+
+    fn echelle(&self, taille: f64) -> f64 {
+        taille / self.hauteur().unwrap_or_else(|| f64::from(self.face.ascender()))
+    }
+
+    fn avance(&self, g: GlyphId) -> f64 {
+        self.face.glyph_hor_advance(g).map_or(self.upem * 0.3, f64::from)
+    }
+
+    fn contours(&self, g: GlyphId, tolerance: f64) -> Rc<Vec<Polyligne>> {
+        let cle = (g.0, tolerance.to_bits());
+        if let Some(c) = self.glyphes.borrow().get(&cle) {
+            return c.clone();
+        }
+        let mut crayon = Crayon { contours: Vec::new(), courant: Vec::new(), tolerance };
+        self.face.outline_glyph(g, &mut crayon);
+        crayon.range();
+        let dx = self.decalage(g);
+        if dx != 0.0 {
+            crayon.contours.iter_mut().flatten().for_each(|p| p.0 += dx);
+        }
+        // une police se remplit en non nul : les traits superposés d'une
+        // police variable ne doivent pas se graver en trous
+        let c = Rc::new(contours_non_nuls(crayon.contours));
+        self.glyphes.borrow_mut().insert(cle, c.clone());
+        c
+    }
+}
+
+// --- le poste --------------------------------------------------------------
+
+/// Les polices du poste, chargées à la demande et gardées.
+#[derive(Default)]
+pub struct Polices {
+    liste: Option<Vec<(String, String)>>,
+    ouvertes: HashMap<String, Rc<Police>>,
+    resolues: HashMap<String, (String, bool)>,
+}
+
+impl Polices {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Toutes les polices du poste : `(nom, désignation)`, triées.
+    pub fn liste(&mut self) -> &[(String, String)] {
+        self.liste.get_or_insert_with(recense)
+    }
+
+    pub fn defaut() -> Resultat<String> {
+        DEFAUTS
+            .iter()
+            .map(|n| Path::new(DOSSIER).join(n))
+            .find(|p| p.exists())
+            .map(|p| p.to_string_lossy().into_owned())
+            .ok_or_else(|| Erreur::new("aucune police par défaut trouvée dans C:/Windows/Fonts"))
+    }
+
+    fn par_famille(&mut self, nom: &str) -> Option<String> {
+        let cible = nom.trim().to_lowercase().replace(',', " ");
+        if cible == "standard" {
+            return None; // le style par défaut d'un DXF, pas une police
+        }
+        self.liste()
+            .iter()
+            .find(|(famille, _)| {
+                let f = famille.trim().to_lowercase();
+                cible.starts_with(&f) || f.starts_with(&cible)
+            })
+            .map(|(_, chemin)| chemin.clone())
+    }
+
+    /// La police d'un nom déclaré, et si c'est bien elle : substitution
+    /// mémorisée par TauDrive, nom installé, alias courant, puis défaut.
+    pub fn resoudre(&mut self, nom: &str) -> Resultat<(String, bool)> {
+        let nom = nom.trim();
+        if nom.is_empty() {
+            return Ok((Self::defaut()?, false));
+        }
+        if let Some(r) = self.resolues.get(nom) {
+            return Ok(r.clone());
+        }
+        let bas = nom.to_lowercase();
+        let souvenir = registre::lire(Ruche::Utilisateur, &format!(r"{REGLAGES}\substitution"), &bas);
+        let trouve = souvenir
+            .into_iter()
+            .next()
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.par_famille(nom))
+            .or_else(|| ALIAS.iter().find(|a| a.0 == bas).and_then(|a| self.par_famille(a.1)));
+        let r = match trouve {
+            Some(chemin) => (chemin, true),
+            None => (Self::defaut()?, false),
+        };
+        self.resolues.insert(nom.to_string(), r.clone());
+        Ok(r)
+    }
+
+    fn police(&mut self, spec: &str) -> Resultat<Rc<Police>> {
+        if let Some(p) = self.ouvertes.get(spec) {
+            return Ok(p.clone());
+        }
+        let p = match Police::ouvrir(spec) {
+            Some(p) => Rc::new(p),
+            None => {
+                let defaut = Self::defaut()?;
+                if defaut == spec {
+                    return Err(Erreur::new("police par défaut illisible"));
+                }
+                self.police(&defaut)?
+            }
+        };
+        self.ouvertes.insert(spec.to_string(), p.clone());
+        Ok(p)
+    }
+
+    /// Hauteur de capitale rapportée au cadratin.
+    pub fn rapport_cadratin(&mut self, spec: &str) -> Resultat<f64> {
+        let p = self.police(spec)?;
+        Ok(p.hauteur().filter(|_| p.upem > 0.0).map_or(0.7, |c| c / p.upem))
+    }
+
+    /// Largeur d'avance d'une ligne.
+    pub fn largeur(&mut self, texte: &str, taille: f64, spec: &str) -> Resultat<f64> {
+        if texte.is_empty() {
+            return Ok(0.0);
+        }
+        let p = self.police(spec)?;
+        let total: f64 = texte.chars().map(|c| p.glyphe(c).map_or(p.upem * 0.3, |g| p.avance(g))).sum();
+        Ok(total * p.echelle(taille))
+    }
+
+    /// Contours d'une ligne, sur sa ligne de base, début en x = 0.
+    pub fn contours(&mut self, texte: &str, taille: f64, spec: &str, tolerance: f64) -> Resultat<Vec<Polyligne>> {
+        if texte.is_empty() || !(taille > 0.0) {
+            return Ok(Vec::new());
+        }
+        let p = self.police(spec)?;
+        let echelle = p.echelle(taille);
+        let tol = (tolerance / echelle).max(1e-3);
+        let mut x = 0.0;
+        let mut glyphes = Vec::new();
+        for c in texte.chars() {
+            let Some(g) = p.glyphe(c) else {
+                x += p.upem * 0.3; // caractère absent : espace
+                continue;
+            };
+            glyphes.push(
+                p.contours(g, tol)
+                    .iter()
+                    .map(|c| c.iter().map(|&(px, py)| ((px + x) * echelle, py * echelle)).collect())
+                    .collect::<Vec<Polyligne>>(),
+            );
+            x += p.avance(g);
+        }
+        Ok(lier(glyphes))
+    }
+}
+
+/// Fond en une seule matière les lettres qui se chevauchent (scripts).
+fn lier(mut glyphes: Vec<Vec<Polyligne>>) -> Vec<Polyligne> {
+    let boites: Vec<_> = glyphes.iter().map(bornes).collect();
+    let mut parent: Vec<usize> = (0..glyphes.len()).collect();
+    let mut ordre: Vec<(usize, crate::geom::Boite)> =
+        boites.iter().enumerate().filter_map(|(i, b)| b.map(|b| (i, b))).collect();
+    ordre.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
+    for (n, &(i, bi)) in ordre.iter().enumerate() {
+        for &(j, bj) in &ordre[n + 1..] {
+            if bj.0 > bi.2 {
+                break;
+            }
+            if bj.1 > bi.3 || bj.3 < bi.1 || racine(&mut parent, i) == racine(&mut parent, j) {
+                continue;
+            }
+            if se_touchent(&glyphes[i], &glyphes[j]) {
+                let (ri, rj) = (racine(&mut parent, i), racine(&mut parent, j));
+                parent[rj] = ri;
+            }
+        }
+    }
+    let mut paquets: HashMap<usize, Vec<usize>> = HashMap::new();
+    for i in 0..glyphes.len() {
+        paquets.entry(racine(&mut parent, i)).or_default().push(i);
+    }
+    let mut sortie = Vec::new();
+    for i in 0..glyphes.len() {
+        let Some(membres) = paquets.remove(&racine(&mut parent, i)) else { continue };
+        let seul = membres.len() == 1;
+        let tout: Vec<Polyligne> = membres.into_iter().flat_map(|m| std::mem::take(&mut glyphes[m])).collect();
+        sortie.extend(if seul { tout } else { contours_non_nuls(tout) });
+    }
+    sortie
+}

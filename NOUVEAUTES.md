@@ -117,3 +117,127 @@ chaque version publiée.
 
 Pour revenir à une version plus ancienne : elle ouvre ces documents, mais
 grave le contour et l'ordre d'origine.
+
+### v1.273.0 — le programme machine suit le dossier d'export
+
+- **Changer de dossier d'export change aussi le programme de la machine.**
+  Le CLJOB renvoyait toujours la machine vers `C:\TauDrive\…`, même quand
+  les fichiers étaient écrits ailleurs. Il désigne maintenant le dossier
+  choisi, vu depuis la machine : le dossier par défaut et ses
+  sous-dossiers se déduisent seuls, ainsi qu'un partage `\\…\TauDrive`.
+  Pour un autre dossier, TauDrive demande une fois sous quel chemin la
+  machine le voit, et le retient. Vaut aussi pour une série et pour
+  l'export en morceaux (EX-280).
+- L'infobulle du dossier d'export dit où la machine lira ;
+  *Paramètres ▸ Chemin vu par la machine…* le corrige.
+- *Dossiers par défaut* : changer le dossier d'export sans changer le
+  modèle de chemin demande confirmation.
+- Un chemin collé entre guillemets (*Copier en tant que chemin d'accès*)
+  est accepté ; un chemin incomplet comme `Gravures` est refusé — les
+  fichiers partaient dans le dossier courant du programme (EX-281).
+
+Le dossier d'export par défaut garde exactement le même chemin machine
+qu'avant.
+
+### v1.274.0 — TauConvert en Rust
+
+- **TauConvert est réécrit en Rust.** Un seul fichier de 2,3 Mo remplace
+  un dossier de 175 Mo, et une conversion est nettement plus rapide.
+  Mêmes formats, même menu au clic droit, même fenêtre (EX-282).
+- Conversions comparées à l'ancienne version sur 1795 dessins. Trois
+  choses changent, en mieux :
+  - un DXF qui ne déclare pas d'unité est lu en **millimètres** ; il
+    l'était en mètres, donc mille fois trop grand ;
+  - un texte DXF sans style prend la police du dessin ;
+  - les espaces de certaines polices ne laissent plus de point parasite.
+- Les fichiers `.cdr` passent toujours par Inkscape ou LibreOffice. Faute
+  de fichier d'essai, cette entrée n'a pas été vérifiée sur un vrai dessin.
+
+TauDrive lui-même ne change pas dans cette version.
+
+### v1.275.0 — le moteur en Rust, première étape
+
+- **Hachurage et écriture ISO en Rust.** Sur deux dessins de production,
+  les trajets se calculent 3 à 15 fois plus vite et les ISO s'écrivent 2 à
+  4 fois plus vite. **Les fichiers gravés sont identiques à l'octet**
+  (EX-284).
+- **Un DXF sans unité est lu en millimètres**, et non plus en mètres.
+  **À vérifier** : si vous rattrapiez ces dessins par une échelle de
+  0,001, ne le faites plus (EX-283).
+- Un texte DXF au style « Standard » n'est plus écrit avec une police du
+  poste dont le nom commence pareil (EX-283).
+- La cote d'un angle écrite `90\U+00B0` dans un DXF se lit « 90° »
+  (EX-283).
+
+### v1.276.0 — le retrait du remplissage en Rust
+
+- **Le retrait du remplissage et le décalage des contours sont bien plus
+  rapides** : sur le dessin le plus lourd essayé, un hachurage enchaîné de
+  trois passes avec retrait se prépare en moins de 4 secondes au lieu de
+  78. **Les fichiers gravés sont identiques à l'octet** (EX-285).
+
+### v1.277.0 — le survol animé
+
+- **Les boutons et les listes répondent au pointeur** : un voile de la
+  couleur du thème apparaît en fondu, et glisse d'une ligne à l'autre dans
+  les listes. Le pointeur devient une main là où un clic agit. Les effets
+  se coupent avec ceux de Windows (EX-286).
+- Une ligne sélectionnée garde sa couleur quand on la survole : elle la
+  perdait, et son texte blanc devenait illisible sur les thèmes clairs.
+- TauConvert et le moteur se construisent avec la chaîne Rust commune aux
+  autres projets ; les fichiers gravés ne changent pas (EX-287).
+
+### v1.278.0 — retrait corrigé, imports justes, fenêtre plus vive
+
+- **Un export en morceaux ne perd plus de bord.** Selon les cotes, le côté
+  droit ou le bas du dessin pouvait manquer, sans avertissement. Les
+  déplacements de la pièce tombent maintenant juste au dixième de
+  millimètre, comme l'annoncent les consignes ; ils étaient arrondis.
+  **À vérifier** : le découpage d'un travail déjà commencé peut se décaler
+  d'un dixième ; terminez-le avec les fichiers déjà exportés (EX-298).
+- **Le remplissage avec retrait ne déborde plus.** Quand le retrait était
+  plus large que la moitié d'un trait fin (empattements, petits textes,
+  dessins détaillés), des creux entiers se remplissaient à tort. Le même
+  défaut pouvait graver une ligne droite en travers d'un contour décalé.
+  **À vérifier** : une gravure avec retrait qui sortait mal changera. Celles
+  qui sortaient bien ne changent pas (EX-296).
+- **Certains PDF arrivaient à une mauvaise taille ou sur le côté.** L'échelle
+  posée en tête de page était perdue : un plan A3 mesurait sept mètres. La
+  rotation de la page est lue, et les cadres de découpe invisibles ne se
+  gravent plus. Le texte que TauDrive ne sait pas lire est signalé.
+  **À vérifier** : un PDF que vous remettiez à l'échelle ou tourniez à la main
+  arrive maintenant juste ; ne le corrigez plus (EX-302).
+- **Des fichiers Illustrator et PDF refusés s'ouvrent.** Leurs dessins rangés
+  en groupes étaient pris pour des photos (« pas de tracé, mais
+  3 images ») (EX-303).
+- Dans un DXF, « %%c », « %%d » et « %%p » deviennent « Ø », « ° » et « ± »,
+  et un texte tourné par une direction n'arrive plus couché (EX-304).
+- **Des SVG se lisaient mal, sans avertissement.** Dans un fichier sur vingt
+  environ, surtout les icônes et les dessins optimisés pour le web, un arc
+  faisait disparaître la fin du tracé, ou une courbe se gonflait. Les clones
+  et les symboles (`use`) sont maintenant importés, eux aussi.
+  **À vérifier** : un SVG déjà importé garde ses tracés ; réimportez-le s'il
+  était incomplet (EX-299, EX-300).
+- Une icône SVG dont la taille est donnée en `em` sort à 4,2 mm, et non plus
+  à 0,26 mm. Les courbes des SVG, PDF et EPS importés sont un peu plus fines
+  (EX-301).
+- Le remplissage en anneaux ne pose plus, de temps en temps, un minuscule
+  triangle hors de la forme (EX-297).
+- **Un process hors limites est refusé avant d'écrire.** Le coupon d'essai
+  acceptait 110 % de puissance, ou une valeur négative, et l'envoyait dans
+  l'ISO (EX-288).
+- **Une série affiche la pièce en cours et se laisse arrêter**, à la
+  vérification comme à l'export. Les pièces déjà écrites sont entières
+  (EX-289).
+- **Cliquer une forme et annuler sont nettement plus rapides**, et le guide
+  s'ouvre sans attendre Inkscape (EX-290).
+- **Changer de thème met tout à jour** : passé d'un thème sombre à un clair,
+  les icônes de la liste des formes et de certains boutons devenaient
+  presque invisibles (EX-293).
+- Dans le panneau *Process laser*, l'outil et le nombre de passes se lisent
+  à la largeur par défaut ; ils étaient hors de vue (EX-293).
+- **Calculs plus rapides, fichiers gravés identiques** : traits épaissis
+  (8,8 s → 0,7 s sur un tampon), ordre de gravure, remplissage par anneaux
+  (EX-291, EX-292, EX-294).
+- L'export DXF des trajectoires est environ quatorze fois plus rapide
+  (EX-295).

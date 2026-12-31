@@ -3,8 +3,10 @@
 TauDrive et TauConvert sont sous double licence MIT ou Apache-2.0
 (`LICENSE`). Les composants qu'ils embarquent gardent leurs propres
 licences ; leurs textes sont dans le dossier `licences` de chaque archive.
-Ceux que fournit la distribution Python installée y sont recopiés par
-`outils/publier.py` au moment de la publication.
+Ceux que fournissent la distribution Python installée et les bibliothèques
+Rust y sont recopiés par `outils/publier.py` au moment de la publication.
+
+## TauDrive
 
 | Composant | Licence | Usage |
 |---|---|---|
@@ -17,7 +19,12 @@ Ceux que fournit la distribution Python installée y sont recopiés par
 | pySerial | BSD-3-Clause | ports série de la source laser JPT (`licences/pyserial-LICENSE.txt`) |
 | Python 3.13 | PSF-2.0 | interpréteur embarqué, avec bzip2, libffi, OpenSSL, mpdecimal, expat (`licences/Python-LICENSE.txt`) |
 
-**Embarqués par les dépendances**, sans être appelés par TauDrive :
+Son moteur, `_internal/engrave/tau_moteur.dll`, est écrit en Rust sur le même
+noyau que TauConvert : les composants Rust de la section suivante valent
+aussi pour lui.
+
+**Embarqués par les dépendances** selon ce que porte le poste qui construit
+l'archive, sans être appelés par TauDrive :
 Pillow (MIT-CMU), cryptography (Apache-2.0 OR BSD-3-Clause), lxml
 (BSD-3-Clause), MarkupSafe (BSD-3-Clause), psutil (BSD-3-Clause),
 charset-normalizer (MIT), Brotli (MIT), cffi (MIT).
@@ -32,6 +39,26 @@ empaquetés ; son chargeur est dans `TauDrive.exe` et `TauConvert.exe`).
 
 **Outil de test**, non embarqué : **zxing-cpp** (Apache-2.0), qui relit
 les codes 2D dessinés (`outils/verif_codes_zxing.py`).
+
+## TauConvert
+
+TauConvert est écrit en Rust et n'embarque aucun des composants Python
+ci-dessus.
+
+| Composant | Licence | Usage |
+|---|---|---|
+| ezdxf | MIT | non embarqué, mais porté : la lecture des entités DXF suit ses algorithmes, et `rust/noyau/src/modele.dxf` est le fichier vide qu'il produit |
+| lopdf | MIT | lecture des PDF |
+| roxmltree | MIT ou Apache-2.0 | lecture du XML des SVG |
+| ttf-parser | MIT ou Apache-2.0 | polices TrueType et OpenType |
+| encoding_rs | (Apache-2.0 ou MIT) et BSD-3-Clause | encodages de texte |
+| windows-sys | MIT ou Apache-2.0 | appels à Windows |
+| bibliothèque standard de Rust | MIT ou Apache-2.0 | |
+| exécution C de Visual C++ | composant redistribuable de Microsoft | démarrage du programme |
+
+Les bibliothèques que celles-ci emploient (décompression, chiffrement des
+PDF, tables Unicode…) sont sous MIT, Apache-2.0, BSD-3-Clause, Zlib,
+Unicode-3.0 ou équivalent ; leurs textes sont tous dans `licences`.
 
 ## Code partagé
 

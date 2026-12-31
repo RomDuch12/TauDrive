@@ -399,7 +399,7 @@ Les transformations sont composées à chaque niveau de groupe :
 |---|---|---|
 | `<text>` | une police n'est pas une géométrie | *Chemin ▸ Objet en chemin* dans Inkscape |
 | `<image>` | une image matricielle n'a pas de tracé | vectoriser, ou passer par le module texte |
-| `<use>` | référence à un motif défini ailleurs | *Édition ▸ Cloner ▸ Délier* |
+| `<use>` vers un autre fichier, ou qui s'appelle lui-même | rien à poser ; les autres sont lus (EX-299) | *Édition ▸ Cloner ▸ Délier* |
 
 Rien de tout cela ne disparaît en silence : le compte rendu d'import les
 énumère. Un texte avalé sans un mot laisserait croire le dessin complet.
@@ -596,22 +596,21 @@ boutons, une ligne d'état.
 | `engrave.app` | le plan de travail et toute l'application de gravure |
 | `jpt`, `cl90135` | les protocoles machine |
 | `serial` | le port série |
-| `shapely` | la géométrie du couteau |
 
 **Un poste de bureau n'a aucune raison de porter une commande de
-laser**, et lui en donner une est un risque qu'on ne prend pas. Ce n'est
-pas une question de taille de fichier : l'autotest de cette version
-vérifie explicitement que ces modules sont absents, et échoue si l'un
-d'eux revient par une dépendance oubliée.
+laser**, et lui en donner une est un risque qu'on ne prend pas. Depuis la
+v1.274.0, TauConvert est écrit en Rust, sur un noyau qui ne contient aucun
+de ces modules (EX-282) : il n'y a plus rien à exclure.
 
-Le dossier pèse 175 Mo au lieu de 220 — c'est un effet secondaire, pas
-l'objet.
+Un seul fichier de 2,3 Mo, sans installation ni Python — contre 175 Mo
+auparavant.
 
 ### La conversion est la même
 
-Exactement la même : le même lecteur et le même écrivain, au même module
-près. Un DXF produit par `TauConvert.exe` est identique, à l'octet,
-à celui qu'aurait produit `TauDrive.exe`.
+La même, vérifiée dessin par dessin : mêmes calques, mêmes polylignes,
+mêmes points à 0,0001 mm près, et le plus souvent le même fichier à
+l'octet, dates et identifiants mis à part. `reference/rust.md` donne le
+relevé et les écarts connus.
 
 ### Quand les deux cohabitent
 
@@ -629,14 +628,12 @@ inscrit :
 ### Empaquetage
 
 ```bash
-cd atelier && pyinstaller --clean --noconfirm TauConvert.spec
-dist/TauConvert/TauConvert.exe --autotest
+python outils/publier.py TauConvert
+dist-convert/TauConvert/TauConvert.exe --autotest
 ```
 
-Recette séparée, et non une cible de plus dans `TauDrive.spec` : les
-deux exécutables de cette dernière partagent leurs dépendances par
-`MERGE`, ce qui est précisément ce qu'on ne veut pas — le convertisseur
-doit pouvoir se copier **seul** sur un poste.
+`TauConvert.py` et `TauConvert.spec` restent dans le dépôt : c'est la
+version Python, qui sert de référence à la comparaison.
 
 ---
 

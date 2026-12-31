@@ -57,6 +57,8 @@ UNITS_MM = {
     'mm': 1.0, 'cm': 10.0, 'q': 0.25,
     'in': 25.4, 'pt': 25.4 / 72.0, 'pc': 25.4 / 6.0,
     'px': PX_TO_MM, '': PX_TO_MM,
+    # la police par défaut fait 16 pixels
+    'em': 16 * PX_TO_MM, 'rem': 16 * PX_TO_MM, 'ex': 8 * PX_TO_MM,
 }
 
 #: Segments minimum et maximum sur un tour complet.
@@ -103,6 +105,29 @@ class SvgError(RuntimeError):
 
 def _numbers(texte: str) -> list[float]:
     return [float(m.group()) for m in _NUM.finditer(texte or '')]
+
+
+def _nombres_arc(texte: str) -> list[float]:
+    """Les nombres d'une commande `A`, dont les deux drapeaux se lisent
+    **sur un seul caractère** : « a2 2 0 00-2 2 » en porte sept. Lus comme
+    des nombres, « 00 » n'en faisait qu'un, et la forme disparaissait.
+    """
+    out: list[float] = []
+    i, n = 0, len(texte)
+    while i < n:
+        if len(out) % 7 in (3, 4):
+            while i < n and (texte[i].isspace() or texte[i] == ','):
+                i += 1
+            if texte[i:i + 1] in ('0', '1'):
+                out.append(float(texte[i]))
+                i += 1
+                continue
+        m = _NUM.search(texte, i)
+        if m is None:
+            break
+        out.append(float(m.group()))
+        i = m.end()
+    return out
 
 
 def _length_mm(valeur: str, defaut: float = 0.0) -> float:
@@ -219,7 +244,8 @@ def parse_path(d: str, tolerance: float = 0.02) -> list[G.Polyline]:
                 continue
             if i >= len(morceaux):
                 break
-        args = _numbers(morceaux[i]) if i < len(morceaux) else []
+        lit = _nombres_arc if commande in 'Aa' else _numbers
+        args = lit(morceaux[i]) if i < len(morceaux) else []
         i += 1
         if not args:
             continue
@@ -229,6 +255,15 @@ def parse_path(d: str, tolerance: float = 0.02) -> list[G.Polyline]:
         k = 0
         while k < len(args):
             reste = len(args) - k
+            # `S` et `T` ne reflètent que la courbe qui les précède
+            # aussitôt ; après une droite, ils partent du point courant
+            if c not in 'CS':
+                precedent_c = None
+            if c not in 'QT':
+                precedent_q = None
+            if c != 'M' and not courant:
+                # après un `Z` sans `M`, le tracé repart du même point
+                courant = [(x, y)]
             if c == 'M':
                 if reste < 2:
                     break
@@ -275,7 +310,7 @@ def parse_path(d: str, tolerance: float = 0.02) -> list[G.Polyline]:
                     p3 = _pt(args[k + 2], args[k + 3], x, y, relatif)
                 k += besoin
                 courant.extend(G.flatten_cubic((x, y), p1, p2, p3,
-                                               tolerance)[1:])
+                                               tolerance))
                 precedent_c, precedent_q = p2, None
                 x, y = p3
             elif c in ('Q', 'T'):
@@ -295,7 +330,7 @@ def parse_path(d: str, tolerance: float = 0.02) -> list[G.Polyline]:
                 p2 = (p3[0] + 2 / 3 * (q[0] - p3[0]),
                       p3[1] + 2 / 3 * (q[1] - p3[1]))
                 courant.extend(G.flatten_cubic((x, y), p1, p2, p3,
-                                               tolerance)[1:])
+                                               tolerance))
                 precedent_q, precedent_c = q, None
                 x, y = p3
             elif c == 'A':
@@ -384,14 +419,25 @@ def arc_points(depart, rx: float, ry: float, phi_deg: float,
 # Primitives de forme
 # --------------------------------------------------------------------------
 
+def _cote(valeur, defaut: float) -> float:
+    """Une cote écrite avec son unité, « 10mm », en unités du document."""
+    texte = str(valeur or '').strip().lower()
+    facteur = _PX.get(texte[-2:])
+    try:
+        return float(texte[:-2]) * facteur if facteur else defaut
+    except ValueError:
+        return defaut
+
+
 def shape_polylines(tag: str, attrib: dict,
                     tolerance: float) -> list[G.Polyline]:
     """Les polylignes d'une primitive SVG, dans les unités du document."""
     def n(nom, defaut=0.0):
+        valeur = attrib.get(nom, defaut)
         try:
-            return float(attrib.get(nom, defaut))
+            return float(valeur)
         except (TypeError, ValueError):
-            return defaut
+            return _cote(valeur, defaut)
 
     if tag == 'path':
         return parse_path(attrib.get('d', ''), tolerance)
@@ -484,7 +530,8 @@ def read(raw: bytes, tolerance_mm: float = 0.02, *, ask=None
     """
     try:
         racine = ET.fromstring(raw)
-    except ET.ParseError as exc:
+    except (ET.ParseError, LookupError, ValueError) as exc:
+        # `LookupError` : le fichier annonce un encodage inconnu
         raise SvgError(f'XML illisible : {exc}') from None
     if _tag(racine) != 'svg':
         raise SvgError('ce fichier n\'est pas un SVG.')
@@ -507,7 +554,7 @@ def read(raw: bytes, tolerance_mm: float = 0.02, *, ask=None
 
     polys: list[G.Polyline] = []
     _walk(racine, base, tolerance_mm / max(echelle, 1e-9), polys, rapport,
-         ask_une_fois)
+         ask_une_fois, None, _Reemplois(racine))
     return ([p for p in polys if len(p) >= 2], rapport)
 
 
@@ -703,8 +750,70 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
     return out
 
 
+def _cote_de(element, nom: str) -> float:
+    """L'attribut `nom`, nombre nu ou avec son unité ; 0 à défaut."""
+    try:
+        return float(element.get(nom, 0.0))
+    except ValueError:
+        return _cote(element.get(nom), 0.0)
+
+
+class _Reemplois:
+    """Les éléments qu'un `use` peut appeler, et ceux en cours.
+
+    Un clone d'Inkscape, un symbole, un texte sorti de `pdf2svg` ou de
+    Cairo : le tracé est écrit une fois, et posé par des `use`. `reste`
+    borne leur nombre : dix `use` de dix `use`, dix fois de suite, font dix
+    milliards de copies dans un fichier d'un kilooctet.
+    """
+
+    def __init__(self, racine) -> None:
+        self.par_id: dict = {}
+        for e in racine.iter():
+            if e.get('id'):
+                self.par_id.setdefault(e.get('id'), e)
+        self.en_cours: list[str] = []
+        self.reste = 100_000
+        boite = _numbers(racine.get('viewBox', ''))
+        self.vue = tuple(boite[2:4]) if len(boite) >= 4 else (0.0, 0.0)
+
+    def cible(self, element):
+        """L'élément appelé et son nom, ou `(None, '')`."""
+        lien = element.get('href') or next(
+            (v for k, v in element.attrib.items() if k.endswith('}href')), '')
+        nom = lien.strip()[1:] if lien.strip().startswith('#') else ''
+        trouve = self.par_id.get(nom)
+        if (trouve is None or nom in self.en_cours or self.reste <= 0
+                or len(self.en_cours) >= 32
+                or (_tag(trouve) in _SKIP and _tag(trouve) != 'symbol')):
+            return None, ''
+        self.reste -= 1
+        return trouve, nom
+
+    def cadre(self, element, symbole) -> tuple:
+        """La matrice qui loge la `viewBox` d'un symbole dans son `use`,
+        centrée, sans la déformer."""
+        boite = _numbers(symbole.get('viewBox', ''))
+        if len(boite) < 4 or boite[2] <= 0 or boite[3] <= 0:
+            return IDENTITY
+        cotes = []
+        for nom, vue in zip(('width', 'height'), self.vue):
+            brut = element.get(nom) or symbole.get(nom) or ''
+            try:
+                cotes.append(float(brut))
+            except ValueError:
+                cotes.append(_cote(brut, vue))
+        if cotes[0] <= 0 or cotes[1] <= 0:
+            return IDENTITY
+        k = min(cotes[0] / boite[2], cotes[1] / boite[3])
+        return (k, 0.0, 0.0, k,
+                (cotes[0] - boite[2] * k) / 2 - boite[0] * k,
+                (cotes[1] - boite[3] * k) / 2 - boite[1] * k)
+
+
 def _walk(element, matrice, tolerance: float, out: list, rapport: dict,
-          ask=None, props: dict | None = None) -> None:
+          ask=None, props: dict | None = None,
+          reemplois: _Reemplois | None = None) -> None:
     for enfant in element:
         tag = _tag(enfant)
         if tag in _SKIP:
@@ -718,7 +827,14 @@ def _walk(element, matrice, tolerance: float, out: list, rapport: dict,
         locale = mat_mul(parse_transform(enfant.get('transform', '')),
                          matrice)
         if tag in _GROUPS:
-            _walk(enfant, locale, tolerance, out, rapport, ask, mes_props)
+            if tag == 'svg' and reemplois is not None:
+                # un dessin posé dans un autre a sa place et sa `viewBox`
+                locale = mat_mul(mat_mul(
+                    reemplois.cadre(enfant, enfant),
+                    (1.0, 0.0, 0.0, 1.0,
+                     _cote_de(enfant, 'x'), _cote_de(enfant, 'y'))), locale)
+            _walk(enfant, locale, tolerance, out, rapport, ask, mes_props,
+                  reemplois)
             continue
         if _hidden(mes_props) and tag != 'text':
             rapport['masques'] = rapport.get('masques', 0) + 1
@@ -739,9 +855,26 @@ def _walk(element, matrice, tolerance: float, out: list, rapport: dict,
             rapport['images'] += 1
             continue
         if tag == 'use':
-            # résoudre un `use` demande de tenir la table des `defs`, que
-            # l'on ne descend pas : on le signale plutôt que de le taire
-            rapport['usages'] += 1
+            cible, nom = (reemplois.cible(enfant) if reemplois is not None
+                          else (None, ''))
+            if cible is None:
+                # introuvable, dans un autre fichier, ou qui s'appelle
+                # lui-même : signalé plutôt que tu
+                rapport['usages'] += 1
+                continue
+            locale = mat_mul((1.0, 0.0, 0.0, 1.0,
+                              _cote_de(enfant, 'x'), _cote_de(enfant, 'y')),
+                             locale)
+            if _tag(cible) == 'symbol':
+                locale = mat_mul(reemplois.cadre(enfant, cible), locale)
+                mes_props = _props(cible, mes_props)
+                suite = cible
+            else:
+                suite = (cible,)
+            reemplois.en_cours.append(nom)
+            _walk(suite, locale, tolerance, out, rapport, ask, mes_props,
+                  reemplois)
+            reemplois.en_cours.pop()
             continue
         for poly in shape_polylines(tag, enfant.attrib, tolerance):
             out.append([mat_apply(locale, x, y) for x, y in poly])

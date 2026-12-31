@@ -8,6 +8,8 @@ from __future__ import annotations
 import bisect
 import math
 
+from . import moteur
+
 Point = tuple[float, float]
 Polyline = list[Point]
 
@@ -127,6 +129,9 @@ def hatch(contours: list[Polyline], step: float,
     """
     if step <= 0 or not contours:
         return []
+    fait = moteur.hachures(contours, step, angle_deg, False)
+    if fait is not None:
+        return fait
 
     # on travaille dans un repère où les hachures sont horizontales
     work = [rotate(c, -angle_deg) for c in contours]
@@ -342,6 +347,9 @@ def hatch_linked(contours: list[Polyline], step: float,
     seul trait — voir l'en-tête de cette section."""
     if step <= 0 or not contours:
         return []
+    fait = moteur.hachures(contours, step, angle_deg, True)
+    if fait is not None:
+        return fait
     work = [rotate(c, -angle_deg) for c in contours]
     b = bounds(work)
     if b is None:
@@ -415,6 +423,10 @@ def chain_open(polylines: list[Polyline], tol: float = 1e-3) -> list[Polyline]:
     autres commencent une chaîne à elles. `tol` : écart admis entre deux
     bouts, en mm — un micron par défaut.
     """
+    fait = moteur.chaine(polylines, tol)
+    if fait is not None:
+        return fait
+
     def ferme(p: Polyline) -> bool:
         return math.hypot(p[0][0] - p[-1][0], p[0][1] - p[-1][1]) <= tol
 
@@ -763,6 +775,9 @@ def nonzero_contours(contours: list[Polyline]) -> list[Polyline]:
     ne se referme pas — un calcul pris en défaut — rend les contours
     d'origine : jamais pire qu'avant.
     """
+    fait = moteur.non_nul(contours)
+    if fait is not None:
+        return fait
     anneaux = _anneaux(contours)
     if not anneaux:
         return contours

@@ -25,8 +25,8 @@ qui décrirait une autre version serait pire qu'aucun guide.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QTabWidget,
-                               QTextBrowser, QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox,
+                               QTabWidget, QTextBrowser, QVBoxLayout)
 
 from . import advice, couples, wobble
 from .widgets import fit_to_screen
@@ -475,18 +475,24 @@ class Guide(QDialog):
 
         dehors = QVBoxLayout(self)
         self.w_tabs = QTabWidget()
+        self._formats: QTextBrowser | None = None
         for titre, contenu in [('Physique', physics_html()),
                                ('La source', source_html()),
                                ('Remplissage et oscillation',
                                 strategy_html()),
-                               ('Formats de fichier', formats_html()),
+                               ('Formats de fichier', None),
                                *plugin_pages()]:
             vue = QTextBrowser()
             vue.setOpenExternalLinks(False)
-            vue.setHtml(contenu)
+            if contenu is None:
+                self._formats = vue
+            else:
+                vue.setHtml(contenu)
             self.w_tabs.addTab(vue, titre)
             if titre == page:
                 self.w_tabs.setCurrentWidget(vue)
+        self.w_tabs.currentChanged.connect(self._page_montree)
+        self._page_montree()
         dehors.addWidget(self.w_tabs, 1)
 
         boutons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -496,3 +502,17 @@ class Guide(QDialog):
         boutons.accepted.connect(self.accept)
         dehors.addWidget(boutons)
         fit_to_screen(self)
+
+    def _page_montree(self, _rang: int = 0) -> None:
+        """La page des formats demande sa version au convertisseur, qui met
+        de une à neuf secondes à répondre la première fois : elle ne se
+        remplit que lorsqu'on l'ouvre."""
+        if self._formats is None or (self.w_tabs.currentWidget()
+                                     is not self._formats):
+            return
+        vue, self._formats = self._formats, None
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            vue.setHtml(formats_html())
+        finally:
+            QApplication.restoreOverrideCursor()

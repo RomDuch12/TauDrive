@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 import operator
 
+from . import moteur
 from .geometry import Polyline
 
 Point = tuple[float, float]
@@ -496,6 +497,10 @@ def ordre_optimal(polylines: list[Polyline], start: Point = (0.0, 0.0),
         return [(i, False) for i in range(len(polylines))]
     rangs = [i for i, p in enumerate(polylines) if len(p) >= 2]
     items = [polylines[i] for i in rangs]
+    fait = moteur.ordre(items, map(is_closed, items), start,
+                        max(0, int(time_budget_s * EVALUATIONS_PAR_S)))
+    if fait is not None:
+        return [(rangs[i], r) for i, r in fait]
     ppv = _plus_proche_voisin(items, start)
     if len(ppv) < 4:
         return [(rangs[i], r) for i, r in ppv]

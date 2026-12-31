@@ -120,6 +120,17 @@ def autotest() -> int:
         except (AttributeError, OSError):
             pass
 
+    # Une exception dans un signal ou un filtre Qt est affichée, puis
+    # oubliée : la suite passait « tout vert » par-dessus une pile de mille
+    # lignes. On les compte, et la fin de la suite les juge.
+    perdues: list[str] = []
+    crochet = sys.excepthook
+
+    def perdue(genre, valeur, pile):
+        perdues.append(f'{genre.__name__} : {valeur}'[-160:])
+        crochet(genre, valeur, pile)
+    sys.excepthook = perdue
+
     checks: list[tuple[str, bool, str]] = []
     #: Largeur de la colonne des libellés. Fixe, parce qu'on écrit au fil
     #: de l'eau : on ne connaît pas encore le plus long.
@@ -304,6 +315,38 @@ def autotest() -> int:
         applique &= theme.current().key == palette.key
     theme.apply(app, theme.DEFAULT)
     check('chaque thème s\'applique', applique, f'{len(theme.THEMES)} essayés')
+
+    # le survol : un voile passe SUR le texte, il ne doit pas l'effacer
+    from PySide6.QtCore import QEvent as _QEv, QPointF as _QPt, Qt as _Qt_s
+    from PySide6.QtGui import QEnterEvent as _QEnter
+    from PySide6.QtWidgets import QPushButton as _QBtn
+    from engrave import survol as _survol
+
+    def _voile_sur(fond, accent):
+        k = _survol.FOND / 255
+        return '#' + ''.join(
+            f'{round(int(fond[i:i + 2], 16) * (1 - k) + int(accent[i:i + 2], 16) * k):02x}'
+            for i in (1, 3, 5))
+    _pires = [(min(_contraste(_voile_sur(p.text, p.accent),
+                              _voile_sur(f_s, p.accent))
+                   for f_s in (p.panel_hi, p.ink, p.panel)), p.key)
+              for p in theme.THEMES]
+    check('survol : le texte reste lisible sous le voile, tous thèmes',
+          min(_pires)[0] >= 4.5, f'au pire {min(_pires)[0]:.1f}:1 '
+          f'({min(_pires)[1]})')
+    _b_s = _QBtn('essai')
+    _b_s.show()
+    _taille_s = _b_s.sizeHint()
+    app.sendEvent(_b_s, _QEnter(_QPt(3, 3), _QPt(3, 3), _QPt(3, 3)))
+    _v_s = _b_s.findChild(_survol.Voile)
+    _main_s = _b_s.cursor().shape() == _Qt_s.PointingHandCursor
+    app.sendEvent(_b_s, _QEv(_QEv.Leave))
+    check('survol : un bouton prend un voile et la main, puis les rend',
+          _v_s is not None and _main_s
+          and _b_s.cursor().shape() == _Qt_s.ArrowCursor
+          and _v_s.testAttribute(_Qt_s.WA_TransparentForMouseEvents)
+          and _b_s.sizeHint() == _taille_s)
+    _b_s.deleteLater()
     check('ressources trouvées', resource_dir().is_dir(), resource_dir())
     icon = app_icon()
     check('icône applicative', icon is not None and not icon.isNull())
@@ -1923,7 +1966,7 @@ def autotest() -> int:
         _glisser_a([_rb.id, _rc.id], _ib_a, 0.0, -10.0 + 0.3 * _portee_a)
         check('aimant : le bord se pose sur le bord, Alt ou le menu '
               'liberent, un ensemble garde ses ecarts',
-              _pose_a == (40.0, 0.0)
+              _pose_a[0] == 40.0 and abs(_pose_a[1]) < 1e-9
               and _guides_a == [False, True] and _apres_a == [False, False]
               and abs(_alt_a - 0.4 * _portee_a) < 1e-9
               and not _coupe_a and abs(_libre_a - 0.4 * _portee_a) < 1e-9
@@ -5009,6 +5052,137 @@ def autotest() -> int:
         check('export : le DXF porte un calque par forme',
               _calques == ['cadre', 'texte'], ' · '.join(_calques))
 
+        # Un retrait qui coupe un trait fin (EX-296). Les morceaux du contour
+        # se refermaient par une corde : le creux du « A » se remplissait.
+        from shapely.geometry import LineString as _Ligne_r
+        from engrave import exact as _exact_r, toolpath as _tp_r
+        import math as _math_r
+        from engrave.model import Path as _Path_r, Recipe as _Recipe_r
+        # un « A » aux empattements de 0,15 mm, ouvert entre les jambes
+        _lettre_r = [[(0., 0.), (3., 0.), (3., .15), (2., .15), (2.6, 2.),
+                      (5.4, 2.), (6., .15), (5., .15), (5., 0.), (8., 0.),
+                      (8., .15), (7., .15), (4.2, 8.), (3.8, 8.), (1., .15),
+                      (0., .15), (0., 0.)]]
+        _forme_r = _Path_r(polylines=_lettre_r, recipe=_Recipe_r(
+            'r', hatch_mm=0.1, hatch_inset_mm=0.2, hatch_outline=False))
+        _zone_r = _exact_r._surface(_lettre_r).buffer(-0.19)
+        _hors_r = sum(_Ligne_r(_l).difference(_zone_r).length
+                      for _l in _tp_r.shape_polylines(_forme_r))
+        _long_r = sum(_Ligne_r(_l).length
+                      for _l in _tp_r.shape_polylines(_forme_r))
+        _carre_r = [_geo.rect_contour(20, 10), _geo.rect_contour(8, 4)]
+        _double_r = _lettre_r * 2
+        check('retrait : un trait fin coupé ne remplit pas les creux (EX-296)',
+              _hors_r < 1e-6 and _long_r > 120
+              and _tp_r.offset_contours(_carre_r, -0.2)
+              == _tp_r._offset_contours(_carre_r, -0.2, frozenset())
+              and _tp_r.offset_contours(_double_r, -0.2)
+              == _tp_r._offset_contours(_double_r, -0.2, frozenset()),
+              f'{_hors_r:.3f} mm dehors sur {_long_r:.0f} · contours justes '
+              f'ou en double inchangés')
+
+        # Un éclat de l'érosion, hors de la forme (EX-297) : GEOS en posait
+        # quatre au-dessus d'un « e » pris dans un cadre.
+        from engrave import rings as _ann_r, textvec as _tv_r
+        _e_r = [_geo.rect_contour(20, 20)] + _tv_r.outline(
+            'e', 5, 'C:/Windows/Fonts/arial.ttf')
+        _pose_r = _exact_r._surface(_e_r).buffer(1e-4)
+        _dehors_r = [_a for _a in _ann_r.fill(_e_r, 0.1)
+                     if not _pose_r.covers(_Ligne_r(_a))]
+        check('anneaux : aucun éclat hors de la forme (EX-297)',
+              not _dehors_r, f'{len(_dehors_r)} anneau(x) dehors')
+
+        # Export en morceaux (EX-298) : le bord du dessin, posé sur la
+        # frontière du dernier morceau à 1e-14 près, disparaissait.
+        from engrave import morceaux as _mor_r
+        _pertes_r, _faux_r = 0, 0
+        for _k in range(60):
+            _l_r, _h_r = 115.0 + _k * 1.7301, 60.0 + _k * 2.3119
+            _pl_r = _geo.translate(_geo.rect_contour(_l_r, _h_r),
+                                   _k * 0.3713, -_k * 0.2117)
+            _plan_r = _mor_r.plan(_geo.bounds([_pl_r]), 50.0, 50.0, 2.0)
+            _somme_r = sum(_math_r.dist(_a, _b) for _m in _plan_r
+                           for _t in _mor_r.couper_polyligne(_pl_r, _m)
+                           for _a, _b in zip(_t, _t[1:]))
+            _pertes_r += abs(_somme_r - 2 * (_l_r + _h_r)) > 1e-3
+            _faux_r += any(abs(_v * 10 - round(_v * 10)) > 1e-6
+                           for _m in _plan_r for _v in (_m.dx, _m.dy))
+        check('morceaux : aucun bord perdu, déplacements au dixième (EX-298)',
+              not _pertes_r and not _faux_r
+              and _mor_r._clip((0.0, 1.0 + 1e-14), (5.0, 1.0 + 1e-14),
+                               0, 0, 9, 1) is not None,
+              f'{_pertes_r} plaque(s) entamée(s), {_faux_r} déplacement(s) '
+              f'arrondi(s), sur 60')
+
+        # Lecture SVG (EX-299, EX-300) : réemplois, cotes avec unité, arcs
+        # aux drapeaux collés, reflet de `s`, reprise après `z`.
+        from engrave import svgread as _svg_r
+
+        def _lit_svg(corps):
+            return _svg_r.read((
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink='
+                '"http://www.w3.org/1999/xlink" width="100mm" height="100mm"'
+                ' viewBox="0 0 100 100">' + corps + '</svg>').encode())
+
+        _defs_r = ('<defs><symbol id="s" viewBox="0 0 10 10"><rect width="10"'
+                   ' height="10"/></symbol><rect id="r" width="9" height="9"/>'
+                   '<use id="u" href="#r" x="5"/></defs>')
+        _sym_r = _lit_svg(_defs_r + '<use xlink:href="#s" x="10" width="40"'
+                                    ' height="20"/>')
+        _dbl_r = _lit_svg(_defs_r + '<use href="#u" x="1"'
+                                    ' transform="scale(2)"/>')
+        _boucle_r = _lit_svg('<g id="g"><use href="#g"/></g>'
+                             '<use href="#rien"/>')
+        # dix `use` de dix `use`, neuf fois : un milliard de copies
+        _bombe_r = _lit_svg('<defs><path id="b0" d="M0 0h1"/>' + ''.join(
+            f'<g id="b{_k}">' + f'<use href="#b{_k - 1}"/>' * 10 + '</g>'
+            for _k in range(1, 10)) + '</defs><use href="#b9"/>')
+        check('SVG : clones et symboles lus, boucles refusées (EX-299)',
+              _geo.bounds(_sym_r[0]) == (20.0, -20.0, 40.0, 0.0)
+              and _geo.bounds(_dbl_r[0]) == (12.0, -18.0, 30.0, 0.0)
+              and _geo.bounds(_lit_svg(
+                  '<svg x="10" y="5" width="40" height="20" viewBox='
+                  '"0 0 10 10"><rect width="10" height="10"/></svg>')[0])
+              == (20.0, -25.0, 40.0, -5.0)
+              and not _boucle_r[0] and _boucle_r[1]['usages'] == 2
+              and 0 < len(_bombe_r[0]) <= 100_000
+              and _bombe_r[1]['usages'] > 0,
+              f'{len(_bombe_r[0])} tracés au plus fort')
+        _pp_r = _svg_r.parse_path
+        _em_r = _svg_r.read(b'<svg xmlns="http://www.w3.org/2000/svg" '
+                            b'height="1em" viewBox="0 0 24 24">'
+                            b'<path d="M0 0c0 9 24 9 24 0"/></svg>')
+        check('SVG : taille en « em », aucun point de courbe sauté (EX-301)',
+              abs(_em_r[1]['echelle_mm'] * 24 - 16 * 25.4 / 96) < 1e-9
+              and len(_em_r[0][0]) == 1 + len(_geo.flatten_cubic(
+                  (0, 0), (0, 9), (24, 9), (24, 0),
+                  0.02 / _em_r[1]['echelle_mm'])),
+              f"{_em_r[1]['echelle_mm'] * 24:.2f} mm")
+        check('SVG : arcs collés, reflet et reprise du tracé (EX-300)',
+              _pp_r('M20 19a2 2 0 002-2V5a2 2 0 00-2-2')
+              == _pp_r('M20 19 a 2 2 0 0 0 2 -2 V 5 a 2 2 0 0 0 -2 -2')
+              and _pp_r('M0 0c0 5 5 5 5 0h9s3 4 6 0')
+              == _pp_r('M0 0c0 5 5 5 5 0h9c0 0 3 4 6 0')
+              and _pp_r('M1 1h4v4zl-3-3')[1] == [(1.0, 1.0), (-2.0, -2.0)]
+              and _svg_r.shape_polylines('rect', {'width': '1in',
+                                                  'height': '96'},
+                                         0.02)[0][2] == (96.0, 96.0))
+
+        # Textes DXF (EX-304) : codes d'un TEXT, MTEXT orienté par vecteur
+        from engrave import dxfimport as _dxi_r
+        _doc_r = _ez.new('R2010', setup=True)
+        _doc_r.modelspace().add_mtext('LLLLLLLL', dxfattribs={
+            'char_height': 5.0, 'insert': (0, 0),
+            'text_direction': (0, 1, 0), 'rotation': 30.0})
+        _doc_r.saveas(_bac / 'direction.dxf')
+        _cal_r, _ = _dxi_r.read(_bac / 'direction.dxf', units_mm=1.0)
+        _b_r = _geo.bounds([_p for _ps in _cal_r.values() for _p in _ps])
+        check('DXF : %%c, %%d, %%p lus, MTEXT tourné par sa direction (EX-304)',
+              _dxi_r._codes('%%C10 %%p0,1 90%%d %%uA%%u 5%%% %%216 %%x %%999')
+              == 'Ø10 ±0,1 90° A 5% Ø %%x %%999'
+              and _b_r[3] - _b_r[1] > 3 * (_b_r[2] - _b_r[0]),
+              f'{_b_r[2] - _b_r[0]:.1f} × {_b_r[3] - _b_r[1]:.1f} mm')
+
         # Export DXF linéaire (EX-260). ezdxf ajoutait les sommets d'une
         # polyligne un à un, en recopiant tout son tableau à chaque fois :
         # 12 s pour une spirale de 40 000 points. Posés d'un bloc, ils
@@ -5245,6 +5419,35 @@ def autotest() -> int:
               and '.svg' in _dxi.ALL_SUFFIXES and '*.svg' in _dxi.FILE_FILTER,
               f'{len(_formes_svg)} forme(s)')
 
+        # Un DXF sans unité est en millimètres (EX-283). ezdxf, lui, répond
+        # « 6 », des mètres, que le fichier le dise ou non : un DXF R12, qui
+        # n'écrit jamais son unité, arrivait mille fois trop grand.
+        import ezdxf as _ez_u
+        _larg_u = {}
+        for _nom_u, _ver_u, _code_u, _fmt_u in (
+                ('sans unité', 'R12', None, 'asc'),
+                ('sans unité, binaire', 'R12', None, 'bin'),
+                ('en mètres', 'R2010', 6, 'asc'),
+                ('en mètres, binaire', 'R2010', 6, 'bin'),
+                ('en pouces', 'R2010', 1, 'asc')):
+            _doc_u = _ez_u.new(_ver_u)
+            if _code_u is not None:
+                _doc_u.header['$INSUNITS'] = _code_u
+            _doc_u.modelspace().add_line((0, 0), (2, 0))
+            _f_u = _bac / 'unite.dxf'
+            _doc_u.saveas(str(_f_u), fmt=_fmt_u)
+            _cal_u, _rap_u = _dxi.read(str(_f_u))
+            _xs_u = [x for ps in _cal_u.values() for p in ps for x, _ in p]
+            _larg_u[_nom_u] = (round(max(_xs_u) - min(_xs_u), 6),
+                               _rap_u.declared_units_mm)
+        check('DXF : sans unité déclarée, des millimètres',
+              _larg_u == {'sans unité': (2.0, 1.0),
+                          'sans unité, binaire': (2.0, 1.0),
+                          'en mètres': (2000.0, 1000.0),
+                          'en mètres, binaire': (2000.0, 1000.0),
+                          'en pouces': (50.8, 25.4)},
+              ' · '.join(f'{k} : {v[0]:g} mm' for k, v in _larg_u.items()))
+
         # --- texte DXF : rendu, pas ignoré ----------------------------------------
         import ezdxf as _ez_txt
         _doc_txt = _ez_txt.new('R2010')
@@ -5294,6 +5497,23 @@ def autotest() -> int:
               and min(_yh) < 40.0,
               f'ligne de base : de {min(_yb):.2f} a {max(_yb):.2f} pour '
               f'10 → 15 · haut a 40 : de {min(_yh):.2f} a {max(_yh):.2f}')
+
+        # un caractère écrit par son code (EX-283)
+        _doc_uc = _ez_txt.new('R2010')
+        _doc_uc.header['$INSUNITS'] = 4
+        for _cal_uc, _mot_uc in (('code', '90\\U+00B0'), ('direct', '90°')):
+            _doc_uc.modelspace().add_text(
+                _mot_uc, dxfattribs={'height': 5.0, 'layer': _cal_uc})
+            _doc_uc.modelspace().add_mtext(
+                _mot_uc, dxfattribs={'char_height': 5.0, 'layer': _cal_uc,
+                                     'insert': (0, 20)})
+        _f_uc = _bac / 'texte_code.dxf'
+        _doc_uc.saveas(str(_f_uc))
+        _lus_uc, _ = _dxi.read(str(_f_uc))
+        check('DXF : 90\\U+00B0 se lit 90°',
+              bool(_lus_uc.get('code'))
+              and _lus_uc['code'] == _lus_uc['direct'],
+              f'{len(_lus_uc.get("code", []))} contours')
 
         # le facteur de largeur d un TEXT, et celui de son style
         _doc_lg = _ez_txt.new('R2010')
@@ -5442,6 +5662,61 @@ def autotest() -> int:
                      + b' /Root 1 0 R >>\nstartxref\n'
                      + str(_debut).encode() + b'\n%%EOF\n')
             return bytes(_out)
+
+        def _pdf_brut(flux, tourne=0, groupe=b''):
+            _corps = [b'<< /Type /Catalog /Pages 2 0 R >>',
+                      b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+                      b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100]'
+                      b' /Rotate %d /Contents 4 0 R /Resources << /XObject <<'
+                      b' /Un#20G 5 0 R >> >> >>' % tourne,
+                      b'<< /Length %d >>stream\n' % len(flux) + flux
+                      + b'\nendstream',
+                      b'<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] '
+                      b'/Matrix [2 0 0 2 5 0] /Resources << /XObject << /Un#20G'
+                      b' 5 0 R >> >> /Length %d >>stream\n' % len(groupe)
+                      + groupe + b'\nendstream']
+            _o, _pl = bytearray(b'%PDF-1.4\n'), []
+            for _i, _c in enumerate(_corps, 1):
+                _pl.append(len(_o))
+                _o += b'%d 0 obj\n' % _i + _c + b'\nendobj\n'
+            _d = len(_o)
+            _o += b'xref\n0 6\n0000000000 65535 f \n'
+            _o += b''.join(b'%010d 00000 n \n' % _p for _p in _pl)
+            _o += (b'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d'
+                   b'\n%%%%EOF\n' % _d)
+            (_bac / 'brut.pdf').write_bytes(bytes(_o))
+            _p, _r = _vec.read(str(_bac / 'brut.pdf'))
+            return [[(round(_x * 72 / 25.4, 3), round(_y * 72 / 25.4, 3))
+                     for _x, _y in _t] for _t in _p], _r
+
+        # l'échelle posée en tête de page survit au premier `Q` ; le
+        # rectangle de découpe, lui, n'est pas gravé
+        _pdf_e, _rap_e = _pdf_brut(
+            b'0.1 0 0 0.1 0 0 cm q 0 0 900 900 re W n 10 20 m 50 20 l S Q '
+            b'100 200 m 500 200 l S BT <0015> Tj ET 1 1 m 5 1 l W S')
+        check('PDF : échelle de page gardée, découpe écartée (EX-302)',
+              _pdf_e == [[(1.0, 2.0), (5.0, 2.0)], [(10.0, 20.0), (50.0, 20.0)],
+                         [(0.1, 0.1), (0.5, 0.1)]]
+              and _rap_e.skipped_text == 1, f'{_pdf_e}')
+        _tours_e = [_pdf_brut(b'10 20 m 50 20 l S', _a)[0][0]
+                    for _a in (90, 180, 270)]
+        check('PDF : la page tournée se lit comme elle s\'affiche (EX-302)',
+              _tours_e == [[(20.0, 190.0), (20.0, 150.0)],
+                           [(190.0, 80.0), (150.0, 80.0)],
+                           [(80.0, 10.0), (80.0, 50.0)]], f'{_tours_e}')
+
+        # un groupe de tracés (Form XObject) se suit, avec sa matrice ; un
+        # groupe qui s'appelle lui-même s'arrête
+        _grp_e, _rgrp_e = _pdf_brut(
+            b'q 1 0 0 1 10 10 cm /Un#20G Do Q 0 0 m 9 0 l S',
+            groupe=b'q 1 1 m 4 1 l S')
+        _sans_fin_e, _ = _pdf_brut(b'/Un#20G Do', groupe=b'1 1 m 4 1 l S '
+                                   b'/Un#20G Do /Un#20G Do')
+        check('PDF : les groupes de tracés sont lus (EX-303)',
+              _grp_e == [[(17.0, 12.0), (23.0, 12.0)], [(0.0, 0.0), (9.0, 0.0)]]
+              and not _rgrp_e.skipped_other
+              and 16 <= len(_sans_fin_e) <= _vec.GROUPES_MAX,
+              f'{_grp_e} · {len(_sans_fin_e)} tracés au plus fort')
 
         _pdf_txt = _bac / 'texte.pdf'
         _pdf_txt.write_bytes(_pdf_avec_texte())
@@ -5696,6 +5971,39 @@ def autotest() -> int:
               f'pas tenir l historique d une semaine')
         _av.clear()
 
+        # --- le moteur Rust (EX-284) ----------------------------------------
+        #
+        # Il refait les calculs lourds, et doit rendre ceux du Python au bit
+        # près. L'exécutable l'embarque ; depuis les sources, sans Cargo, le
+        # Python calcule seul — c'est permis, et dit.
+        from engrave import (geometry as _g_m, moteur as _mot,
+                             toolpath as _tp_m)
+        _anneau_m = [_g_m.circle_contour(7.3, 1.1, -2.7),
+                     _g_m.circle_contour(3.1, 2.0, -1.0)]
+        _croises_m = [[(0, 0), (0, 2), (2, 2), (2, 0), (0, 0)],
+                      [(1, 1), (1, 3), (3, 3), (3, 1), (1, 1)]]
+        _bouts_m = [[(0.0, 0.0), (1.0, 0.1)], [(5.0, 5.0), (6.0, 5.0)],
+                    [(2.0, 0.3), (1.0, 0.1)], [(0.0, 0.0), (0.0, 1.0)]]
+
+        def _calculs_m():
+            return ([_g_m.hatch(_anneau_m, 0.07, 33.0),
+                     _g_m.hatch_linked(_anneau_m, 0.07, 33.0),
+                     _g_m.nonzero_contours(_croises_m),
+                     _g_m.chain_open(_bouts_m),
+                     _tp_m.offset_contours(_anneau_m, -0.23),
+                     _tp_m.offset_contours(_croises_m[:1], 0.4)])
+        _dll_m, _rust_m = _mot._DLL, _calculs_m()
+        try:
+            _mot._DLL = None
+            _python_m = _calculs_m()
+        finally:
+            _mot._DLL = _dll_m
+        check('moteur : le Rust rend les tracés du Python, au bit près',
+              _rust_m == _python_m and all(_rust_m)
+              and (_mot.disponible() or not getattr(sys, 'frozen', False)),
+              f'{_mot.etat()} · {len(_rust_m[0])} hachures, '
+              f'{len(_rust_m[1])} chaînes')
+
         # --- le nom d une forme ne peut pas mentir --------------------------
         #
         # `Datamatrix.taudrive` affichait « B000179 » pour un code qui
@@ -5707,11 +6015,12 @@ def autotest() -> int:
         for _s in _f_nom:
             _d_nom.add(_s)
         _code0 = _f_nom[0]
-        _avant_nom = _code0.display_name()
+        _avant_nom, _donnee_nom = _code0.display_name(), _code0.data
         _code0.data = 'ZZ777'
         _apres_nom = _code0.display_name()
         check('nom : il suit la donnee tant que personne ne l' + chr(39) + 'a tape',
-              'B000181' in _avant_nom and 'ZZ777' in _apres_nom
+              bool(_donnee_nom) and _donnee_nom in _avant_nom
+              and 'ZZ777' in _apres_nom
               and not _code0.renamed() and _code0.name == '',
               f'{_avant_nom} -> {_apres_nom}')
 
@@ -7477,11 +7786,17 @@ def autotest() -> int:
 
         from engrave.guide import Guide as _Guide
         _guide = _Guide(window)
-        _pages = [_guide.w_tabs.widget(i).toPlainText()
-                  for i in range(_guide.w_tabs.count())]
+        # la page des formats attend qu'on l'ouvre : elle interroge le
+        # convertisseur, qui répond en une à neuf secondes
+        _fermee = _guide.w_tabs.widget(3).toPlainText()
+        _pages = []
+        for i in range(_guide.w_tabs.count()):
+            _guide.w_tabs.setCurrentIndex(i)
+            _pages.append(_guide.w_tabs.widget(i).toPlainText())
         check('guide : trois pages, nourries des données du programme',
               len(_pages) >= 3 and all(len(t) > 1500 for t in _pages)
-              and 'coupure' in _pages[1] and '150' in _pages[1],
+              and 'coupure' in _pages[1] and '150' in _pages[1]
+              and not _fermee,
               ' · '.join(_guide.w_tabs.tabText(i)
                          for i in range(_guide.w_tabs.count())))
         check('guide : l' + chr(39) + 'audit y figure, refus compris',
@@ -8603,6 +8918,8 @@ def autotest() -> int:
         # un point isolé n'est pas gravé : la tête n'y va pas, ni dans le
         # trajet à vide ni dans le parcours rejoué
         _isole_p = Document()
+        # importé ici aussi : la grappe se lance seule
+        from engrave.model import Path as _PathH
         _isole_p.add(_PathH(polylines=[[(0, 0), (10, 0)], [(30, 30)],
                                        [(5, 5), (6, 6)]],
                             recipe=PRESET_RECIPES[1]))
@@ -9484,10 +9801,21 @@ def autotest() -> int:
             check('client laser JPT', False, exc)
 
     if domaine('usage'):
+        _coupon_borne(check)
+        _serie_interrompue(check)
+        _liste_accordee(app, window, check)
+        _theme_repris(app, window, check)
+        _anneaux_a_plusieurs(check)
         _usage_grappe(app, window, check)
 
     if domaine('plugins'):
         _plugins_grappe(check)
+
+    if app is not None:
+        app.processEvents()
+    sys.excepthook = crochet
+    check('aucune exception perdue dans la fenêtre', not perdues,
+          f'{len(perdues)} · {perdues[0]}' if perdues else '')
 
     rates = [l for l, ok, _ in checks if not ok]
     print(f'\n{len(checks) - len(rates)}/{len(checks)} contrôles passés')
@@ -9496,6 +9824,209 @@ def autotest() -> int:
         for label in rates:
             print(f'  · {label}')
     return 1 if rates else 0
+
+
+def _coupon_borne(check) -> None:
+    """EX-288 : un process hors limites ne sort pas vers la machine."""
+    import dataclasses
+    import tempfile
+    from engrave import coupon, iso, preflight
+    from engrave.model import Document, Rect, Recipe
+    base = Recipe('E', 50.0, 80.0, 100, 60000.0, tool_number=3)
+    cases = coupon.build(base, x_from=-1e6, x_to=110.0, x_count=5,
+                         y_from=0.0, y_to=1e9, y_count=3)
+    p = [f.recipe.power_percent for f in cases]
+    v = [f.recipe.speed_mm_min for f in cases]
+    check('coupon : puissance et vitesse restent dans les limites',
+          0 <= min(p) and max(p) <= 100 and min(v) > 0,
+          f'{min(p):g} à {max(p):g} %, {min(v):g} à {max(v):g} mm/min')
+    refus = []
+    for mal in (dict(power_percent=110.0), dict(power_percent=-5.0),
+                dict(speed_mm_min=0.0), dict(speed_mm_min=1e-320),
+                dict(tool_number=-1),
+                dict(speed_mm_min=float('nan'))):
+        doc = Document(name='mal')
+        doc.add(Rect(width=5, height=5,
+                     recipe=dataclasses.replace(base, **mal)))
+        for copies in (1, 2):
+            doc.copies = copies
+            with tempfile.TemporaryDirectory() as bac:
+                try:
+                    iso.export(doc, bac)
+                    refus.append(False)
+                except ValueError as exc:
+                    refus.append('hors limites' in str(exc)
+                                 and not list(pathlib.Path(bac).iterdir()))
+        refus.append(any('hors limites' in t
+                         for t in preflight.inspect(doc).blocking()))
+    check('export : un process hors limites est refusé, rien n\'est écrit',
+          all(refus), f'{sum(refus)}/{len(refus)}')
+
+
+def _serie_interrompue(check) -> None:
+    """EX-289 : une série avance à l'écran et s'arrête entre deux pièces."""
+    import tempfile
+    from engrave import iso
+    from engrave.model import Document, Rect, Recipe
+    doc = Document(name='serie', copies=6)
+    doc.add(Rect(width=5, height=5, recipe=Recipe('E', 50.0, 80.0, 100,
+                                                  60000.0, tool_number=3)))
+    vues: list = []
+
+    def jusqua_trois(part, texte):
+        vues.append((part, texte))
+        return texte != 'Pièce 4 sur 6'
+    with tempfile.TemporaryDirectory() as bac:
+        try:
+            iso.export(doc, bac, progress=jusqua_trois)
+            arret = None
+        except iso.Interrompu as exc:
+            arret = exc.ecrites, exc.total
+        dossiers = sorted(pathlib.Path(bac).iterdir())
+        entieres = all(any(d.glob('*.CLJOB')) and any(d.glob('*.ISO'))
+                       for d in dossiers)
+    parts = [p for p, _ in vues]
+    check('série : l\'avancement monte, et l\'arrêt laisse des pièces '
+          'entières',
+          arret == (3, 6) and len(dossiers) == 3 and entieres
+          and parts == sorted(parts) and 0 <= parts[0] and parts[-1] < 1,
+          f'{len(dossiers)} pièces écrites, {len(vues)} points d\'avancement')
+
+
+def _liste_accordee(app, window, check) -> None:
+    """EX-290 : la liste des formes ne refait que les lignes changées, et
+    dit toujours ce que dit le document."""
+    from PySide6.QtCore import Qt
+    from engrave import iso, preflight
+    from engrave.model import Code, Document, Rect, Recipe
+    base = Recipe('E', 50.0, 80.0, 100, 60000.0, tool_number=3)
+    window.new_tab()
+    liste, doc = window.shape_list, window.document
+    for i in range(6):
+        doc.add(Rect(width=5, height=5, x=i * 6 - 15, recipe=base))
+    window.canvas.reload()
+    window._refresh_list()
+
+    def juste():
+        ids = [liste.item(i).data(Qt.UserRole) for i in range(liste.count())]
+        rows = [liste.itemWidget(liste.item(i)) for i in range(liste.count())]
+        return (ids == [s.id for s in window.document.shapes]
+                and set(window._rows) == set(ids)
+                and all(r is window._rows[i] and r.shape_id == i
+                        for r, i in zip(rows, ids))
+                and [r.w_label.text() for r in rows] == window._labels()
+                and not liste.selectedItems())
+    gardees = dict(window._rows)
+    suites = []
+    formes = doc.shapes
+    for geste in (lambda: formes.pop(2), lambda: formes.insert(0, formes.pop()),
+                  lambda: formes.reverse(),
+                  lambda: doc.add(Rect(width=3, height=3, recipe=base)),
+                  lambda: setattr(formes[1], 'visible', False),
+                  lambda: formes.clear()):
+        geste()
+        window._refresh_list()
+        suites.append(juste())
+        if len(suites) == 1:
+            memes = all(window._rows[i] is gardees[i] for i in window._rows)
+    check('liste des formes : accordée au document, lignes gardées',
+          all(suites) and memes, f'{suites}')
+
+    for i in range(3):
+        doc.add(Rect(width=5, height=5, x=i * 6 - 15, recipe=base))
+    window.canvas.reload()
+    window._refresh_list()
+    vues: list = []
+    window.canvas.selection_changed.connect(lambda: vues.append(1))
+    window.canvas.select(doc.shapes[0].id)
+    window.canvas.select(doc.shapes[2].id)
+    window.canvas.select(doc.shapes[2].id)
+    check('sélection : changer de forme prévient une seule fois',
+          len(vues) == 2 and window.canvas.selected_ids()
+          == [doc.shapes[2].id], f'{len(vues)} notifications')
+
+    serie = Document(name='serie', copies=8)
+    serie.add(Code(data='{serie}', recipe=base))
+    textes: list = []
+
+    def jusqua_cinq(part, texte):
+        textes.append((part, texte))
+        return len(textes) < 5
+    try:
+        preflight.inspect(serie, progress=jusqua_cinq)
+        arret = False
+    except iso.Interrompu as exc:
+        arret = exc.ecrites == 0
+    parts = [p for p, _ in textes]
+    check('vérification d\'une série : elle avance et se laisse arrêter',
+          arret and len(textes) == 5 and parts == sorted(parts)
+          and parts[-1] < 1, f'{textes[-1:]}')
+    window._close_tab(window.tabs.currentIndex())
+
+
+def _anneaux_a_plusieurs(check) -> None:
+    """EX-294 : des anneaux calculés à plusieurs sont ceux d'un seul fil."""
+    import math
+    from engrave import rings
+    if not rings.available():
+        return
+    etoile = [(12 * (1 + .3 * math.sin(k * .9)) * math.cos(k * .0628),
+               12 * math.sin(k * .0628)) for k in range(101)]
+    dessin = [etoile] + [[(30 + i * 3, 0), (32 + i * 3, 0), (31 + i * 3, 5),
+                          (30 + i * 3, 0)] for i in range(8)]
+    seuil = rings._A_PLUSIEURS
+    rendus = []
+    try:
+        for rings._A_PLUSIEURS in (math.inf, 0, 2000):
+            rendus.append([rings.fill(dessin, 0.1, 0.02, lien)
+                           for lien in (False, True)])
+    finally:
+        rings._A_PLUSIEURS = seuil
+    check('anneaux : à plusieurs fils, les mêmes points dans le même ordre',
+          rendus[0] == rendus[1] == rendus[2] and all(rendus[0]),
+          f'{len(rendus[0][0])} anneaux')
+
+
+def _theme_repris(app, window, check) -> None:
+    """EX-293 : un changement de thème reprend les icônes et les textes déjà
+    posés, et un panneau de process tient dans sa largeur par défaut."""
+    from engrave import icons, theme
+    from engrave.model import Rect, Recipe
+    avant = theme.current().key
+    window.new_tab()
+    doc = window.document
+    for i in range(2):
+        doc.add(Rect(width=5, height=5, x=i * 9, recipe=Recipe(
+            'E', 50.0, 80.0, 100, 60000.0, tool_number=3)))
+    doc.shapes[1].visible = False
+    window.canvas.reload()
+    window._refresh_list()
+    window.canvas.select(doc.shapes[0].id)
+    ecarts = []
+    try:
+        for cle in ('nuit', 'papier', 'nuit'):
+            window._change_theme(cle)
+            gris = theme.current().text_dim.lower()
+            encre = theme.current().text.lower()
+            vues = icons.connues()
+            rows = list(window._rows.values())
+            attendu = (('oeil', encre), ('oeil_ferme', gris))
+            yeux = tuple(vues.get(r.w_eye.icon().cacheKey()) for r in rows)
+            fleches = {vues.get(b.icon().cacheKey(), ('', ''))[1] for b in (
+                window.w_order_up, window.w_order_down, window.w_code_button,
+                window.w_date_button)}
+            if (yeux != attendu or fleches != {encre}
+                    or gris not in rows[1].w_label.styleSheet().lower()):
+                ecarts.append((cle, yeux, fleches))
+    finally:
+        window._change_theme(avant)
+    check('thème : icônes et textes déjà posés suivent le changement',
+          not ecarts, f'{ecarts[:1]}')
+    corps = window.recipe._body
+    largeur = corps.minimumSizeHint().width()
+    check('process laser : le formulaire tient dans 250 px',
+          largeur <= 240, f'{largeur} px')
+    window._close_tab(window.tabs.currentIndex())
 
 
 def _usage_grappe(app, window, check) -> None:
@@ -9920,6 +10451,8 @@ def _usage_grappe(app, window, check) -> None:
               titres[-2:] == ['Page d\'essai', 'Cassée']
               and devant == 'Page d\'essai' and 'illisible' in casse,
               ' · '.join(titres))
+
+        _chemin_machine(app, window, check, temporaire.name)
     finally:
         (recipes.library_dir, QMessageBox.question, QMessageBox.information,
          QMessageBox.warning, QFileDialog.getSaveFileName,
@@ -9936,6 +10469,204 @@ def _usage_grappe(app, window, check) -> None:
         if window.center.currentIndex() != 0:
             window.center.setCurrentIndex(0)
         temporaire.cleanup()
+
+
+def _chemin_machine(app, window, check, bac: str) -> None:
+    """EX-280 : le CLJOB suit le dossier d'export choisi.
+
+    Par la vraie fenêtre : dossier par défaut, sous-dossier, autre
+    dossier (demandé une fois, puis retenu), renoncement, morceaux. La
+    question est remplacée par une réponse écrite ; réglages rendus.
+    """
+    import re
+    from PySide6.QtWidgets import QDialog
+
+    from engrave import folders, morceaux, session
+    from engrave.model import Rect
+
+    racine = pathlib.Path(bac) / 'export-machine'
+    partage = racine / 'partage'
+    for d in (partage, racine / 'Gravures', racine / 'Ailleurs'):
+        d.mkdir(parents=True)
+    questions: list = []
+    reponses: list = []
+
+    def repondre(dialogue):
+        questions.append([dialogue.w_chemin.itemText(i)
+                          for i in range(dialogue.w_chemin.count())])
+        if not reponses:
+            return QDialog.DialogCode.Rejected
+        dialogue.w_chemin.setCurrentText(reponses.pop(0))
+        return QDialog.DialogCode.Accepted
+
+    def exporter(dossier, *, morceaux_de=None):
+        avant = set(dossier.rglob('*.CLJOB'))
+        window.w_export_dir.setCurrentText(str(dossier))
+        if morceaux_de:
+            window._export_morceaux()
+        else:
+            window._export()
+        app.processEvents()
+        lus = []
+        for job in sorted(set(dossier.rglob('*.CLJOB')) - avant):
+            texte = job.read_text(encoding='utf-8')
+            vise = re.findall(r'(?:[A-Za-z]:|\\\\)[^<>\n]*?\.ISO', texte)
+            lus.append((job.parent.name, vise[0] if vise else ''))
+        return lus
+
+    class _Morceaux:
+        def __init__(self, document):
+            self.document = document
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+        def plan(self):
+            return morceaux.plan(self.document.bounds(), 60, 60)
+
+        def marge(self):
+            return 0.0
+
+        def marques(self):
+            return False
+
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    selecteurs: list = []
+    avertis: list = []
+
+    garde = (folders.MachinePathDialog.exec, morceaux.dialogue,
+             session.settings().value('exports/machine_view'),
+             session.default_folder('export'), session.preflight(),
+             session.export_naming(), session.machine_template(),
+             window.w_export_dir.currentText(),
+             QFileDialog.getExistingDirectory, QMessageBox.warning,
+             QMessageBox.question)
+    onglet = window.new_tab()
+    try:
+        folders.MachinePathDialog.exec = repondre
+        QFileDialog.getExistingDirectory = staticmethod(
+            lambda *a, **k: selecteurs.append(a[1]) or '')
+        QMessageBox.warning = staticmethod(
+            lambda *a, **k: avertis.append(a[2]) or QMessageBox.Ok)
+        session.set_preflight(False)
+        session.set_export_naming('auto')
+        session.set_machine_template(r'C:\TauDrive\{date} {job}')
+        session.settings().remove('exports/machine_view')
+        session.set_default_folder('export', str(partage))
+        window.document.name = 'plaque'
+        window._add(Rect(width=10, height=5,
+                         recipe=window._default_recipe()))
+        defaut = exporter(partage)
+        sous = exporter(partage / 'Clients')
+        reponses.append(r'E:\Gravures')
+        ailleurs = exporter(racine / 'Gravures')
+        encore = exporter(racine / 'Gravures')
+        n_questions = len(questions)
+        renonce = exporter(racine / 'Ailleurs')
+        retenus = session.machine_views()
+
+        jour = r'C:\TauDrive' + chr(92)
+        check('export : le CLJOB suit le dossier d\'export choisi',
+              len(defaut) == len(sous) == len(ailleurs) == 1
+              and defaut[0][1].startswith(jour + defaut[0][0] + chr(92))
+              and sous[0][1].startswith(jour + 'Clients' + chr(92)
+                                        + sous[0][0] + chr(92))
+              and ailleurs[0][1].startswith(r'E:\Gravures' + chr(92)
+                                            + ailleurs[0][0] + chr(92)),
+              ' · '.join(v for _, v in defaut + sous + ailleurs))
+        check('export : un dossier inconnu se demande une fois, puis '
+              'se retient',
+              n_questions == 1 and len(encore) == 1
+              and encore[0][0].endswith('-02')
+              and encore[0][1].startswith(r'E:\Gravures' + chr(92)
+                                          + encore[0][0])
+              and questions[0][0] == str(racine / 'Gravures')
+              and r'C:\TauDrive' in questions[0],
+              f'{n_questions} question(s) · propositions {questions[0]}')
+        check('export : renoncer au chemin machine n\'écrit rien',
+              renonce == [] and len(questions) == 2
+              and not any((racine / 'Ailleurs').iterdir())
+              and str(racine / 'Ailleurs') not in retenus,
+              f'{len(questions)} question(s)')
+
+        window._add(Rect(width=100, height=5,
+                         recipe=window._default_recipe()))
+        morceaux.dialogue = lambda _p, document, _s: _Morceaux(document)
+        decoupe = exporter(racine / 'Gravures', morceaux_de=True)
+        check('export en morceaux : chaque CLJOB suit le dossier choisi',
+              len(decoupe) >= 2
+              and all(v.startswith(r'E:\Gravures' + chr(92)) and
+                      chr(92) + nom + chr(92) in v for nom, v in decoupe),
+              ' · '.join(v for _, v in decoupe[:2]))
+
+        # un chemin collé depuis l'explorateur, entre guillemets ; un
+        # chemin relatif, qui partait dans le dossier courant du programme
+        colle = exporter(pathlib.Path('"' + str(partage) + '"'))
+        lus_colle = sorted(p.parent.name for p in partage.rglob('*.CLJOB'))
+        check('export : un chemin collé entre guillemets est nettoyé',
+              window.w_export_dir.currentText() == str(partage)
+              and len(lus_colle) == 3,
+              f'{len(lus_colle)} CLJOB · barre '
+              f'« {window.w_export_dir.currentText()} »')
+        window.w_export_dir.setCurrentText('Relatif-essai')
+        window._export()
+        app.processEvents()
+        check('export : un chemin relatif est refusé, rien n\'est écrit',
+              not pathlib.Path('Relatif-essai').exists()
+              and len(selecteurs) == 1
+              and any('incomplet' in a for a in avertis),
+              f'{len(selecteurs)} sélecteur(s) · {avertis[-1:]}')
+        del colle
+
+        session.set_machine_view(str(racine / 'Gravures').upper(), '')
+        session.set_machine_view(str(racine / 'Gravures'), r'F:\G')
+        session.set_machine_view(str(racine / 'gravures') + '/', r'G:\G')
+        check('chemin machine retenu : un même dossier n\'a qu\'une entrée',
+              list(session.machine_views().values()) == [r'G:\G']
+              and session.machine_view(str(racine / 'Gravures')) == r'G:\G',
+              str(session.machine_views()))
+
+        # changer le dossier par défaut sans le modèle : demandé ; refusé,
+        # rien ne change ; accepté, l'ancien garde ce qu'il valait
+        dits: list = []
+        reponses_q = [QMessageBox.No, QMessageBox.Yes]
+        QMessageBox.question = staticmethod(
+            lambda *a, **k: dits.append(a[2]) or reponses_q.pop(0))
+        session.settings().remove('exports/machine_view')
+        nouveau = racine / 'Nouveau'
+        reglage = folders.FolderSettings(window)
+        reglage.fields['export'].setCurrentText(str(nouveau))
+        reglage._save()
+        refuse = (session.default_folder('export'), reglage.result())
+        reglage._save()
+        accepte = session.default_folder('export')
+        reglage.deleteLater()
+        reglage = folders.FolderSettings(window)
+        reglage.fields['export'].setCurrentText(r'C:\TauDrive\Essais')
+        n_dits = len(dits)
+        reglage._save()
+        reglage.deleteLater()
+        check('dossier par défaut changé, modèle non : la machine se '
+              'confirme',
+              refuse == (str(partage), 0) and accepte == str(nouveau)
+              and len(dits) == n_dits == 2 and 'C:' in dits[0]
+              and session.machine_view(str(partage)) == r'C:\TauDrive'
+              and session.default_folder('export') == r'C:\TauDrive\Essais',
+              f'{len(dits)} question(s) · {session.machine_views()}')
+    finally:
+        (folders.MachinePathDialog.exec, morceaux.dialogue) = garde[:2]
+        if garde[2]:
+            session.settings().setValue('exports/machine_view', garde[2])
+        else:
+            session.settings().remove('exports/machine_view')
+        session.set_default_folder('export', garde[3])
+        session.set_preflight(garde[4])
+        session.set_export_naming(garde[5])
+        session.set_machine_template(garde[6])
+        window.w_export_dir.setCurrentText(garde[7])
+        (QFileDialog.getExistingDirectory, QMessageBox.warning,
+         QMessageBox.question) = garde[8:11]
+        window._close_tab(window.tabs.indexOf(onglet))
 
 
 def _plugins_grappe(check) -> None:

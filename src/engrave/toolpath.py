@@ -14,7 +14,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 
 from . import geometry as G
-from . import barcode, ordering, textvec, variables, wobble
+from . import barcode, moteur, ordering, textvec, variables, wobble
 from .model import (Circle, Code, Document, Path, Rect, Recipe, Shape,
                     Text)
 
@@ -1328,6 +1328,9 @@ def normalise(base: list[G.Polyline], added: list[G.Polyline],
     """
     if spacing <= 0 or not added:
         return list(added)
+    fait = moteur.normalise(base, added, spacing)
+    if fait is not None:
+        return fait
     lattice = _Lattice(spacing)
     for poly in base:
         lattice.occupy(poly)
@@ -2154,7 +2157,8 @@ def _closed(poly: G.Polyline) -> G.Polyline:
 
 
 def offset_contours(contours: list[G.Polyline], distance: float,
-                    retournes: frozenset = frozenset()) -> list[G.Polyline]:
+                    retournes: frozenset = frozenset(),
+                    remplissage: bool = False) -> list[G.Polyline]:
     """Dilate ou érode des contours fermés de `distance` mm, symétriquement.
 
     Un offset positif **épaissit la matière** : les pleins grossissent et
@@ -2176,9 +2180,26 @@ def offset_contours(contours: list[G.Polyline], distance: float,
     l'offset **disparaît**, et son contour retourné est écarté plutôt que
     tracé à l'envers. C'est physiquement juste — la matière n'y survit pas
     — et cela vaut mieux qu'un tracé qui se croise.
+
+    Une nervure qui ne disparaît que **par endroits** coupe le contour en
+    morceaux, et ce calcul les refermait de travers : `exact.corrige` le
+    voit et rend alors le décalage exact. `remplissage` : le résultat ne
+    sert qu'à être rempli.
     """
     if not distance or not contours:
         return list(contours)
+    from . import exact
+    return exact.corrige(contours, distance,
+                         _offset_contours(contours, distance, retournes),
+                         retournes, MITER_LIMIT, remplissage)
+
+
+def _offset_contours(contours: list[G.Polyline], distance: float,
+                     retournes: frozenset) -> list[G.Polyline]:
+    """Le calcul d'`offset_contours`, sommet par sommet, sans contrôle."""
+    fait = moteur.decale(contours, distance, retournes)
+    if fait is not None:
+        return fait
     fermes = [c for c in contours if len(c) >= 4]
     # Les boîtes d'abord : un point hors de la boîte d'un contour n'y est
     # pas, et le lancer de rayon le dirait aussi — même réponse, sans
@@ -3020,7 +3041,8 @@ def fill_contours(shape: Shape, contours: list[G.Polyline],
         # sans shapely (TauConvert) : le hachurage, plutôt que rien
     zone = contours
     if r.hatch_inset_mm > 0:
-        rentre = offset_contours(contours, -abs(r.hatch_inset_mm))
+        rentre = offset_contours(contours, -abs(r.hatch_inset_mm),
+                                 remplissage=True)
         # une forme plus fine que deux fois le retrait disparaîtrait
         # entièrement : mieux vaut un remplissage qui déborde d'un
         # demi-spot qu'une case vide sur la pièce

@@ -117,6 +117,11 @@ class HelpLabel(QLabel):
         super().paintEvent(event)
 
 
+#: Les événements que l'aide regarde.
+TYPES = frozenset((QEvent.ToolTip, QEvent.Enter, QEvent.MouseMove,
+                   QEvent.Leave, QEvent.Hide, QEvent.ActionChanged))
+
+
 class HelpRouter(QObject):
     """Détourne les infobulles vers l'emplacement d'aide.
 
@@ -134,7 +139,12 @@ class HelpRouter(QObject):
         self._source: QObject | None = None
 
     def eventFilter(self, obj, event) -> bool:
-        kind = event.type()
+        return self.traite(obj, event, event.type())
+
+    def traite(self, obj, event, kind) -> bool:
+        """Le travail du filtre ; vrai si l'événement s'arrête là."""
+        if kind not in TYPES:
+            return False
 
         if kind == QEvent.ToolTip:
             # la bulle flottante est supprimée, son texte est déjà en
@@ -224,6 +234,10 @@ def install(app, label: HelpLabel) -> HelpRouter:
     d'événements ramassé par le collecteur cesse silencieusement d'agir,
     et l'aide disparaîtrait sans que rien ne l'explique.
     """
+    from . import survol
     routeur = HelpRouter(label, app)
-    app.installEventFilter(routeur)
+    # Un filtre posé sur l'application voit passer **chaque** événement de
+    # chaque objet, des milliers à la reconstruction d'un panneau. Le
+    # survol en a déjà un : l'aide s'y greffe au lieu d'en poser un autre.
+    survol.installe(app).routeurs.append(routeur)
     return routeur

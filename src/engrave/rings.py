@@ -34,7 +34,10 @@ Le calcul passe par GEOS (`shapely`), comme le couteau. Sans lui,
 """
 from __future__ import annotations
 
+import collections
 import math
+import os
+from concurrent.futures import ThreadPoolExecutor
 
 from . import geometry as G
 
@@ -45,6 +48,25 @@ _QUAD_SEGS = 4
 #: Distance au trait le plus proche, en pas, au-delà de laquelle un
 #: anneau d'appoint s'impose.
 TOLERANCE = 0.6
+
+
+#: Travail — sommets fois niveaux — à partir duquel une île se calcule à
+#: plusieurs. En deçà, la répartition coûte plus que le calcul. Les deux
+#: comptent : une bande de 168 sommets a demandé 409 niveaux, et les trois
+#: quarts du temps d'un dessin.
+_A_PLUSIEURS = 15_000
+
+_ouvriers: ThreadPoolExecutor | None = None
+
+
+def _equipe() -> tuple[ThreadPoolExecutor, int]:
+    """Les fils de calcul, créés au premier besoin. La moitié des cœurs, au
+    plus huit : le poste sert aussi à autre chose pendant ce temps."""
+    global _ouvriers
+    n = max(1, min(8, (os.cpu_count() or 2) // 2))
+    if _ouvriers is None:
+        _ouvriers = ThreadPoolExecutor(n, thread_name_prefix='anneaux')
+    return _ouvriers, n
 
 
 def available() -> bool:
@@ -88,14 +110,45 @@ def fill(contours: list[G.Polyline], step: float, inset: float = 0.0,
     zone = _pair_impair(polygones)
     if zone is None or zone.is_empty:
         return []
+    parties = _parts(zone)
+    inset = max(0.0, inset)
+    # Les petites îles d'un dessin chargé partent chacune à un fil ; une
+    # grande reste ici et répartit ses niveaux — voir `_anneaux`. Une île
+    # confiée à un fil n'en demande jamais d'autre : elle l'attendrait.
+    tailles = [_travail(p, step) for p in parties]
+    if len(parties) > 1 and sum(tailles) >= _A_PLUSIEURS:
+        equipe, _n = _equipe()
+        confiees = [equipe.submit(_ile, p, step, inset, link)
+                    if n < _A_PLUSIEURS else None
+                    for p, n in zip(parties, tailles)]
+    else:
+        confiees = [None] * len(parties)
     sortie: list[G.Polyline] = []
-    for partie in _parts(zone):
-        boucles = _anneaux(partie, step, max(0.0, inset))
-        if link:
-            sortie.extend(_spirales(boucles, partie, step))
-        else:
-            sortie.extend(b for _niveau, b in boucles)
+    try:
+        for partie, confiee in zip(parties, confiees):
+            sortie.extend(confiee.result() if confiee is not None
+                          else _ile(partie, step, inset, link))
+    finally:
+        for reste in confiees:
+            if reste is not None:
+                reste.cancel()
     return sortie
+
+
+def _ile(partie, step: float, inset: float, link: bool) -> list[G.Polyline]:
+    """Le remplissage d'une île."""
+    boucles = _anneaux(partie, step, inset)
+    if link:
+        return _spirales(boucles, partie, step)
+    return [b for _n, b in boucles]
+
+
+def _travail(partie, step: float) -> float:
+    """Ce que coûtera une île : ses sommets, fois ses niveaux au plus."""
+    from shapely import get_num_coordinates
+    x0, y0, x1, y1 = partie.bounds
+    return (int(get_num_coordinates(partie))
+            * (1.0 + min(x1 - x0, y1 - y0) / (2 * step)))
 
 
 def _pair_impair(polygones: list):
@@ -124,6 +177,30 @@ def _parts(geom) -> list:
     return out
 
 
+def _sans_eclats(rentre, partie, d: float, aire: float):
+    """`partie` rentrée de `d`, sans les éclats que GEOS y laisse parfois.
+
+    Il arrive que l'érosion rende, en plus du bon résultat, un triangle de
+    quelques centièmes posé n'importe où — jusqu'à 0,3 mm **hors** de la
+    forme. Un vrai morceau est à `d` du bord ; un éclat, non. Seuls ceux de
+    moins de `aire` sont éprouvés. Rend `rentre` lui-même s'il est sain.
+    """
+    morceaux = _parts(rentre)
+    if all(p.area >= aire for p in morceaux):
+        return rentre
+    from shapely import get_coordinates, points
+    from shapely.geometry import MultiPolygon
+    bord = partie.boundary
+    dans = partie.buffer(1e-6)
+
+    def sain(p) -> bool:
+        sommets = points(get_coordinates(p.exterior))
+        return (dans.covers(p)
+                and bool((bord.distance(sommets) >= 0.9 * d).all()))
+    gardes = [p for p in morceaux if p.area >= aire or sain(p)]
+    return rentre if len(gardes) == len(morceaux) else MultiPolygon(gardes)
+
+
 def _loops(geom) -> list[G.Polyline]:
     """Les bords d'une géométrie, la matière toujours à gauche.
 
@@ -131,12 +208,15 @@ def _loops(geom) -> list[G.Polyline]:
     anneaux voisins courent alors dans le même sens, ce qui permet de
     passer de l'un à l'autre sans demi-tour.
     """
+    from shapely import get_coordinates
     from shapely.geometry.polygon import orient
     out: list[G.Polyline] = []
     for p in _parts(geom):
         p = orient(p, 1.0)
         for anneau in [p.exterior, *p.interiors]:
-            pts = [(float(x), float(y)) for x, y in anneau.coords]
+            # d'un bloc : lire `coords` point à point refait un tableau
+            # numpy à chacun
+            pts = list(map(tuple, get_coordinates(anneau).tolist()))
             if len(pts) >= 4:
                 out.append(pts)
     return out
@@ -144,40 +224,73 @@ def _loops(geom) -> list[G.Polyline]:
 
 def _anneaux(partie, step: float,
              inset: float) -> list[tuple[float, G.Polyline]]:
-    """Les anneaux d'une île, du bord vers le cœur, avec leur niveau."""
+    """Les anneaux d'une île, du bord vers le cœur, avec leur niveau.
+
+    Chaque niveau part du contour d'origine, et non de l'anneau précédent
+    dont il hériterait les arrondis : les niveaux ne dépendent pas les uns
+    des autres. Sur un dessin chargé, ils se calculent donc à plusieurs —
+    GEOS laisse travailler les autres fils — et se rangent dans l'ordre :
+    les mêmes points, plus tôt.
+    """
+    boucles: list[tuple[float, G.Polyline]] = []
+    dernier = 100000                         # garde-fou : jamais atteint
+    if _travail(partie, step) < _A_PLUSIEURS:
+        for k in range(1, dernier + 1):
+            siennes, fini = _niveau(partie, step, inset, k)
+            boucles.extend(siennes)
+            if fini:
+                break
+        return boucles
+
+    equipe, avance = _equipe()
+    attendus: collections.deque = collections.deque()
+    k = 0
+    try:
+        while True:
+            while len(attendus) < avance and k < dernier:
+                k += 1
+                attendus.append(equipe.submit(_niveau, partie, step, inset, k))
+            if not attendus:
+                break
+            siennes, fini = attendus.popleft().result()
+            boucles.extend(siennes)
+            if fini:
+                break
+    finally:
+        for reste in attendus:
+            reste.cancel()
+    return boucles
+
+
+def _niveau(partie, step: float, inset: float,
+            k: int) -> tuple[list[tuple[float, G.Polyline]], bool]:
+    """Le `k`-ième anneau, ses appoints, et si c'était le dernier."""
     def rentre(d: float):
-        return partie.buffer(-d, join_style='round', quad_segs=_QUAD_SEGS)
+        return _sans_eclats(
+            partie.buffer(-d, join_style='round', quad_segs=_QUAD_SEGS),
+            partie, d, aire_min)
 
     # en deçà, un reste n'est qu'un éclat d'angle droit, déjà sous le
     # faisceau du contour ou de l'anneau voisin
     aire_min = step * step / 4
+    courant = rentre(inset + k * step)
+    # le demi-pas avant l'anneau : un trait plus fin que deux pas, une
+    # pointe, que l'anneau n'atteint pas
+    moitie = rentre(inset + (k - 1 + TOLERANCE) * step)
+    if courant.is_empty and moitie.is_empty:
+        return [], True
+    # ce que le demi-pas contient et que l'anneau suivant, regonflé
+    # d'un demi-pas, ne couvre pas : un cœur de trait, une pointe
+    couvert = courant.buffer(TOLERANCE * step, join_style='round',
+                             quad_segs=_QUAD_SEGS) \
+        if not courant.is_empty else None
+    reste = moitie if couvert is None else moitie.difference(couvert)
     boucles: list[tuple[float, G.Polyline]] = []
-    k = 1
-    courant = rentre(inset + step)
-    # le demi-pas avant le premier anneau : un trait plus fin que deux
-    # pas, une pointe, que le premier anneau n'atteint pas
-    moitie = rentre(inset + TOLERANCE * step)
-    while True:
-        if courant.is_empty and moitie.is_empty:
-            break
-        # ce que le demi-pas contient et que l'anneau suivant, regonflé
-        # d'un demi-pas, ne couvre pas : un cœur de trait, une pointe
-        couvert = courant.buffer(TOLERANCE * step, join_style='round',
-                                 quad_segs=_QUAD_SEGS) \
-            if not courant.is_empty else None
-        reste = moitie if couvert is None else moitie.difference(couvert)
-        for morceau in _parts(reste):
-            if morceau.area >= aire_min:
-                boucles.extend((k - 0.5, b) for b in _loops(morceau))
-        if courant.is_empty:
-            break
-        boucles.extend((float(k), b) for b in _loops(courant))
-        k += 1
-        if k > 100000:                       # garde-fou : jamais atteint
-            break
-        moitie = rentre(inset + (k - 1 + TOLERANCE) * step)
-        courant = rentre(inset + k * step)
-    return boucles
+    for morceau in _parts(reste):
+        if morceau.area >= aire_min:
+            boucles.extend((k - 0.5, b) for b in _loops(morceau))
+    boucles.extend((float(k), b) for b in _loops(courant))
+    return boucles, courant.is_empty
 
 
 def _spirales(boucles: list[tuple[float, G.Polyline]], partie,

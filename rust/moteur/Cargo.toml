@@ -1,0 +1,17 @@
+[package]
+name = "tau-moteur"
+version = "0.1.0"
+description = "Le moteur de TauDrive, appelé par le Python"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "tau_moteur"
+crate-type = ["cdylib"]
+
+[dependencies]
+tau-noyau = { path = "../noyau" }
+
+[lints]
+workspace = true

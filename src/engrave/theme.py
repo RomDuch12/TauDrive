@@ -322,8 +322,6 @@ QToolBar {{ background: {p.ink}; border: none;
     border-bottom: 1px solid {p.border}; padding: 4px 6px; spacing: 2px; }}
 QToolBar QToolButton {{ color: {p.text}; padding: 5px 9px;
     border: 1px solid transparent; border-radius: 4px; }}
-QToolBar QToolButton:hover {{ background: {p.panel_hi};
-    border-color: {p.border_hi}; }}
 QToolBar QToolButton:pressed {{ background: {p.accent_deep}; color: #fff; }}
 QToolBar::separator {{ background: {p.border}; width: 1px; margin: 4px 6px; }}
 
@@ -378,7 +376,6 @@ QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
 
 QPushButton {{ background: {p.panel_hi}; border: 1px solid {p.border_hi};
     border-radius: 4px; padding: 5px 12px; }}
-QPushButton:hover {{ background: {p.border}; border-color: {p.accent}; }}
 QPushButton:pressed {{ background: {p.accent_deep}; color: #fff; }}
 QPushButton:disabled {{ background: {p.panel}; color: {p.text_dim};
     border-color: {p.border}; }}
@@ -396,8 +393,7 @@ QListWidget, QTableWidget {{ background: {p.ink};
 QListWidget::item, QTableWidget::item {{ padding: 4px 6px; }}
 QListWidget::item:selected, QTableWidget::item:selected {{
     background: {p.accent_deep}; color: #ffffff; }}
-QListWidget::item:hover, QTableWidget::item:hover {{
-    background: {p.panel_hi}; }}
+/* le survol des boutons et des listes est animé : voir survol.py */
 QHeaderView::section {{ background: {p.panel_hi}; color: {p.text_dim};
     border: none; border-right: 1px solid {p.border};
     border-bottom: 1px solid {p.border}; padding: 5px 6px;
@@ -434,22 +430,77 @@ def apply(app, key: str | None = None) -> Palette:
     """Applique un thème. Retourne la palette retenue."""
     global _current, ACCENT, OK, WARN, ALARM, TEXT_DIM
     palette = get(key) if key else _current
-    _current = palette
+    avant, _current = _current, palette
 
     ACCENT, OK, WARN = palette.accent, palette.ok, palette.warn
     ALARM, TEXT_DIM = palette.alarm, palette.text_dim
 
     # `setStyle` remplace l'objet de style et invalide tout le cache de
     # feuille de style : appelé à chaque changement de thème, il rendait
-    # l'opération dix fois plus longue. Une fois suffit.
-    if app.style() is None or app.style().objectName().lower() != 'fusion':
+    # l'opération dix fois plus longue. Une fois suffit. On le retient
+    # nous-mêmes : dès qu'une feuille est posée, `app.style()` est son
+    # enveloppe et ne se nomme plus « fusion ».
+    if not app.property('taudrive_fusion'):
         app.setStyle('Fusion')
+        app.setProperty('taudrive_fusion', True)
     app.setPalette(qt_palette(palette))
     app.setStyleSheet(stylesheet(palette))
 
-    from . import icons
+    from . import icons, survol
+    connues = icons.connues()
     icons.clear_cache()
+    if palette is not avant:
+        _reteinte(app, avant, palette, connues)
+    survol.installe(app)
     return palette
+
+
+#: Les rôles que les widgets reçoivent un par un — voir `css` et `span`.
+_ROLES = ('text_dim', 'accent', 'ok', 'warn', 'alarm')
+
+
+def _reteinte(app, avant: Palette, apres: Palette, connues: dict) -> None:
+    """Reprend ce qui porte une couleur **de l'ancien thème**.
+
+    La feuille de l'application ne touche ni une icône déjà dessinée, ni
+    la feuille propre d'un widget : passé d'un thème sombre à un clair, les
+    icônes de la liste des formes, des flèches d'ordre et des boutons à
+    menu restaient claires sur clair, et le texte secondaire gardait le
+    gris d'avant. Seules les couleurs de rôle sont échangées : une couleur
+    fixe, voulue telle, reste.
+    """
+    import re
+
+    from PySide6.QtWidgets import QAbstractButton, QLabel
+
+    from . import icons
+    teintes: dict[str, str] = {}
+    for role in _ROLES + ('text',):
+        teintes.setdefault(getattr(avant, role).lower(), getattr(apres, role))
+    fixes = {avant.text.lower()} - {getattr(avant, r).lower() for r in _ROLES}
+
+    def echange(texte: str) -> str:
+        return re.sub(
+            '#[0-9a-fA-F]{6}(?![0-9a-fA-F])',
+            lambda m: m[0] if m[0].lower() in fixes
+            else teintes.get(m[0].lower(), m[0]), texte)
+
+    for w in app.allWidgets():
+        feuille = w.styleSheet()
+        if '#' in feuille and (neuve := echange(feuille)) != feuille:
+            w.setStyleSheet(neuve)
+        if isinstance(w, QAbstractButton):
+            vu = connues.get(w.icon().cacheKey())
+            if vu is not None:
+                nom, teinte = vu
+                w.setIcon(icons.icon(nom, teintes.get(teinte.lower(),
+                                                      teinte)))
+        elif isinstance(w, QLabel):
+            glyphe = w.property('glyphe')
+            if glyphe:
+                w.setPixmap(icons.icon(glyphe).pixmap(20, 20))
+            elif 'color:#' in w.text():
+                w.setText(echange(w.text()))
 
 
 #: Taille du texte secondaire, en points.

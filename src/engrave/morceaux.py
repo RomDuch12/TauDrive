@@ -155,7 +155,10 @@ def plan(bornes, field_w: float, field_h: float,
         hw, hh = field_w / 2, field_h / 2
         return [Morceau(1, 1, 1, -hw, -hh, hw, hh)]
 
-    tw, th = largeur / nx, hauteur / ny
+    uw, uh = utile(field_w, field_h, marge_mm)
+    tw, x1 = _au_dixieme(x1, largeur, nx, uw)
+    th, bas = _au_dixieme(y1, hauteur, ny, uh)
+    y2 = bas + ny * th
     morceaux: list[Morceau] = []
     rang = 0
     # rangées du haut vers le bas, en serpentin : la rangée 1 va de
@@ -177,6 +180,22 @@ def plan(bornes, field_w: float, field_h: float,
         suivant.dx = _net(-(suivant.cx - precedent.cx))
         suivant.dy = _net(-(suivant.cy - precedent.cy))
     return morceaux
+
+
+def _au_dixieme(debut: float, etendue: float, n: int,
+                place: float) -> tuple[float, float]:
+    """La taille d'un morceau et le début de la grille, sur un axe.
+
+    Les consignes donnent les déplacements au dixième de millimètre : un
+    morceau de 55,583 mm s'annonçait « 55,6 », et chaque raccord partait de
+    travers de 0,017 mm, en s'ajoutant. La taille est donc arrondie au
+    dixième du dessus quand le champ le permet, et la grille recentrée.
+    """
+    juste = etendue / n
+    ronde = math.ceil(juste * 10 - 1e-6) / 10
+    if ronde > place + EPS:
+        return juste, debut
+    return ronde, debut - (n * ronde - etendue) / 2
 
 
 def _net(v: float) -> float:
@@ -208,7 +227,10 @@ def _clip(p, q, x1: float, y1: float, x2: float, y2: float):
     for pk, qk in ((-dx, px - x1), (dx, x2 - px), (-dy, py - y1),
                    (dy, y2 - py)):
         if pk == 0.0:
-            if qk < 0.0:
+            # Posé sur le bord, au jeu près : la frontière du dernier
+            # morceau, recalculée, tombe à 1e-14 du bord du dessin, et le
+            # côté d'une plaque disparaissait.
+            if qk < -EPS:
                 return None
             continue
         t = qk / pk

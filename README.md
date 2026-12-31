@@ -46,7 +46,7 @@ composants tiers gardent leurs licences
 python TauDrive.py                       # TauDrive
 python TauDrive.py --autotest            # vérifier l'installation
 python TauDrive.py --autotest vectoriel  # une seule grappe
-python TauConvert.py                     # convertisseur seul
+python TauConvert.py                     # convertisseur seul, version Python de référence
 ```
 
 Dépendances : `PySide6`, `fontTools`, `pyserial`, `ezdxf`,
@@ -130,7 +130,8 @@ sont pas couvertes par la licence de TauDrive.
 | `outils/` | essais, publication, export du dépôt public |
 | `reference/` | documentation : couteau, import vectoriel, réglages et mise à jour |
 | `ressources/` | logo et icône |
-| `TauDrive.spec`, `TauConvert.spec` | recettes d'empaquetage PyInstaller ; TauConvert est la version réduite, conversion et menu contextuel seuls |
+| `TauDrive.spec`, `TauConvert.spec` | recettes d'empaquetage PyInstaller ; celle de TauConvert ne sert plus qu'à la version Python de référence |
+| `rust/` | noyau Rust, moteur de TauDrive et TauConvert, la version réduite : conversion et menu contextuel seuls — voir `reference/rust.md` |
 | `NOUVEAUTES.md` | ce que chaque version change pour l'opérateur |
 | `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` | double licence MIT ou Apache-2.0, et son étendue |
 | `THIRD_PARTY_NOTICES.md`, `licences/` | composants tiers : licence et usage de chacun, textes à joindre |

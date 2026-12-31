@@ -1,0 +1,29 @@
+[package]
+name = "tauconvert"
+version = "0.1.0"
+description = "TauConvert : convertir des dessins vectoriels, sans gravure ni machine"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "TauConvert"
+path = "src/main.rs"
+
+[dependencies]
+tau-noyau = { path = "../noyau" }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints]
+workspace = true

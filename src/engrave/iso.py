@@ -25,8 +25,8 @@ import re
 from array import array
 from itertools import chain
 
-from . import variables
-from .model import Document
+from . import moteur, variables
+from .model import Document, process_hors_limites
 from .toolpath import Pass, _millions, _refus_dense, _virgule, build_passes
 
 #: Alphabet des noms de fichiers et de dossiers : celui de la machine.
@@ -106,6 +106,146 @@ def replace_tail(path: str, name: str) -> str:
     trimmed = path.rstrip('\\/')
     cut = max(trimmed.rfind('\\'), trimmed.rfind('/'))
     return (trimmed[:cut + 1] + name) if cut >= 0 else name
+
+
+def parent_path(path: str) -> str:
+    """Le chemin sans son dernier segment ; '' s'il n'en a qu'un."""
+    trimmed = path.rstrip('\\/')
+    cut = max(trimmed.rfind('\\'), trimmed.rfind('/'))
+    return trimmed[:cut].rstrip('\\/') if cut > 0 else ''
+
+
+def _segments(path: str) -> tuple[str, list[str]]:
+    """(racine, segments) d'un chemin Windows : lecteur `C:` ou partage
+    `\\\\poste\\partage`, barres dans un sens ou dans l'autre."""
+    import ntpath
+    racine, reste = ntpath.splitdrive(str(path).strip())
+    return (racine.replace('/', '\\').rstrip('\\'),
+            [s for s in re.split(r'[\\/]+', reste) if s])
+
+
+def _sous(dossier: str, parent: str) -> list[str] | None:
+    """Les segments qui mènent de `parent` à `dossier`, ou `None` si
+    `dossier` n'est pas dedans. Sans casse, comme Windows."""
+    r_d, s_d = _segments(dossier)
+    r_p, s_p = _segments(parent)
+    if not r_p or r_d.casefold() != r_p.casefold() or len(s_d) < len(s_p):
+        return None
+    if [s.casefold() for s in s_d[:len(s_p)]] != [s.casefold() for s in s_p]:
+        return None
+    return s_d[len(s_p):]
+
+
+def _joindre(racine: str, reste: list[str]) -> str:
+    r, segments = _segments(racine)
+    return '\\'.join([r] + segments + list(reste)) if r else ''
+
+
+def machine_root(dossier: str, *, retenus: dict | None = None,
+                 reference: str = '', modele: str = '') -> tuple[str, str]:
+    """Le chemin sous lequel **la machine** voit le dossier d'export
+    `dossier`, et d'où on le tient. `('', '')` si rien ne permet de le
+    savoir : il faut le demander.
+
+    Le CLJOB désigne les `.ISO` par ce chemin : s'il ne suit pas le
+    dossier où l'on vient d'écrire, la machine ne les trouve pas. Dans
+    l'ordre :
+
+    * `retenus` — ce que l'opérateur a dit, pour ce dossier ou un dossier
+      parent (`'retenu'`) ;
+    * `reference` — le dossier d'export par défaut, que `modele` (le
+      chemin machine du modèle, sans le dossier du travail) désigne ;
+      un sous-dossier y ajoute ses segments (`'défaut'`) ;
+    * le dossier est dans le dossier racine du modèle (`C:\\TauDrive`) :
+      TauDrive tourne sur le poste machine, et le chemin vaut tel quel
+      (`'local'`) — pas pour un modèle réduit à un lecteur, `C:\\`
+      désignerait tout le disque du poste client. Un modèle réseau
+      (`\\\\machine\\TauDrive\\…`) : tout chemin de ce partage ;
+    * un partage `\\\\poste\\TauDrive\\…` quand le modèle commence par
+      `C:\\TauDrive` : le partage porte le nom du dossier (`'partage'`).
+      Si le dossier par défaut est sur un poste, le partage doit être sur
+      **ce** poste ; ailleurs, ce n'est qu'une proposition — voir
+      `machine_candidates`.
+    """
+    meilleur = None
+    for pc, machine in (retenus or {}).items():
+        reste = _sous(dossier, pc) if machine else None
+        if reste is not None and (meilleur is None
+                                  or len(reste) < len(meilleur[1])):
+            meilleur = (machine, reste)
+    if meilleur is not None:
+        return _joindre(meilleur[0], meilleur[1]), 'retenu'
+    if not modele or not _segments(modele)[0]:
+        return '', ''
+    if reference:
+        reste = _sous(dossier, reference)
+        if reste is not None:
+            return _joindre(modele, reste), 'défaut'
+    r_m, s_m = _segments(modele)
+    # la racine du modèle : `C:\\TauDrive`, ou le partage lui-même pour
+    # un modèle réseau — un chemin qui y mène se lit tel quel
+    socle = r_m if r_m.startswith('\\\\') else (
+        _joindre(r_m, s_m[:1]) if s_m else '')
+    if socle and _sous(dossier, socle) is not None:
+        return _joindre(dossier, []), 'local'
+    poste = _poste(reference)
+    chemin = _par_le_partage(dossier, modele)
+    if chemin and (not poste or _poste(dossier) == poste):
+        return chemin, 'partage'
+    return '', ''
+
+
+def _poste(path: str) -> str:
+    """Le poste d'un chemin réseau `\\\\poste\\partage`, sans casse ;
+    '' pour un lecteur."""
+    racine = _segments(path)[0] if path else ''
+    return (racine[2:].split('\\', 1)[0].casefold()
+            if racine.startswith('\\\\') else '')
+
+
+def _par_le_partage(dossier: str, modele: str) -> str:
+    """`\\\\poste\\TauDrive\\x` face au modèle `C:\\TauDrive\\…` :
+    `C:\\TauDrive\\x`. '' si aucun dossier du modèle ne porte le nom du
+    partage."""
+    racine, segments = _segments(dossier)
+    if not racine.startswith('\\\\') or not modele:
+        return ''
+    partage = racine.rsplit('\\', 1)[-1].casefold()
+    r_m, s_m = _segments(modele)
+    for i, nom in enumerate(s_m):
+        if nom.casefold() == partage:
+            return _joindre(r_m, s_m[:i + 1] + segments)
+    return ''
+
+
+def machine_candidates(dossier: str, modele: str = '') -> list[str]:
+    """Ce qu'on propose quand `machine_root` ne sait pas, le plus
+    probable d'abord :
+
+    * le partage rapporté au modèle (`\\\\autre\\TauDrive` → `C:\\TauDrive`) ;
+    * le dossier **tel quel** — un partage réseau se lit sous le même nom
+      depuis la machine, un dossier local est juste si TauDrive tourne sur
+      le poste machine ;
+    * la racine du modèle (`C:\\TauDrive`), si l'on recopie les dossiers
+      sur la machine.
+    """
+    vus: list[str] = []
+    r_m, s_m = _segments(modele) if modele else ('', [])
+    for chemin in (_par_le_partage(dossier, modele), _joindre(dossier, []),
+                   _joindre(r_m, s_m[:1]) if r_m and s_m else ''):
+        if chemin and chemin.casefold() not in {v.casefold() for v in vus}:
+            vus.append(chemin)
+    return vus
+
+
+def machine_path_valid(path: str) -> bool:
+    """Un chemin absolu que ClTerm sait ouvrir : `X:\\…` ou
+    `\\\\poste\\partage\\…`, sans caractère interdit par Windows."""
+    racine, segments = _segments(path)
+    lecteur = len(racine) == 2 and racine[0].isalpha() and racine[1] == ':'
+    reseau = racine.startswith('\\\\') and racine.count('\\') == 3
+    return ((lecteur or reseau)
+            and not any(c in s for s in segments for c in '<>:"|?*'))
 
 
 def job_folder_name(document: Document,
@@ -235,32 +375,40 @@ def render_iso(pass_: Pass, *, header_comment: str = '') -> str:
     """Un fichier ISO pour une passe."""
     lines: list[str] = []
     ajoute = lines.append
-
-    xs = [x for poly in pass_.polylines for x, _ in poly]
-    ys = [y for poly in pass_.polylines for _, y in poly]
-    if xs:
-        lines.append(f'(INGOMBROFOGLIO:{min(xs):.3f}, {min(ys):.3f}, '
-                     f'{max(xs):.3f}, {max(ys):.3f})')
-    lines.append('(Programma generatore: TauDrive)')
-    if header_comment:
-        lines.append(f'({comment(header_comment)})')
-
     r = pass_.recipe
-    tool = (f'T{r.tool_number} ({comment(r.name, 40)},'
-            f'STELO: 6.000, BASE: 0.030, ROT: 0)')
-    lines.append(tool)
-    lines.append(f'S{SPINDLE}')
-    lines.append(f'G108 P{r.power_percent:.3f} I{r.frequency_khz * 1000:.2f}')
-    lines.append(tool)
 
     # Cote de gravure de cette passe. `Z` n'est pas ici la position de
     # l'axe physique — celui-ci se commande à part — mais l'état de
     # l'outil : 0 posé, Z_UP levé, et plus négatif à mesure que les
     # passes s'enfoncent. C'est la convention des fichiers de la machine.
     z_down = Z_DOWN + min(0.0, pass_.z_mm)
+    pose, leve = f'G00Z{_fmt(z_down)}', f'G00Z{_fmt(Z_UP)}'
+    vitesse = f'F{_vitesse(r.speed_mm_min)}'
+
+    fait = moteur.iso(pass_.polylines, pose, leve, vitesse)
+    if fait is not None:
+        emprise = fait[1]
+    else:
+        xs = [x for poly in pass_.polylines for x, _ in poly]
+        ys = [y for poly in pass_.polylines for _, y in poly]
+        emprise = (min(xs), min(ys), max(xs), max(ys)) if xs else None
+    if emprise:
+        lines.append('(INGOMBROFOGLIO:'
+                     + ', '.join(f'{v:.3f}' for v in emprise) + ')')
+    lines.append('(Programma generatore: TauDrive)')
+    if header_comment:
+        lines.append(f'({comment(header_comment)})')
+
+    tool = (f'T{r.tool_number} ({comment(r.name, 40)},'
+            f'STELO: 6.000, BASE: 0.030, ROT: 0)')
+    lines.append(tool)
+    lines.append(f'S{SPINDLE}')
+    lines.append(f'G108 P{r.power_percent:.3f} I{r.frequency_khz * 1000:.2f}')
+    lines.append(tool)
+    if fait is not None:
+        return '\n'.join(lines) + '\n' + fait[0]
 
     first = True
-    pose, leve = f'G00Z{_fmt(z_down)}', f'G00Z{_fmt(Z_UP)}'
     for poly in pass_.polylines:
         if len(poly) < 2:
             continue
@@ -268,7 +416,7 @@ def render_iso(pass_: Pass, *, header_comment: str = '') -> str:
         ajoute(f'G00X{_fmt(x0)}Y{_fmt(y0)}')
         ajoute(pose)
         if first:
-            ajoute(f'F{_vitesse(r.speed_mm_min)}')
+            ajoute(vitesse)
             first = False
         # Une ligne par point : deux millions et demi sur un texte
         # oscillé. Le format y est écrit en ligne, sans l'appel à `_fmt`
@@ -423,16 +571,42 @@ def contexte_piece(document: Document, index: int,
         now=now)
 
 
-def _verifie_pieces(document: Document,
-                    now: dt.datetime | None = None) -> None:
+class Interrompu(RuntimeError):
+    """L'opérateur a arrêté une série : les pièces déjà écrites sont
+    entières, les autres n'existent pas."""
+
+    def __init__(self, ecrites: int, total: int) -> None:
+        super().__init__(f'export arrêté : {ecrites} pièce(s) sur {total} '
+                         f'écrite(s)')
+        self.ecrites, self.total = ecrites, total
+
+
+def _avance(progress, faites: int, total: int, *, controle=False) -> None:
+    """Montre où en est la série, et s'arrête si on l'a demandé —
+    toujours entre deux pièces. Le contrôle préalable compte pour un
+    vingtième."""
+    if progress is None:
+        return
+    part = faites / total
+    if not progress(part * 0.05 if controle else 0.05 + part * 0.95,
+                    f'Contrôle de la pièce {faites + 1} sur {total}'
+                    if controle else
+                    f'Pièce {faites + 1} sur {total}'):
+        raise Interrompu(0 if controle else faites, total)
+
+
+def _verifie_pieces(document: Document, now: dt.datetime | None = None,
+                    progress=None) -> None:
     """Refuse, **avant toute écriture**, une série dont une pièce aurait
     une oscillation abandonnée — voir `toolpath.formes_trop_denses` — ou
     un code inencodable — voir `toolpath.codes_inencodables`. Le numéro
     qui ne tient plus dans un EAN-13 à la deuxième pièce laissait la
     première écrite, puis refusait la suite pour « document vide »."""
     from .toolpath import _refus_code, codes_inencodables, formes_trop_denses
+    _verifie_process(document)
     copies = max(1, int(document.copies))
     for index in range(copies):
+        _avance(progress, index, copies, controle=True)
         contexte = contexte_piece(document, index, now)
         denses = formes_trop_denses(document, contexte)
         if denses:
@@ -441,6 +615,15 @@ def _verifie_pieces(document: Document,
                                    variables_seuls=index > 0)
         if refus:
             raise _refus_code(refus, index + 1 if copies > 1 else None)
+
+
+def _verifie_process(document: Document) -> None:
+    """Refuse un process que la machine ne doit pas recevoir — voir
+    `model.process_hors_limites`."""
+    for shape in document.shapes:
+        mal = process_hors_limites(shape.recipe) if shape.visible else ''
+        if mal:
+            raise ValueError(mal)
 
 
 def _passes_a_graver(document: Document, **options) -> list[Pass]:
@@ -454,6 +637,7 @@ def _passes_a_graver(document: Document, **options) -> list[Pass]:
     que le refus se tient. Voir `toolpath.dense_wobble`.
     """
     from .toolpath import _refus_code, codes_inencodables, dense_wobble
+    _verifie_process(document)
     with dense_wobble() as denses:
         passes = build_passes(document, **options)
     if denses:
@@ -565,7 +749,8 @@ def export_morceaux(document: Document, out_dir: str | pathlib.Path,
                     marques: bool = False,
                     machine_iso_dir: str | None = None,
                     optimize: bool = True, group_by_recipe: bool = False,
-                    time_budget_s: float = BUDGET_S) -> list[pathlib.Path]:
+                    time_budget_s: float = BUDGET_S,
+                    progress=None) -> list[pathlib.Path]:
     """Écrit un travail plus grand que le champ, **un job par morceau**.
 
     Les passes sont construites une fois, comme à l'export ordinaire,
@@ -577,6 +762,8 @@ def export_morceaux(document: Document, out_dir: str | pathlib.Path,
 
     Plusieurs pièces (`copies`) : un sous-dossier par pièce, et les
     morceaux dedans. Les consignes sont les mêmes pour chaque pièce.
+
+    `progress(fraction, texte)` : comme `export`.
     """
     from . import morceaux as _morceaux
     out_dir = pathlib.Path(out_dir)
@@ -587,7 +774,7 @@ def export_morceaux(document: Document, out_dir: str | pathlib.Path,
         raise ValueError('aucun morceau à exporter')
     now = dt.datetime.now()
     # refusé avant d'écrire les consignes : un refus ne laisse rien
-    _verifie_pieces(document, now)
+    _verifie_pieces(document, now, progress)
     texte = _morceaux.consignes(document, morceaux, stem, marge_mm, marques)
     written: list[pathlib.Path] = [out_dir / CONSIGNES]
     written[0].write_text(texte, encoding='utf-8')
@@ -633,6 +820,7 @@ def export_morceaux(document: Document, out_dir: str | pathlib.Path,
                                contexte_piece(document, 0, now))
 
     for index in range(copies):
+        _avance(progress, index, copies)
         piece_stem = f'{stem}_p{index + 1:04d}'
         piece_dir = out_dir / piece_stem
         piece_dir.mkdir(parents=True, exist_ok=True)
@@ -654,7 +842,8 @@ def _avec_entete(p: Pass, entete: str) -> Pass:
 def export(document: Document, out_dir: str | pathlib.Path, *,
            machine_iso_dir: str | None = None,
            optimize: bool = True, group_by_recipe: bool = False,
-           time_budget_s: float = BUDGET_S) -> list[pathlib.Path]:
+           time_budget_s: float = BUDGET_S,
+           progress=None) -> list[pathlib.Path]:
     """Écrit les fichiers du travail. Retourne les fichiers créés.
 
     Par défaut, le CLJOB désigne les `.ISO` **à l'endroit où ils viennent
@@ -671,6 +860,9 @@ def export(document: Document, out_dir: str | pathlib.Path, *,
     pièce a son propre numéro de série. Les jeux sont nommés
     `<travail>_p0001`, `_p0002`… et rangés dans un sous-dossier par pièce
     pour rester lisibles côté machine.
+
+    `progress(fraction, texte)` est appelé avant chaque pièce d'une série ;
+    s'il rend `False`, l'export s'arrête là et lève `Interrompu`.
     """
     out_dir = pathlib.Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -694,7 +886,7 @@ def export(document: Document, out_dir: str | pathlib.Path, *,
 
     # une pièce trop dense est refusée avant la première écrite : un
     # export refusé ne laisse pas une demi-série dans le dossier
-    _verifie_pieces(document, now)
+    _verifie_pieces(document, now, progress)
 
     # le budget est réparti entre les pièces : une série de 50 ne doit pas
     # coûter 50 fois le temps d'une pièce seule
@@ -703,6 +895,7 @@ def export(document: Document, out_dir: str | pathlib.Path, *,
     written: list[pathlib.Path] = []
     rendus: dict = {}
     for index in range(copies):
+        _avance(progress, index, copies)
         piece_stem = f'{stem}_p{index + 1:04d}'
         piece_dir = out_dir / piece_stem
         piece_dir.mkdir(parents=True, exist_ok=True)

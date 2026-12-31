@@ -17,9 +17,10 @@ tiré du dernier EX de la spécification.
 
 1. refuse une version déjà publiée — son archive existe — sauf
    `--remplacer`, et une version que `NOUVEAUTES.md` ne décrit pas ;
-2. empaquette avec PyInstaller : TauDrive dans `dist-neuf/` — le
+2. empaquette : TauDrive avec PyInstaller, dans `dist-neuf/` — le
    `dist/TauDrive/` d'un poste peut être en train de tourner, et Windows
-   refuserait de l'écraser —, TauConvert dans `dist-convert/` ;
+   refuserait de l'écraser — ; TauConvert avec Cargo (`rust/`), ses
+   tests passés, dans `dist-convert/` ;
 3. lance l'autotest de chaque exécutable figé : une archive ne sort que
    d'une version qui passe tous ses contrôles ;
 4. fabrique `dist/portable/TauDrive-x.y.z-portable.zip` et
@@ -73,14 +74,25 @@ TIERS = ('ezdxf', 'fonttools', 'shapely', 'numpy', 'pypdf', 'pillow',
          'cryptography', 'lxml', 'markupsafe', 'psutil',
          'charset_normalizer', 'brotli', 'cffi', 'pyinstaller')
 
+#: parmi eux, ceux que TauDrive n'appelle pas : une dépendance les tire
+#: quand ils sont là. Absents du poste, ils ne sont pas embarqués — ce que
+#: `sans_licence` vérifie sur l'application construite.
+FACULTATIFS = {'pillow': 'PIL', 'lxml': 'lxml', 'markupsafe': 'markupsafe',
+               'psutil': 'psutil', 'charset_normalizer': 'charset_normalizer',
+               'brotli': 'brotli'}
+
 #: versions gardées de chaque archive
 GARDER = 3
 
 #: application → (recette, dossier de construction)
 PRODUITS = {
     'TauDrive': ('TauDrive.spec', 'dist-neuf'),
-    'TauConvert': ('TauConvert.spec', 'dist-convert'),
+    # pas de recette PyInstaller : il est en Rust — voir `cargo`
+    'TauConvert': ('', 'dist-convert'),
 }
+
+RUST = ROOT / 'rust'
+CIBLE_RUST = 'x86_64-pc-windows-msvc'
 
 
 def version() -> str:
@@ -122,8 +134,45 @@ def commit() -> str:
     return court + ('+modifs' if sale else '')
 
 
+def cargo(*args: str) -> str:
+    """Lance Cargo dans `rust/` et rend ce qu'il écrit.
+
+    Les chemins de ce poste — profil de l'utilisateur, dossier du dépôt —
+    sont remplacés dans l'exécutable par des noms neutres. Ces options
+    prennent la place de celles de `rust/.cargo/config.toml` : l'exécution
+    C embarquée y est donc répétée."""
+    maison = pathlib.Path(os.environ.get('CARGO_HOME')
+                          or pathlib.Path.home() / '.cargo')
+    exe = shutil.which('cargo') or str(maison / 'bin' / 'cargo.exe')
+    if not pathlib.Path(exe).is_file():
+        raise SystemExit('Cargo est introuvable : TauConvert se construit '
+                         'avec Rust (voir reference/rust.md)')
+    options = ['-C', 'target-feature=+crt-static',
+               f'--remap-path-prefix={maison}=cargo',
+               f'--remap-path-prefix={RUST}=rust']
+    env = dict(os.environ, CARGO_ENCODED_RUSTFLAGS='\x1f'.join(options),
+               PATH=f'{maison / "bin"}{os.pathsep}{os.environ["PATH"]}')
+    fait = subprocess.run([exe, *args], cwd=RUST, env=env, text=True,
+                          encoding='utf-8', stdout=subprocess.PIPE)
+    if fait.returncode:
+        raise SystemExit(f'cargo {args[0]} a échoué :\n{fait.stdout}')
+    return fait.stdout
+
+
 def construire(nom: str) -> pathlib.Path:
     recette, sortie = PRODUITS[nom]
+    cargo('test', '--release', '--locked')
+    if not recette:
+        cargo('build', '--release', '--locked', '--bin', nom)
+        dossier = ROOT / sortie / nom
+        if dossier.exists():
+            shutil.rmtree(dossier)
+        dossier.mkdir(parents=True)
+        shutil.copy2(ROOT / 'build' / 'rust' / 'release' / f'{nom}.exe',
+                     dossier)
+        return dossier
+    # le moteur que `TauDrive.spec` embarque
+    cargo('build', '--release', '--locked', '-p', 'tau-moteur')
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--clean',
                     '--noconfirm', '--distpath', sortie, recette],
                    cwd=ROOT, check=True)
@@ -161,6 +210,59 @@ def verifier(nom: str, dossier: pathlib.Path, plugin: str = '') -> str:
     return f'{bilan[-1][0]}/{bilan[-1][1]}'
 
 
+def licences_rust() -> list[tuple[pathlib.Path, str]]:
+    """Les licences de TauConvert : celles des bibliothèques Rust liées,
+    de la bibliothèque standard, et d'ezdxf, dont le lecteur DXF et le
+    modèle de fichier sont tirés. S'arrête si l'une manque."""
+    import importlib.metadata as md
+    import json
+    arbre = cargo('tree', '-e', 'normal', '--target', CIBLE_RUST, '--prefix',
+                  'none', '--format', '{p}', '--locked')
+    liees = {tuple(l.split()[:2]) for l in arbre.splitlines() if l.strip()}
+    paquets = json.loads(cargo('metadata', '--format-version', '1',
+                               '--locked'))['packages']
+    dossiers = {(p['name'], 'v' + p['version']):
+                pathlib.Path(p['manifest_path']).parent
+                for p in paquets if p['source']}
+    # alloc-stdlib ne livre pas de texte : même auteur, même dépôt et même
+    # licence qu'alloc-no-stdlib
+    meme = {'alloc-stdlib': 'alloc-no-stdlib'}
+    textes = []
+    for (nom, v), dossier in sorted(dossiers.items()):
+        if (nom, v) not in liees or nom in meme:
+            continue
+        fichiers = [f for f in sorted(dossier.iterdir()) if re.match(
+            r'(UN)?LICEN[CS]E|COPYING|COPYRIGHT', f.name, re.I)]
+        if not fichiers:
+            raise SystemExit(f'{nom} : aucun fichier de licence dans la '
+                             f'bibliothèque Rust')
+        textes += [(f, f'{nom}-{f.name}') for f in fichiers]
+    sysroot = pathlib.Path(subprocess.run(
+        [str(pathlib.Path.home() / '.cargo/bin/rustc.exe'), '--print',
+         'sysroot'], cwd=RUST, capture_output=True, text=True, check=True
+    ).stdout.strip()) / 'share' / 'doc'
+    for f, n in ((sysroot / 'rust' / 'COPYRIGHT-library.html',
+                  'Rust-COPYRIGHT-library.html'),):
+        if not f.is_file():
+            raise SystemExit(f'licence de Rust introuvable : {f}')
+        textes.append((f, n))
+    ezdxf = md.distribution('ezdxf')
+    for f in ezdxf.files or ():
+        if '.dist-info' in str(f) and 'LICENSE' in f.name.upper():
+            textes.append((pathlib.Path(ezdxf.locate_file(f)),
+                           f'ezdxf-{f.name}'))
+    return textes
+
+
+def licences_de(nom: str) -> list[tuple[pathlib.Path, str]]:
+    # TauDrive embarque le moteur Rust, bâti sur le même noyau
+    rust = licences_rust()
+    if nom == 'TauConvert':
+        return rust
+    return licences_tiers() + [x for x in rust
+                               if not x[1].startswith('ezdxf-')]
+
+
 def licences_tiers() -> list[tuple[pathlib.Path, str]]:
     """Les textes de licence à joindre : `(fichier, nom dans licences/)`.
 
@@ -178,6 +280,8 @@ def licences_tiers() -> list[tuple[pathlib.Path, str]]:
         try:
             dist = md.distribution(nom)
         except md.PackageNotFoundError:
+            if nom in FACULTATIFS:
+                continue
             raise SystemExit(f'{nom} n\'est pas installé : sa licence '
                              f'manque') from None
         fichiers = [f for f in dist.files or ()
@@ -192,16 +296,39 @@ def licences_tiers() -> list[tuple[pathlib.Path, str]]:
     return textes
 
 
+def sans_licence(dossier: pathlib.Path) -> None:
+    """Refuse une application qui embarque un composant facultatif dont la
+    licence n'a pas pu être jointe."""
+    import importlib.metadata as md
+    interne = dossier / '_internal'
+    for nom, module in FACULTATIFS.items():
+        try:
+            md.distribution(nom)
+        except md.PackageNotFoundError:
+            if any(interne.glob(f'{module}*')) or any(
+                    interne.glob(f'_{module}*')):
+                raise SystemExit(f'{nom} est embarqué, mais sa licence '
+                                 f'manque') from None
+
+
 def edition(source: pathlib.Path, plugin: pathlib.Path,
             nom: str) -> pathlib.Path:
     """`dist-NOM/TauDrive` : le TauDrive construit et le plugin dans
-    `plugins/`. Rend le dossier de l'édition."""
+    `plugins/`. Rend le dossier de l'édition — `dist-NOM-2`, et ainsi de
+    suite, si l'exécutable du précédent tourne encore."""
     if not (plugin / '__init__.py').is_file():
         raise SystemExit(f'{plugin} n\'est pas un paquet de plugin '
                          f'(pas de __init__.py)')
-    dossier = ROOT / f'dist-{nom}' / 'TauDrive'
-    if dossier.exists():
-        shutil.rmtree(dossier)
+    for suffixe in ('', '-2', '-3'):
+        dossier = ROOT / f'dist-{nom}{suffixe}' / 'TauDrive'
+        try:
+            if dossier.exists():
+                shutil.rmtree(dossier)
+            break
+        except PermissionError:
+            print(f'{dossier.parent.name} est occupé')
+    else:
+        raise SystemExit(f'dist-{nom} : tous les dossiers sont occupés')
     shutil.copytree(source, dossier)
     shutil.copytree(plugin, dossier / 'plugins' / plugin.name,
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
@@ -220,7 +347,10 @@ def zipper(nom: str, dossier: pathlib.Path, v: str, signe: str,
              f'construit le {dt.datetime.now():%Y-%m-%d %H:%M}\n'
              f'autotest {bilan}\n')
     with zipfile.ZipFile(provisoire, 'w', zipfile.ZIP_DEFLATED,
-                         compresslevel=6) as z:
+                         compresslevel=6,
+                         # les bibliothèques Rust datent leurs fichiers de
+                         # 1970, que le zip ne sait pas écrire
+                         strict_timestamps=False) as z:
         for f in sorted(dossier.rglob('*')):
             if f.is_file() and '__pycache__' not in f.parts:
                 z.write(f, pathlib.Path(racine) / f.relative_to(dossier))
@@ -228,7 +358,7 @@ def zipper(nom: str, dossier: pathlib.Path, v: str, signe: str,
         z.write(NOUVEAUTES, f'{racine}/NOUVEAUTES.md')
         for fichier in LICENCE:
             z.write(ROOT / fichier, f'{racine}/{fichier}')
-        for source, nom_lic in licences_tiers():
+        for source, nom_lic in licences_de(nom):
             z.write(source, f'{racine}/licences/{nom_lic}')
     # remplacé d'un coup : une archive à moitié écrite ne porte jamais le
     # nom définitif
@@ -295,16 +425,18 @@ def main() -> None:
     manquants = [f for f in LICENCE if not (ROOT / f).is_file()]
     if manquants:
         raise SystemExit(f'licence absente du dépôt : {", ".join(manquants)}')
-    licences_tiers()
+    for nom in a.produits:
+        licences_de(nom)
     for nom in a.produits:
         dossier = (ROOT / PRODUITS[nom][1] / nom if a.sans_build
                    else construire(nom))
         if not (dossier / f'{nom}.exe').is_file():
             raise SystemExit(f'{nom} : pas d\'exécutable dans {dossier}')
+        sans_licence(dossier)
         bilan = 'non lancé' if a.sans_autotest else verifier(nom, dossier)
         archive = zipper(nom, dossier, v, signe, bilan)
         taille = archive.stat().st_size / 1e6
-        print(f'{archive.relative_to(ROOT)}  {taille:.0f} Mo  autotest {bilan}')
+        print(f'{archive.relative_to(ROOT)}  {taille:.1f} Mo  autotest {bilan}')
         for r in elaguer(nom):
             print(f'  retirée : {r.name}')
         if nom == 'TauDrive' and a.edition:

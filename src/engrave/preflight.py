@@ -14,6 +14,7 @@ Réglable dans *Paramètres ▸ Vérifier avant l'export*.
 from __future__ import annotations
 
 import dataclasses
+import math
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import Qt
@@ -21,7 +22,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QLabel,
                                QTextBrowser, QVBoxLayout)
 
 from . import session
-from .model import Document
+from .model import Document, process_hors_limites
 from .toolpath import (MAX_PASSAGES, MAX_RANGEES, build_passes,
                        total_duration_s, total_length_mm, total_travel_mm,
                        unfilled_shapes, unthickened_shapes)
@@ -67,6 +68,8 @@ class Report:
 
 def duration_text(seconds: float) -> str:
     """Durée lisible : on annonce des minutes, pas 372,4 s."""
+    if not math.isfinite(seconds):
+        return 'incalculable'       # vitesse presque nulle : voir la note
     seconds = max(0.0, seconds)
     if seconds < 1:
         # « 0 s » se lit comme une panne d'estimation, pas comme un travail
@@ -83,8 +86,8 @@ def duration_text(seconds: float) -> str:
 
 def inspect(document: Document, *, destination: str = '',
             destination_root: str = '', machine_path: str = '',
-            optimize: bool = False,
-            group_by_recipe: bool = False) -> Report:
+            optimize: bool = False, group_by_recipe: bool = False,
+            progress=None) -> Report:
     """Récapitulatif du travail tel qu'il partirait à la machine.
 
     Les trajectoires sont construites **exactement** comme à l'export :
@@ -93,6 +96,9 @@ def inspect(document: Document, *, destination: str = '',
     La vérification se donnait 0,3 s d'ordonnancement quand l'export en
     prend une : elle ne mesurait pas tout à fait ce qui part. Un contrôle
     qui mesurerait autre chose que ce qui part ne servirait à rien.
+
+    `progress(fraction, texte)` : appelé pièce par pièce sur une série ;
+    s'il rend `False`, lève `iso.Interrompu`.
     """
     import datetime as dt
 
@@ -118,6 +124,7 @@ def inspect(document: Document, *, destination: str = '',
         # formes qui oscillent se recalculent, et l'export les relit.
         from .iso import contexte_piece
         for index in range(1, int(document.copies)):
+            _avance(progress, 0.0, index, int(document.copies))
             denses.update(formes_trop_denses(
                 document, contexte_piece(document, index, now)))
             if denses:
@@ -142,7 +149,7 @@ def inspect(document: Document, *, destination: str = '',
     if getattr(document, 'strategy', 'shapes') == 'rows' and passes:
         _note_strategie(document, report, optimize, group_by_recipe,
                         reglages)
-    _note_codes(document, report, reglages['context'], now)
+    _note_codes(document, report, reglages['context'], now, progress)
     if denses:
         from .toolpath import _millions, _virgule
         from .wobble import MAX_POINTS
@@ -179,8 +186,17 @@ def _note_strategie(document: Document, report: Report, optimize: bool,
         f'gravure).'))
 
 
+def _avance(progress, base: float, index: int, total: int) -> None:
+    """Une pièce de plus relue ; chaque relecture vaut une moitié."""
+    if progress is not None and not progress(
+            base + index / total / 2,
+            f'Vérification de la pièce {index + 1} sur {total}'):
+        from .iso import Interrompu
+        raise Interrompu(0, total)
+
+
 def _note_codes(document: Document, report: Report, contexte: dict,
-                now) -> None:
+                now, progress=None) -> None:
     """Un code inencodable, à la première pièce ou à une autre : bloquant,
     l'export le refuse — voir `toolpath.codes_inencodables`. Seuls les
     codes à champ variable se relisent d'une pièce à l'autre."""
@@ -190,6 +206,7 @@ def _note_codes(document: Document, report: Report, contexte: dict,
     for index in range(1, int(document.copies)):
         if refus:
             break
+        _avance(progress, 0.5, index, int(document.copies))
         refus = codes_inencodables(document,
                                    contexte_piece(document, index, now),
                                    variables_seuls=True)
@@ -443,6 +460,9 @@ def _notes(document: Document, report: Report, passes: list) -> None:
                  f'paramètres différents. L\'ISO n\'emporte que le numéro : '
                  f'la machine appliquera ce que porte son magasin.'))
 
+    for mal in sorted({process_hors_limites(p.recipe) for p in passes}):
+        if mal:
+            add((BLOQUANT, f'{mal[0].upper()}{mal[1:]}.'))
     for p in passes:
         if p.recipe.power_percent <= 0:
             add((ATTENTION, f'Process « {p.recipe.name} » à 0 % de '

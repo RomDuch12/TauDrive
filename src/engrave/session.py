@@ -269,7 +269,42 @@ def export_folders() -> list[str]:
 
 
 def remember_export(folder: str) -> None:
-    _push('recent/exports', folder)
+    folder = clean_folder(folder)
+    if absolute_folder(folder):
+        _push('recent/exports', folder)
+
+
+def clean_folder(text) -> str:
+    """Un chemin tel qu'on le colle : sans espaces ni guillemets autour.
+
+    *Copier en tant que chemin d'accès*, dans l'explorateur, entoure le
+    chemin de guillemets. Collé tel quel dans le dossier d'export, il
+    était déclaré injoignable — alors que le dossier était là.
+    """
+    texte = str(text or '').strip()
+    while len(texte) >= 2 and texte[0] == texte[-1] and texte[0] in '"\'':
+        texte = texte[1:-1].strip()
+    return texte
+
+
+def absolute_folder(path) -> bool:
+    """Vrai pour un chemin complet : `D:\\…` ou `\\\\poste\\partage\\…`.
+
+    Un chemin relatif — `Gravures`, `D:Gravures`, `\\Gravures` — se lit
+    depuis le dossier courant du programme, qui dépend de la façon dont
+    on l'a lancé : l'export y partait sans que rien ne le dise.
+    """
+    import ntpath
+    import os
+    import sys
+    texte = clean_folder(path)
+    if not texte:
+        return False
+    if sys.platform != 'win32':
+        return os.path.isabs(texte)
+    lecteur, reste = ntpath.splitdrive(texte)
+    return bool(lecteur) and (lecteur.startswith(('\\\\', '//'))
+                              or reste[:1] in ('\\', '/'))
 
 
 def last_export() -> str:
@@ -277,32 +312,71 @@ def last_export() -> str:
     return folders[0] if folders else str(pathlib.Path.home())
 
 
-def machine_view(folder: str) -> str:
-    """Chemin sous lequel la **machine** voit ce dossier d'export.
+def machine_views() -> dict[str, str]:
+    """Les chemins **vus par la machine** que l'opérateur a donnés, par
+    dossier d'export du poste — voir `iso.machine_root`.
 
-    Vide dans le cas normal : la machine lit le partage par le même chemin
-    que le poste client, et le CLJOB peut désigner les fichiers là où ils
-    sont. On ne renseigne ceci que si le poste machine emploie un lecteur
-    mappé là où le client emploie un chemin UNC.
-
-    Mémorisé **par dossier** : un atelier peut exporter vers deux partages
-    dont un seul est mappé.
+    Mémorisés **par dossier** : un atelier peut exporter vers deux partages
+    que la machine voit chacun à sa façon. Un sous-dossier suit son parent.
     """
     mapping = settings().value('exports/machine_view') or {}
     if not isinstance(mapping, dict):
-        return ''
-    return str(mapping.get(folder, '') or '')
+        return {}
+    return {str(k): str(v) for k, v in mapping.items()
+            if isinstance(k, str) and isinstance(v, str) and v.strip()}
+
+
+def machine_view(folder: str) -> str:
+    """Le chemin donné pour **ce** dossier même, ou ''."""
+    cle = _cle_dossier(folder)
+    return next((v for k, v in machine_views().items()
+                 if _cle_dossier(k) == cle), '')
 
 
 def set_machine_view(folder: str, machine_path: str) -> None:
-    mapping = settings().value('exports/machine_view') or {}
-    if not isinstance(mapping, dict):
-        mapping = {}
+    """Retient (ou oublie, `machine_path` vide) le chemin machine d'un
+    dossier d'export. Un même dossier écrit autrement — casse, sens des
+    barres — remplace l'ancienne entrée au lieu de s'y ajouter."""
+    cle = _cle_dossier(folder)
+    mapping = {k: v for k, v in machine_views().items()
+               if _cle_dossier(k) != cle}
     if machine_path.strip():
-        mapping[folder] = machine_path.strip()
-    else:
-        mapping.pop(folder, None)
+        propre = str(folder).strip()
+        mapping[propre.rstrip('\\/') if len(propre.rstrip('\\/')) > 2
+                else propre] = machine_path.strip()
     settings().setValue('exports/machine_view', mapping)
+
+
+def _cle_dossier(folder: str) -> str:
+    return str(folder).strip().replace('/', '\\').rstrip('\\').casefold()
+
+
+def unc_of(folder: str) -> str:
+    """Le chemin réseau d'un lecteur mappé — `Z:\\Gravure` devient
+    `\\\\poste\\partage\\Gravure` —, ou '' s'il n'en est pas un.
+
+    Lu dans la table des lecteurs de Windows, sans toucher au réseau : un
+    partage éteint ne fait pas attendre."""
+    import ntpath
+    import sys
+    lecteur, reste = ntpath.splitdrive(str(folder).strip())
+    if sys.platform != 'win32' or len(lecteur) != 2 or lecteur[1] != ':':
+        return ''
+    try:
+        import ctypes
+        taille = ctypes.c_ulong(1024)
+        tampon = ctypes.create_unicode_buffer(taille.value)
+        code = ctypes.windll.mpr.WNetGetConnectionW(lecteur, tampon,
+                                                    ctypes.byref(taille))
+        # 1201 : connexion persistante, déconnectée pour l'instant — le
+        # nom du partage est rendu quand même
+        if code not in (0, 1201) or not tampon.value:
+            return ''
+    except Exception:                                  # noqa: BLE001
+        return ''
+    reseau = tampon.value.rstrip('\\')
+    reste = reste.replace('/', '\\').strip('\\')
+    return f'{reseau}\\{reste}' if reste else reseau
 
 
 # --- fenêtre ---------------------------------------------------------------
@@ -364,11 +438,11 @@ FOLDER_KINDS = (
 def default_folder(kind: str) -> str:
     """Dossier par défaut pour cet usage, ou une chaîne vide."""
     value = settings().value(f'folders/{kind}') or ''
-    return str(value)
+    return clean_folder(value)
 
 
 def set_default_folder(kind: str, path: str) -> None:
-    settings().setValue(f'folders/{kind}', path.strip())
+    settings().setValue(f'folders/{kind}', clean_folder(path))
 
 
 #: Usages de sélecteur de fichiers, chacun avec sa mémoire.

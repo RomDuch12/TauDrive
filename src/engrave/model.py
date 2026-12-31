@@ -643,6 +643,32 @@ BORNES: dict[str, tuple[float, float]] = {
     'field_h': (1.0, math.inf),
 }
 
+#: Ce que l'ISO emporte d'un process, et comment le dire.
+_ECRITS = (('power_percent', 'puissance', '%'),
+           ('frequency_khz', 'fréquence', 'kHz'),
+           ('pulse_width_ns', 'impulsion', 'ns'),
+           ('speed_mm_min', 'vitesse', 'mm/min'),
+           ('tool_number', 'outil', ''))
+
+
+def process_hors_limites(recipe) -> str:
+    """Ce qui empêche de graver ce process, ou une chaîne vide.
+
+    La relecture d'un fichier écarte ces valeurs ; celles qu'un calcul
+    pose en mémoire n'y passent pas. Un coupon d'essai à qui l'on donnait
+    110 %, ou une borne négative, écrivait `G108 P-1000000` tel quel. Sous
+    1 mm/min, le minimum de la saisie, une vitesse finit par sortir en
+    `F0`."""
+    for champ, nom, unite in _ECRITS:
+        v = getattr(recipe, champ)
+        bas, haut = BORNES[champ]
+        if not (math.isfinite(v) and bas <= v <= haut
+                and (v >= 1 or champ != 'speed_mm_min')):
+            return (f'process « {recipe.name} » : {nom} de {v:g} {unite}'.strip()
+                    + ' hors limites')
+    return ''
+
+
 #: Remplacements faits **sans compte rendu où les noter** : la
 #: bibliothèque de process, un import de réglages, un collage, un dessin
 #: inséré. Plus aucune lecture ne remet une valeur à son défaut en

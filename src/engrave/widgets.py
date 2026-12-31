@@ -23,7 +23,7 @@ Les champs d'ici corrigent l'ensemble :
 from __future__ import annotations
 
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtCore import QEvent, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, QTimer, Qt, Signal
 from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QDoubleSpinBox,
                                QHBoxLayout, QLabel, QPlainTextEdit,
                                QSizePolicy, QSpinBox, QWidget)
@@ -74,7 +74,7 @@ class _NoWheelMixin:
         # ce que valait le champ en y entrant : c'est ce qu'Échap rend
         self._a_l_entree = self.value()
         # différé : Qt repositionne le curseur après cet événement
-        QTimer.singleShot(0, self.selectAll)
+        QTimer.singleShot(0, self, self.selectAll)
 
     def mouseDoubleClickEvent(self, event) -> None:
         self.selectAll()
@@ -407,10 +407,29 @@ class Combo(QComboBox):
     Même raison que pour les compteurs : faire défiler la colonne des
     propriétés ne doit pas changer une symbologie ou une recette au
     passage. La liste s'ouvre au clic, se parcourt au clavier.
+
+    Elle se laisse rétrécir sous son plus long libellé, et le menu déroulé
+    prend la largeur qu'il lui faut : une seule ligne de cinquante lettres
+    imposait 300 px à un panneau qui en a 250, et y poussait hors de vue
+    les valeurs de tous les autres champs.
     """
+
+    #: Largeur sous laquelle la liste ne descend pas, en pixels.
+    ETROITE = 110
 
     def wheelEvent(self, event) -> None:
         event.ignore()
+
+    def minimumSizeHint(self) -> QSize:
+        s = super().minimumSizeHint()
+        s.setWidth(min(s.width(), self.ETROITE))
+        return s
+
+    def showPopup(self) -> None:
+        vue = self.view()
+        ecran = self.screen().availableGeometry().width()
+        vue.setMinimumWidth(min(vue.sizeHintForColumn(0) + 30, ecran // 2))
+        super().showPopup()
 
 
 def fit_to_screen(dialog, margin: int = 60, content=None) -> None:

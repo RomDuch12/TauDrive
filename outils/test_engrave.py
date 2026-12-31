@@ -1034,6 +1034,64 @@ def main() -> int:
                    iso.job_folder_name(plaque, quand),
                    'plaque_essai_20260818-143005'))
 
+    print('\nEX-280 — le chemin machine suit le dossier d\'export :')
+    M, REF = r'C:\TauDrive', r'\\POSTE-M\TauDrive'
+
+    def racine(dossier, retenus=None, reference=REF, modele=M):
+        return iso.machine_root(dossier, retenus=retenus,
+                                reference=reference, modele=modele)
+    r.append(check('parent du modèle',
+                   [iso.parent_path(r'C:\TauDrive\{date} {job}'),
+                    iso.parent_path('{job}'), iso.parent_path('C:/a/b/')],
+                   [r'C:\TauDrive', '', 'C:/a']))
+    r.append(check('dossier par défaut : le modèle tel quel',
+                   racine(REF), (M, 'défaut')))
+    r.append(check('sous-dossier du défaut : ses segments suivent',
+                   racine(REF + r'\Clients\A'),
+                   (r'C:\TauDrive\Clients\A', 'défaut')))
+    r.append(check('casse et sens des barres sans effet',
+                   racine('//poste-m/taudrive/x'),
+                   (r'C:\TauDrive\x', 'défaut')))
+    r.append(check('poste machine : un dossier de C:\\TauDrive tel quel',
+                   racine(r'C:\TauDrive\Essais', reference='',
+                          modele=r'C:\TauDrive\2026'),
+                   (r'C:\TauDrive\Essais', 'local')))
+    r.append(check('modèle réseau : un chemin de ce partage tel quel',
+                   [racine(r'\\MACHINE\TauDrive\x', reference='',
+                           modele=r'\\machine\TauDrive'),
+                    racine(r'\\MACHINE\Autre', reference='',
+                           modele=r'\\machine\TauDrive')],
+                   [(r'\\MACHINE\TauDrive\x', 'local'), ('', '')]))
+    r.append(check('partage du même nom que le modèle, sans défaut',
+                   racine(r'\\AUTRE\TauDrive\y', reference=''),
+                   (r'C:\TauDrive\y', 'partage')))
+    r.append(check('… mais pas sur un autre poste que le défaut',
+                   racine(r'\\AUTRE\TauDrive\y'), ('', '')))
+    r.append(check('dossier inconnu : à demander',
+                   [racine(r'D:\Local'), racine(r'\\NAS\Gravures'),
+                    racine('D:/x', modele=''), racine(r'C:\x', modele='C:')],
+                   [('', '')] * 4))
+    retenus = {r'\\NAS\Gravures': r'G:\Gravures',
+               r'\\NAS\Gravures\Clients': r'H:\C'}
+    r.append(check('chemin retenu, pour le dossier et ses sous-dossiers',
+                   [racine(r'\\NAS\Gravures\Lot', retenus),
+                    racine(r'\\nas\gravures\clients\b', retenus)],
+                   [(r'G:\Gravures\Lot', 'retenu'),
+                    (r'H:\C\b', 'retenu')]))
+    r.append(check('le chemin retenu l\'emporte sur le défaut',
+                   racine(REF, {REF: r'D:\Machine'}),
+                   (r'D:\Machine', 'retenu')))
+    r.append(check('propositions, la plus probable d\'abord',
+                   [iso.machine_candidates(r'\\AUTRE\TauDrive\y', M),
+                    iso.machine_candidates(r'D:\Local', M)],
+                   [[r'C:\TauDrive\y', r'\\AUTRE\TauDrive\y', M],
+                    [r'D:\Local', M]]))
+    r.append(check('chemin machine valide : lecteur ou partage',
+                   [iso.machine_path_valid(p) for p in
+                    (r'C:\TauDrive', r'\\h\s\x', 'C:', 'TauDrive',
+                     r'C:\a?b', r'\\h', '')],
+                   [True, True, True, False, False, False, False]))
+
     print('\npréréglages de code :')
     from engrave import codepresets
     r.append(check('préréglages d\'usine', len(codepresets.FACTORY) >= 3, True))

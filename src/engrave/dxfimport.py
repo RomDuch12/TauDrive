@@ -279,8 +279,10 @@ def _dxf_font_name(doc, style_name: str) -> str:
     une police vectorielle propre à AutoCAD, ou `.ttf` quand le dessin
     vient d'un logiciel qui a laissé Windows fournir les polices. Un
     `.shx` n'est jamais installé sur ce poste : `fontmap` s'en remettra
-    au nom du style, puis à la substitution.
+    au nom du style, puis à la substitution. Un texte sans style prend le
+    style *Standard* du dessin, comme le veut le format.
     """
+    style_name = style_name or 'Standard'
     try:
         style = doc.styles.get(style_name)
     except Exception:
@@ -288,7 +290,36 @@ def _dxf_font_name(doc, style_name: str) -> str:
     fichier = getattr(getattr(style, 'dxf', None), 'font', '') if style else ''
     if fichier and fichier.lower().endswith(('.ttf', '.ttc', '.otf')):
         return pathlib.Path(fichier).stem
-    return style_name or 'Standard'
+    return style_name
+
+
+#: caractère écrit par son code : `90\\U+00B0` pour « 90° »
+_RE_UNICODE = re.compile(r'\\U\+([0-9A-F]{4})')
+
+
+def _unicode(texte: str) -> str:
+    """Remplace les `\\U+XXXX` par leur caractère. ezdxf ne le fait que
+    pour les vieux formats ; dans un DXF récent, la cote d'un angle se
+    gravait « 90\\U+00B0 »."""
+    def lettre(m):
+        code = int(m.group(1), 16)
+        return m.group(0) if 0xD800 <= code < 0xE000 else chr(code)
+    return _RE_UNICODE.sub(lettre, texte)
+
+
+#: Codes d'un TEXT : `%%c` Ø, `%%d` °, `%%p` ±, `%%%` %, `%%216` le
+#: caractère 216 ; `%%u`, `%%o` et `%%k` soulignent, surlignent ou barrent.
+_RE_CODES = re.compile(r'%%(\d{3}|[cdpuok%])', re.IGNORECASE)
+_CODES = {'c': 'Ø', 'd': '°', 'p': '±', '%': '%', 'u': '', 'o': '', 'k': ''}
+
+
+def _codes(texte: str) -> str:
+    def lettre(m):
+        code = m.group(1).lower()
+        if code in _CODES:
+            return _CODES[code]
+        return chr(int(code)) if 32 <= int(code) < 256 else m.group(0)
+    return _RE_CODES.sub(lettre, texte)
 
 
 def _mtext_plain(entity) -> str:
@@ -315,7 +346,7 @@ def _mtext_plain(entity) -> str:
     brut = getattr(entity, 'text', '') or ''
     if BARRE_EMPILEE in brut:
         plat = _RE_EMPILE.sub('/', plat)
-    return plat
+    return _unicode(plat)
 
 
 def _text_polylines(entity, kind: str, tolerance: float, doc,
@@ -334,7 +365,7 @@ def _text_polylines(entity, kind: str, tolerance: float, doc,
     import math
 
     if kind == 'TEXT':
-        texte = entity.dxf.get('text', '')
+        texte = _codes(_unicode(entity.dxf.get('text', '')))
         if not texte.strip():
             return []
         hauteur = entity.dxf.get('height', 0.0) or 0.0
@@ -372,6 +403,11 @@ def _text_polylines(entity, kind: str, tolerance: float, doc,
             return []
         style_name = entity.dxf.get('style', 'Standard')
         rotation = entity.dxf.get('rotation', 0.0) or 0.0
+        # la direction, quand elle est donnée, l'emporte sur l'angle
+        if entity.dxf.hasattr('text_direction'):
+            axe = entity.dxf.text_direction
+            if math.hypot(axe[0], axe[1]) > 1e-12:
+                rotation = math.degrees(math.atan2(axe[1], axe[0]))
         insert = entity.dxf.get('insert', (0.0, 0.0))
         point = int(entity.dxf.get('attachment_point', 1) or 1)
         col = 'left' if point in (1, 4, 7) else ('right' if point in (3, 6, 9) else 'center')
@@ -525,6 +561,30 @@ def _open_document(path, rapport):
     return doc
 
 
+def _declare_unite(path) -> bool:
+    """Vrai si le fichier porte lui-même `$INSUNITS`.
+
+    ezdxf ne permet pas de le savoir : il complète un en-tête sans unité
+    par sa propre valeur, 6 — des mètres —, et le dessin arrivait mille
+    fois trop grand. L'en-tête est au début du fichier : on s'arrête à sa
+    fin, ou à la section suivante."""
+    fins = (b'TABLES', b'BLOCKS', b'ENTITIES')
+    with open(path, 'rb') as fp:
+        if fp.read(18) == b'AutoCAD Binary DXF':
+            tete = fp.read(1 << 20)
+            coupes = [i for i in (tete.find(b'\0' + m + b'\0') for m in fins)
+                      if i >= 0]
+            return b'$INSUNITS\0' in tete[:min(coupes, default=len(tete))]
+        fp.seek(0)
+        for ligne in fp:
+            mot = ligne.strip().upper()
+            if mot == b'$INSUNITS':
+                return True
+            if mot in fins:
+                return False
+    return False
+
+
 def _iter_entities(container, depth: int = 0):
     """Parcourt les entités en éclatant les blocs, jusqu'à 8 niveaux.
 
@@ -554,7 +614,8 @@ def read(path: str | pathlib.Path, *, tolerance_mm: float = 0.02,
          ) -> tuple[dict[str, list[Polyline]], ImportReport]:
     """Lit un DXF. Retourne ({calque: polylignes}, rapport).
 
-    Les coordonnées sont converties en millimètres selon `$INSUNITS`, sauf
+    Les coordonnées sont converties en millimètres selon `$INSUNITS` — un
+    fichier qui n'en déclare pas est en millimètres —, sauf
     si `units_mm` impose un facteur — l'en-tête des DXF étant fréquemment
     faux, cette échappatoire est nécessaire.
 
@@ -594,7 +655,8 @@ def read(path: str | pathlib.Path, *, tolerance_mm: float = 0.02,
     avance(0.4, 'analyse des entités…')
 
     report = ImportReport()
-    code = doc.header.get('$INSUNITS', 4)
+    # sans unité déclarée : des millimètres (EX-283)
+    code = doc.header.get('$INSUNITS', 4) if _declare_unite(path) else 4
     report.declared_units_mm = INSUNITS_TO_MM.get(code, 1.0)
     if units_mm is None:
         report.units_mm = report.declared_units_mm

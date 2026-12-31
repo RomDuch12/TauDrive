@@ -16,6 +16,7 @@ machine, mais les profondeurs et le cuir demandent une chute.
 from __future__ import annotations
 
 import dataclasses
+import math
 import pathlib
 
 from PySide6.QtCore import Qt
@@ -84,6 +85,19 @@ _ROUNDING = {
 }
 
 
+#: Ce qu'une case d'essai peut porter, en unités du modèle. Le bas d'une
+#: vitesse est son pas d'arrondi : en dessous, elle tomberait à zéro.
+LIMITES: dict[str, tuple[float, float]] = {
+    'power_percent': (0.0, 100.0),
+    'speed_mm_min': (500.0, 500_000.0),
+    'frequency_khz': (1.0, 4000.0),
+    'pulse_width_ns': (1, 65535),
+    'hatch_mm': (0.0, 5.0),
+    'passes': (1, 1000),
+    'depth_total_mm': (0.0, 50.0),
+}
+
+
 def axis_label(field: str) -> str:
     for key, label, _, _ in AXES:
         if key == field:
@@ -127,8 +141,11 @@ def couple_steps(chosen, count: int = 0) -> list:
 
 
 def steps(start: float, stop: float, count: int, field: str) -> list:
-    """Valeurs réparties de `start` à `stop`, bornes comprises."""
+    """Valeurs réparties de `start` à `stop`, bornes comprises, dans les
+    limites du paramètre."""
     count = max(1, int(count))
+    bas, haut = LIMITES.get(field, (-math.inf, math.inf))
+    start, stop = (min(max(v, bas), haut) for v in (start, stop))
     if count == 1:
         values = [start]
     else:
@@ -935,8 +952,10 @@ class _AxisRow(QGroupBox):
         if not actif:
             return
         unit = axis_unit(field)
+        bas, haut = LIMITES.get(field, (-1e6, 1e6))
         for widget in (self.w_from, self.w_to):
             widget.setUnit(unit)
+            widget.setRange(bas * axis_scale(field), haut * axis_scale(field))
         if self._premier:
             # à l'ouverture, les bornes mémorisées priment : l'opérateur
             # vient de les choisir au coupon précédent

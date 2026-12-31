@@ -139,6 +139,33 @@ def main() -> int:
     r.append(check('le document absent reste dans les récents',
                    session.recent_documents(), [doc]))
 
+    print('\nchemins collés, chemins incomplets :')
+    r.append(check('guillemets de l\'explorateur retirés',
+                   [session.clean_folder(p) for p in
+                    ('"D:\\Gravures"', ' "\\\\poste\\p" ', "'C:\\x'", '""')],
+                   ['D:\\Gravures', '\\\\poste\\p', 'C:\\x', '']))
+    r.append(check('chemin complet : lecteur ou partage',
+                   [session.absolute_folder(p) for p in
+                    ('D:\\G', '"D:\\G"', '//h/s', 'Gravures', 'D:G',
+                     '\\G', '')],
+                   [True, True, True, False, False, False, False]))
+    session.remember_export('Relatif')
+    session.remember_export('"' + ABSENT + '"')
+    r.append(check('un dossier relatif n\'entre pas dans les récents',
+                   ('Relatif' in session.export_folders(),
+                    session.export_folders()[0]), (False, ABSENT)))
+    session.set_default_folder('export', '"D:\\Gravures"')
+    r.append(check('dossier par défaut retenu sans guillemets',
+                   session.default_folder('export'), 'D:\\Gravures'))
+    session.set_default_folder('export', ABSENT)
+    window.w_export_dir.setCurrentText('"' + ABSENT + '"')
+    r.append(check('la barre d\'export reprend le chemin nettoyé',
+                   (window._export_base(),
+                    window.w_export_dir.currentText()), (ABSENT, ABSENT)))
+    r.append(check('l\'infobulle dit où la machine lira',
+                   'Vu par la machine' in window.w_export_dir.toolTip(),
+                   True))
+
     print('\nvérification avant export :')
     r.append(check('active par défaut', session.preflight(), True))
     session.set_preflight(False)

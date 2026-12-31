@@ -61,6 +61,11 @@ def _by_family(nom: str) -> str:
     """Cherche `nom` parmi les polices installées, tolérant sur la casse
     et les suffixes de graisse (`Arial Bold`, `Arial,Bold`…)."""
     cible = nom.strip().lower().replace(',', ' ')
+    if cible == 'standard':
+        # le nom du style par défaut d'un DXF, pas celui d'une police : un
+        # poste où est installée « standard 07_57 », la police à pixels
+        # d'un pilote audio, écrivait tous les textes avec elle
+        return ''
     for famille, chemin in textvec.available_fonts():
         f = famille.strip().lower()
         if f == cible or cible.startswith(f) or f.startswith(cible):

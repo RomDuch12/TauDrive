@@ -42,6 +42,7 @@ prise séparément) : c'est une approximation assumée, documentée dans
 from __future__ import annotations
 
 import math
+import os
 import pathlib
 import re
 import struct
@@ -216,6 +217,8 @@ class PathBuilder:
         self.point: tuple[float, float] | None = None
         self.ctm = IDENTITY
         self.stack: list[tuple] = []
+        #: Où commence, dans `polylines`, le chemin en construction.
+        self.chemin: int | None = None
         self.segments = 0
         self.truncated = False
         #: Images matricielles rencontrées. Ce ne sont pas des tracés, et
@@ -223,6 +226,8 @@ class PathBuilder:
         #: « aucun tracé » n'apprend rien, « c'est une photo » dit quoi
         #: faire.
         self.images = 0
+        #: Groupes de tracés suivis dans un PDF — voir `_groupe_pdf`.
+        self.groupes = 0
         #: Chaînes de texte rencontrées, vectorisées ou non.
         self.textes = 0
         #: Nombre de chaînes rendues sans leur vraie police (voir
@@ -250,6 +255,8 @@ class PathBuilder:
 
     def moveto(self, x: float, y: float) -> None:
         self.flush()
+        if self.chemin is None:
+            self.chemin = len(self.polylines)
         self.point = self.place(x, y)
         self.start = self.point
         self.current = [self.point]
@@ -275,8 +282,8 @@ class PathBuilder:
         p1, p2, p3 = (self.place(x1, y1), self.place(x2, y2),
                       self.place(x3, y3))
         pts = G.flatten_cubic(p0, p1, p2, p3, self.tolerance)
-        self.current.extend(pts[1:])
-        self.segments += max(0, len(pts) - 1)
+        self.current.extend(pts)
+        self.segments += len(pts)
         self.point = p3
 
     def closepath(self) -> None:
@@ -291,6 +298,14 @@ class PathBuilder:
             self.polylines.append(self.current)
         self.current = []
 
+    def abandonne(self) -> None:
+        """Oublie le chemin en construction, tous ses morceaux compris."""
+        if self.chemin is not None:
+            del self.polylines[self.chemin:]
+        self.current = []
+        self.chemin = None
+        self.point = self.start = None
+
     def endpath(self) -> None:
         """Fin de tracé — peint ou non, la géométrie est la même.
 
@@ -298,6 +313,7 @@ class PathBuilder:
         c'est le tracé qu'on grave, pas la couleur.
         """
         self.flush()
+        self.chemin = None
         self.point = self.start = None
         if self.segments > MAX_SEGMENTS:
             self.truncated = True
@@ -697,14 +713,16 @@ def read_pdf(path: str | pathlib.Path, tolerance_mm: float = TOLERANCE_MM,
                      -float(boite.left), -float(boite.bottom))
         except Exception:
             b.ctm = IDENTITY
-        base = b.ctm
+        b.ctm = mat_mul(b.ctm, _rotation_page(page))
+        # un `q` resté ouvert sur la page d'avant ne regarde pas celle-ci
+        b.stack.clear()
         try:
             flux = page.get_contents()
             donnees = flux.get_data() if flux is not None else b''
         except Exception as exc:
             raise VectorError(f'flux PDF illisible : {exc}') from None
-        _read_pdf_stream(b, donnees, base, progress, nom_police,
-                         ask_une_fois)
+        _read_pdf_stream(b, donnees, progress, nom_police, ask_une_fois,
+                         _entree(page, '/Resources'))
         if b.full():
             b.truncated = True
             break
@@ -712,9 +730,67 @@ def read_pdf(path: str | pathlib.Path, tolerance_mm: float = TOLERANCE_MM,
     return b
 
 
-def _read_pdf_stream(b: PathBuilder, donnees: bytes, base, progress=None,
-                     nom_police: str = '', ask=None) -> None:
+def _rotation_page(page) -> tuple:
+    """La rotation d'affichage de la page, `/Rotate`, en matrice.
+
+    Un plan couché est souvent écrit debout, et tourné à l'affichage : lu
+    sans elle, il arrivait sur le côté.
+    """
+    try:
+        quart = int(page.rotation) // 90 % 4
+        w, h = float(page.mediabox.width), float(page.mediabox.height)
+    except Exception:
+        return IDENTITY
+    return (IDENTITY, (0.0, -1.0, 1.0, 0.0, 0.0, w),
+            (-1.0, 0.0, 0.0, -1.0, w, h),
+            (0.0, 1.0, -1.0, 0.0, h, 0.0))[quart]
+
+
+#: Groupes ouverts l'un dans l'autre, et au total. Dix groupes de dix
+#: groupes, neuf fois de suite, en feraient un milliard.
+GROUPES_IMBRIQUES = 16
+GROUPES_MAX = 10_000
+
+
+def _entree(dictionnaire, cle: str):
+    """Une entrée d'un dictionnaire PDF, référence suivie, ou `None`."""
+    try:
+        valeur = dictionnaire[cle]
+        return valeur.get_object() if valeur is not None else None
+    except Exception:
+        return None
+
+
+def _groupe_pdf(b: PathBuilder, ressources, nom: str, profondeur: int):
+    """Le groupe de tracés appelé `nom` — `(flux, matrice, ressources)` —
+    ou `None` si c'est une image, ou s'il ne se lit pas."""
+    objet = _entree(_entree(ressources, '/XObject'), nom)
+    if (_entree(objet, '/Subtype') != '/Form'
+            or profondeur >= GROUPES_IMBRIQUES or b.groupes >= GROUPES_MAX):
+        return None
+    try:
+        donnees = objet.get_data()
+        matrice = tuple(float(v) for v in _entree(objet, '/Matrix')
+                        or IDENTITY)
+    except Exception:
+        return None
+    b.groupes += 1
+    return (donnees, matrice if len(matrice) == 6 else IDENTITY,
+            _entree(objet, '/Resources') or ressources)
+
+
+def _nom_pdf(jeton: bytes) -> str:
+    """Un nom PDF, ses codes `#20` rendus."""
+    return re.sub(rb'#([0-9A-Fa-f]{2})',
+                  lambda m: bytes([int(m.group(1), 16)]),
+                  jeton).decode('latin-1')
+
+
+def _read_pdf_stream(b: PathBuilder, donnees: bytes, progress=None,
+                     nom_police: str = '', ask=None, ressources=None,
+                     profondeur: int = 0) -> None:
     """Suit les opérateurs de tracé — et de texte — d'un flux PDF."""
+    nom = ''
     pile: list[float] = []
     lus = 0
     total = max(1, len(donnees))
@@ -731,6 +807,7 @@ def _read_pdf_stream(b: PathBuilder, donnees: bytes, base, progress=None,
     #: `q … Q` débordait sur tout le texte qui suivait.
     pile_texte: list[tuple] = []
     dernier_texte = ''
+    code = decoupe = False
     tableau_ouvert = False
     #: éléments d'un tableau `TJ` : chaînes **et** décalages, dans l'ordre
     tableau_texte: list = []
@@ -758,6 +835,10 @@ def _read_pdf_stream(b: PathBuilder, donnees: bytes, base, progress=None,
             else:
                 dernier_texte = chaine
             continue
+        if jeton[:1] == b'<' and jeton[1:2] != b'<' and len(jeton) > 2:
+            # du texte en codes de la police incorporée : on ne sait pas
+            # le rendre, on le compte
+            code = True
         if jeton[:1] == b'%' or jeton[:1] == b'<' or jeton in (b'{', b'}'):
             continue
         if jeton == b'[':
@@ -768,6 +849,7 @@ def _read_pdf_stream(b: PathBuilder, donnees: bytes, base, progress=None,
             tableau_ouvert = False
             continue
         if jeton[:1] == b'/':
+            nom = _nom_pdf(jeton)
             continue
 
         texte = jeton.decode('latin-1')
@@ -790,14 +872,20 @@ def _read_pdf_stream(b: PathBuilder, donnees: bytes, base, progress=None,
             pile.clear()
             continue
         if texte in _PDF_PAINT:
-            b.endpath()
+            if decoupe and texte == 'n':
+                # une découpe borne ce qui suit, elle n'est pas gravée ;
+                # un tracé sans couleur, lui, l'est : voir `endpath`
+                b.abandonne()
+            else:
+                b.endpath()
+            decoupe = False
         elif texte == 'q':
             b.save()
             pile_texte.append((tc, tw, tz, ts, tl, tfs))
         elif texte == 'Q':
+            # et rien de plus : revenue au premier niveau, la matrice garde
+            # l'échelle que beaucoup d'exporteurs posent en tête de page
             b.restore()
-            if not b.stack:
-                b.ctm = base
             if pile_texte:
                 tc, tw, tz, ts, tl, tfs = pile_texte.pop()
         elif texte == 'cm' and len(pile) >= 6:
@@ -807,17 +895,30 @@ def _read_pdf_stream(b: PathBuilder, donnees: bytes, base, progress=None,
             pile.clear()
             continue
         elif texte in ('W', 'W*'):
-            # chemin de découpe : borne ce qui suit, n'est pas gravé
-            b.current = []
-            b.point = b.start = None
+            # jugé à l'opérateur qui finit le chemin : `W S` le trace aussi
+            decoupe = True
         elif texte in ('Do', 'BI', 'EI'):
-            # `Do` invoque un objet externe — le plus souvent une image ;
-            # `BI` ouvre une image en ligne. On compte une fois par
-            # image, pas une par opérateur.
-            if texte != 'EI':
+            # `Do` invoque un objet externe : une image, ou un groupe de
+            # tracés, qu'on suit. `BI` ouvre une image en ligne. On compte
+            # une fois par image, pas une par opérateur.
+            groupe = (_groupe_pdf(b, ressources, nom, profondeur)
+                      if texte == 'Do' else None)
+            if groupe is not None:
+                avant = list(b.stack)
+                matrice = b.ctm
+                b.concat(groupe[1])
+                _read_pdf_stream(b, groupe[0], None, nom_police, ask,
+                                 groupe[2], profondeur + 1)
+                b.endpath()
+                b.ctm, b.stack = matrice, avant
+            elif texte != 'EI':
                 b.images += 1
         elif texte == 'BT':
             tm = tlm = IDENTITY
+            code = False
+        elif texte == 'ET':
+            b.textes += code
+            code = False
         elif texte == 'Tf' and pile:
             tfs = pile[-1]
         elif texte == 'Tm' and len(pile) >= 6:
@@ -944,7 +1045,26 @@ def converter() -> tuple[str, str] | None:
 
 
 def version_of(binaire: str, genre: str) -> str:
-    """Version du convertisseur, ou une chaîne vide s'il ne répond pas."""
+    """Version du convertisseur, ou une chaîne vide s'il ne répond pas.
+
+    Demandée une fois par fichier : lancer Inkscape prend près d'une
+    seconde, et le guide la redemandait à chaque ouverture. Mis à jour, le
+    programme change de date, et la question lui est reposée.
+    """
+    try:
+        etat = os.stat(binaire)
+    except OSError:
+        return _demande_version(binaire)
+    cle = (binaire, etat.st_mtime_ns, etat.st_size)
+    if not _VERSIONS.get(cle):
+        _VERSIONS[cle] = _demande_version(binaire)
+    return _VERSIONS[cle]
+
+
+_VERSIONS: dict[tuple, str] = {}
+
+
+def _demande_version(binaire: str) -> str:
     try:
         fait = subprocess.run([binaire, '--version'], capture_output=True,
                               timeout=20)
@@ -1091,6 +1211,8 @@ def read(path: str | pathlib.Path, *, tolerance_mm: float = TOLERANCE_MM,
     report.extent = G.bounds(polys) if polys else None
     if b.truncated:
         report.skipped_other['segments au-delà de la limite'] = 1
+    if genre == 'pdf':
+        report.skipped_text = b.textes
     if getattr(b, 'images', 0):
         report.skipped_other['images matricielles'] = b.images
     for nom, nombre in getattr(b, 'font_substitutions', {}).items():

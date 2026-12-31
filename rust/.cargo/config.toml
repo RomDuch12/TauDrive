@@ -1,0 +1,6 @@
+# L'exécution C est mise dans le programme : rien à installer sur le poste.
+[build]
+target-dir = "../build/rust"
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

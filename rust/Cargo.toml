@@ -1,0 +1,24 @@
+# Le noyau Rust de TauDrive, et TauConvert bâti dessus.
+#
+#   cargo build --release            (depuis rust/)
+#
+# `noyau` ne connaît ni fenêtre ni machine : lecture, géométrie, écriture.
+# Voir reference/rust.md.
+[workspace]
+resolver = "2"
+members = ["noyau", "moteur", "tauconvert"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.lints.clippy]
+# `!(x > 0.0)` écarte aussi NaN : c'est voulu partout
+neg_cmp_op_on_partial_ord = "allow"
+chunks_exact_to_as_chunks = "allow"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

@@ -46,6 +46,7 @@ from . import barcode, codeplate, codepresets, coupon, drawings
 from . import cintrage
 from . import conversion
 from . import folders
+from . import longtask
 from . import repetition
 # le couteau place ses contours avec : sans cet import, il s'arrêtait
 # sur une erreur dès qu'une sélection lui était donnée
@@ -101,6 +102,11 @@ MACHINE = 'Cielle TAU 10×10 SMART'
 def machine_label() -> str:
     """La machine de l'atelier si un plugin la nomme, le modèle sinon."""
     return plugins.REGISTRY.machine or MACHINE
+
+
+#: Infobulle du dossier d'export ; le chemin vu par la machine s'y ajoute.
+EXPORT_DIR_TIP = ('Dossiers d\'export mémorisés — un partage réseau convient.\n'
+                  'Chaque travail y reçoit son propre sous-dossier horodaté.')
 #: À qui s'adresser. Seul contact affiché par l'application.
 CONTACT = 'romduch@gmail.com'
 
@@ -565,7 +571,7 @@ class Canvas(QGraphicsView):
             self.reload()
         finally:
             self.blockSignals(coupe)
-        QTimer.singleShot(0, self.fit)
+        QTimer.singleShot(0, self, self.fit)
         return True
 
     # -- bouton d'ajustement ------------------------------------------------
@@ -801,9 +807,19 @@ class Canvas(QGraphicsView):
         return None
 
     def select(self, shape_id: str) -> None:
+        # Une seule notification, à la fin : `setSelected` en envoyait une
+        # par forme quittée et une par forme prise, et l'inspecteur se
+        # reconstruisait à chaque fois.
         self._primary = shape_id
-        for sid, item in self._items.items():
-            item.setSelected(sid == shape_id)
+        avant = set(self.selected_ids())
+        self._expanding = True
+        try:
+            for sid, item in self._items.items():
+                item.setSelected(sid == shape_id)
+        finally:
+            self._expanding = False
+        if set(self.selected_ids()) != avant:
+            self._selection_touched()
 
     # -- aimant ------------------------------------------------------------
 
@@ -934,6 +950,7 @@ class ShapeRow(QWidget):
     def __init__(self, shape: Shape, label: str) -> None:
         super().__init__()
         self.shape_id = shape.id
+        self._montree: bool | None = None      # l'œil n'est pas encore posé
         row = QHBoxLayout(self)
         row.setContentsMargins(4, 1, 2, 1)
         row.setSpacing(2)
@@ -974,6 +991,9 @@ class ShapeRow(QWidget):
 
     def set_visible_state(self, visible: bool) -> None:
         """Œil ouvert ou fermé, et le nom grisé quand la forme est masquée."""
+        if visible == self._montree:
+            return
+        self._montree = visible
         palette = theme.current()
         self.w_eye.setIcon(icons.icon('oeil' if visible else 'oeil_ferme',
                                       None if visible else palette.text_dim))
@@ -1222,7 +1242,7 @@ class RecipeEditor(QWidget):
         shape = self._shape
         if shape is not None:
             self._shape = None          # force la reconstruction
-            QTimer.singleShot(0, lambda: self.set_shape(shape))
+            QTimer.singleShot(0, self, lambda: self.set_shape(shape))
 
     def _tune_expert_widgets(self) -> None:
         """Ajuste la **finesse** des réglages, jamais leur étendue.
@@ -1712,7 +1732,7 @@ class Inspector(QWidget):
         self._shape = None
         if shape is not None:
             shape.font_path = spec
-            QTimer.singleShot(0, lambda: self.set_shape(shape))
+            QTimer.singleShot(0, self, lambda: self.set_shape(shape))
             self.changed.emit(shape.id)
 
     def refresh_fonts(self) -> None:
@@ -1765,7 +1785,7 @@ class Inspector(QWidget):
         if self._building:
             # une reconstruction est déjà en cours ; la relancer maintenant
             # détruirait les widgets que le code appelant manipule encore
-            QTimer.singleShot(0, lambda: self.set_shape(shape))
+            QTimer.singleShot(0, self, lambda: self.set_shape(shape))
             return
         self._building = True
         try:
@@ -2134,7 +2154,7 @@ class Inspector(QWidget):
         # la reconstruction détruit la liste d'où vient ce signal : on la
         # diffère jusqu'à la fin du traitement en cours
         self._shape = None
-        QTimer.singleShot(0, lambda: self.set_shape(shape))
+        QTimer.singleShot(0, self, lambda: self.set_shape(shape))
         self.changed.emit(shape_id)
 
     def _manage_code_presets(self) -> None:
@@ -2162,7 +2182,7 @@ class Inspector(QWidget):
         dialog = codepresets.CodePresetManager(self, current)
         if dialog.exec() == QDialog.DialogCode.Accepted and shape is not None:
             self._shape = None
-            QTimer.singleShot(0, lambda: self.set_shape(shape))
+            QTimer.singleShot(0, self, lambda: self.set_shape(shape))
 
     def _describe_code(self, s: Code) -> None:
         """Taille obtenue, ou la raison pour laquelle le code est refusé."""
@@ -2665,6 +2685,7 @@ class MainWindow(QMainWindow):
         self._status_timer.timeout.connect(self._status_due)
 
         self.shape_list = QListWidget()
+        self._rows = {}
         self.shape_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.shape_list.itemSelectionChanged.connect(self._list_selected)
         self.shape_list.itemDoubleClicked.connect(self._rename_shape)
@@ -2908,9 +2929,9 @@ class MainWindow(QMainWindow):
         tab.step_focus_requested.connect(self._focus_step)
         tab.edit_requested.connect(self._edit_requested)
         index = self.tabs.addTab(tab, tab.title())
-        QTimer.singleShot(0, self._place_add_tab)
+        QTimer.singleShot(0, self, self._place_add_tab)
         self.tabs.setCurrentIndex(index)
-        QTimer.singleShot(0, tab.fit)
+        QTimer.singleShot(0, tab, tab.fit)
         return tab
 
     def _waiting_tab(self, brut: dict, file_path: str = '') -> DocumentTab:
@@ -2955,7 +2976,7 @@ class MainWindow(QMainWindow):
         voulu = max(60, self.tabs.width() - reserve)
         if bar.maximumWidth() != voulu:
             bar.setMaximumWidth(voulu)
-            QTimer.singleShot(0, self._place_add_tab)
+            QTimer.singleShot(0, self, self._place_add_tab)
             return
 
         last = bar.tabRect(bar.count() - 1)
@@ -3128,7 +3149,7 @@ class MainWindow(QMainWindow):
                 avale('onglet fermé : mots-clés', exc)
                 pass
         self.tabs.removeTab(index)
-        QTimer.singleShot(0, self._place_add_tab)
+        QTimer.singleShot(0, self, self._place_add_tab)
         tab.deleteLater()
         if self.tabs.count() == 0:
             self.new_tab()
@@ -3176,7 +3197,7 @@ class MainWindow(QMainWindow):
             self.tabs.blockSignals(False)
         for tab in self.tabs_all():
             self._retitle(tab)
-        QTimer.singleShot(0, self._place_add_tab)
+        QTimer.singleShot(0, self, self._place_add_tab)
         self._tab_changed()
 
     def _restore_entry(self, entry: dict) -> bool:
@@ -3272,7 +3293,7 @@ class MainWindow(QMainWindow):
             # 100 % dans l'instantané de séance partait à la gravure sans
             # que personne ne l'ait su
             print('\n'.join(lignes), file=sys.stderr)
-            QTimer.singleShot(0, lambda: self._alert_repairs(
+            QTimer.singleShot(0, self, lambda: self._alert_repairs(
                 f'Reprise de « {nom} »', list(rapport)))
             return
         montre = '\n'.join(f'• {r}' for r in rapport[:12])
@@ -3318,9 +3339,9 @@ class MainWindow(QMainWindow):
         if not self._fitted:
             self._fitted = True
             for tab in self.tabs_all():
-                QTimer.singleShot(0, tab.fit)
-            QTimer.singleShot(0, self._balance_docks)
-            QTimer.singleShot(0, self._tab_changed)
+                QTimer.singleShot(0, tab, tab.fit)
+            QTimer.singleShot(0, self, self._balance_docks)
+            QTimer.singleShot(0, self, self._tab_changed)
 
     def _balance_docks(self) -> None:
         """Donne la hauteur au panneau qu'on utilise, pas à celui qu'on surveille.
@@ -3592,6 +3613,7 @@ class MainWindow(QMainWindow):
         # verrue. Ce que le champ règle se lit dans l'aide au survol.
         etiquette_pas = QLabel()
         etiquette_pas.setPixmap(icons.icon('pas').pixmap(20, 20))
+        etiquette_pas.setProperty('glyphe', 'pas')   # voir theme._reteinte
         etiquette_pas.setContentsMargins(6, 0, 4, 0)
         etiquette_pas.setToolTip(
             'Pas clavier : de combien les flèches déplacent une forme')
@@ -3648,10 +3670,10 @@ class MainWindow(QMainWindow):
         self.w_export_dir = Combo()
         self.w_export_dir.setEditable(True)
         self.w_export_dir.setMinimumWidth(260)
-        self.w_export_dir.setToolTip(
-            'Dossiers d\'export mémorisés — un partage réseau convient.\n'
-            'Chaque travail y reçoit son propre sous-dossier horodaté.')
+        self.w_export_dir.setToolTip(EXPORT_DIR_TIP)
         self._refresh_export_dirs()
+        self.w_export_dir.currentTextChanged.connect(self._show_machine_root)
+        self._show_machine_root()
         tb2.addWidget(self.w_export_dir)
         b = QPushButton('…')
         b.setFixedWidth(30)
@@ -3857,6 +3879,10 @@ class MainWindow(QMainWindow):
                                  glyph='process'))
         menu.addAction(self._act('Dossiers par défaut…', self._edit_folders,
                                  glyph='ouvrir'))
+        menu.addAction(self._act(
+            'Chemin vu par la machine…', self._edit_machine_root,
+            tip='Le chemin sous lequel la machine lit le dossier d\'export '
+                'choisi — celui qu\'écrit le CLJOB'))
         menu.addAction(self._act(
             'Menu contextuel Windows…', self._edit_shell_menu,
             tip='Convertir un dessin (AI, DXF, SVG, CDR…) depuis le '
@@ -4769,7 +4795,7 @@ class MainWindow(QMainWindow):
         self._show_montage(formes, gab)
         # on pose un montage pour y taper trois références : la première
         # prend la main tout de suite
-        QTimer.singleShot(0, self.montage_form.focus_first)
+        QTimer.singleShot(0, self, self.montage_form.focus_first)
         self.statusBar().showMessage(
             f'{gab["nom"]} posé — saisissez les références dans le '
             f'formulaire', 6000)
@@ -5284,6 +5310,7 @@ class MainWindow(QMainWindow):
             default = session.default_folder('export')
             if default and not self.w_export_dir.currentText().strip():
                 self.w_export_dir.setCurrentText(default)
+            self._show_machine_root()
             self.statusBar().showMessage('Dossiers par défaut enregistrés',
                                          4000)
 
@@ -5296,7 +5323,7 @@ class MainWindow(QMainWindow):
         self._add(Text(text='TEXTE', size_mm=6, recipe=self._default_recipe()))
         # On pose un texte pour le taper : le champ prend la main tout de
         # suite, « TEXTE » sélectionné, et ce qu'on tape le remplace.
-        QTimer.singleShot(0, self._focus_text_field)
+        QTimer.singleShot(0, self, self._focus_text_field)
 
     def _focus_text_field(self, insiste: bool = False) -> None:
         """Le contenu de la forme montrée prend le focus, s'il en a un.
@@ -5313,7 +5340,7 @@ class MainWindow(QMainWindow):
         if self.inspector.focus_text():
             self._dock_insp.show()
         if insiste:
-            QTimer.singleShot(RECLAIM_FOCUS_MS, self._reclaim_text_focus)
+            QTimer.singleShot(RECLAIM_FOCUS_MS, self, self._reclaim_text_focus)
 
     def _reclaim_text_focus(self) -> None:
         """Repose le focus dans le champ s'il l'a perdu entre-temps."""
@@ -5349,7 +5376,7 @@ class MainWindow(QMainWindow):
         if page == 1 or self.inspector._shape is not shape:
             self.inspector.set_shape(shape)
             self._insp_stack.setCurrentIndex(0)
-        QTimer.singleShot(0, lambda: self._focus_text_field(insiste=True))
+        QTimer.singleShot(0, self, lambda: self._focus_text_field(insiste=True))
 
     def _default_recipe(self) -> Recipe:
         """Process à poser sur une forme neuve, **celle du dernier emploi**.
@@ -6650,10 +6677,38 @@ class MainWindow(QMainWindow):
         return out
 
     def _refresh_list(self) -> None:
-        self.shape_list.blockSignals(True)
-        self.shape_list.clear()
-        self._rows: dict[str, ShapeRow] = {}
-        for shape, label in zip(self.document.shapes, self._labels()):
+        """Accorde la liste au document : seules les lignes entrées ou
+        sorties sont refaites, les autres sont réécrites sur place.
+
+        Tout reconstruire coûtait quatre cinquièmes d'une annulation.
+        """
+        liste = self.shape_list
+        formes, labels = self.document.shapes, self._labels()
+        ids = [s.id for s in formes]
+        avant = [liste.item(i).data(Qt.UserRole)
+                 for i in range(liste.count())]
+        court = min(len(ids), len(avant))
+        tete = next((i for i in range(court) if ids[i] != avant[i]), court)
+        queue = next((i for i in range(court - tete)
+                      if ids[-1 - i] != avant[-1 - i]), court - tete)
+
+        liste.blockSignals(True)
+        liste.clearSelection()
+        if tete + queue == 0:
+            liste.clear()
+        else:
+            for i in reversed(range(tete, len(avant) - queue)):
+                liste.takeItem(i)
+        rows = {sid: self._rows[sid]
+                for sid in ids[:tete] + ids[len(ids) - queue:]}
+        self._rows: dict[str, ShapeRow] = rows
+        for i, (shape, label) in enumerate(zip(formes, labels)):
+            row = rows.get(shape.id)
+            if row is not None:
+                liste.item(i).setToolTip(shape.recipe.label())
+                row.set_label(label)
+                row.set_visible_state(shape.visible)
+                continue
             item = QListWidgetItem()
             item.setData(Qt.UserRole, shape.id)
             item.setToolTip(shape.recipe.label())
@@ -6662,10 +6717,11 @@ class MainWindow(QMainWindow):
             row.duplicated.connect(self._duplicate_one)
             row.removed.connect(self._remove_one)
             item.setSizeHint(row.sizeHint())
-            self.shape_list.addItem(item)
-            self.shape_list.setItemWidget(item, row)
-            self._rows[shape.id] = row
-        self.shape_list.blockSignals(False)
+            liste.insertItem(i, item)
+            liste.setItemWidget(item, row)
+            rows[shape.id] = row
+        liste.setCurrentRow(-1)
+        liste.blockSignals(False)
 
     def _relabel_list(self) -> None:
         """Réécrit les étiquettes sans toucher aux entrées ni à la sélection.
@@ -6988,7 +7044,7 @@ class MainWindow(QMainWindow):
         bar = self.statusBar()
         reste = bar.note_ms() if isinstance(bar, NoteBar) else 0
         if reste:
-            QTimer.singleShot(reste + 20, self._status_due)
+            QTimer.singleShot(reste + 20, self, self._status_due)
             return
         self._update_status()
 
@@ -7110,6 +7166,19 @@ class MainWindow(QMainWindow):
         if not base:
             self._pick_export_dir()
             return bool(self.w_export_dir.currentText().strip())
+        if not session.absolute_folder(base):
+            # `Gravures` passait la sonde — son parent, le dossier courant,
+            # répond toujours — et l'export partait dans le dossier courant
+            # du programme, qui dépend de la façon dont on l'a lancé
+            QMessageBox.warning(
+                self, 'Export',
+                f'Chemin incomplet : {base}\n\n'
+                'Un dossier d\'export commence par une lettre de lecteur '
+                '(D:\\…) ou par \\\\poste\\partage. Choisissez le dossier.')
+            self._pick_export_dir()
+            choisi = session.clean_folder(self.w_export_dir.currentText())
+            return (session.absolute_folder(choisi)
+                    and session.writable(choisi, fresh=True))
         if session.writable(base):
             return True
         while True:
@@ -7194,12 +7263,18 @@ class MainWindow(QMainWindow):
             # répond pas »
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
-                report = preflight.inspect(
-                    self.document, destination=str(folder),
-                    destination_root=base,
-                    machine_path=iso.machine_path(folder, machine_dir),
-                    optimize=self.optimize,
-                    group_by_recipe=self.group_recipes)
+                with longtask.barre(self, 'Vérification…') as progres:
+                    report = preflight.inspect(
+                        self.document, destination=str(folder),
+                        destination_root=base,
+                        machine_path=iso.machine_path(folder, machine_dir),
+                        optimize=self.optimize,
+                        group_by_recipe=self.group_recipes,
+                        progress=progres)
+            except iso.Interrompu:
+                self._flash_status('Vérification arrêtée : rien n\'est écrit',
+                                   False)
+                return
             finally:
                 QApplication.restoreOverrideCursor()
             dialog = preflight.PreflightDialog(self, report)
@@ -7216,10 +7291,15 @@ class MainWindow(QMainWindow):
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            files = iso.export(self.document, str(folder),
-                               machine_iso_dir=machine_dir,
-                               optimize=self.optimize,
-                               group_by_recipe=self.group_recipes)
+            with longtask.barre(self, 'Export de la série…') as progres:
+                files = iso.export(self.document, str(folder),
+                                   machine_iso_dir=machine_dir,
+                                   optimize=self.optimize,
+                                   group_by_recipe=self.group_recipes,
+                                   progress=progres)
+        except iso.Interrompu as exc:
+            self._serie_arretee(exc, folder)
+            return
         except Exception as exc:
             erreur = exc
         finally:
@@ -7258,23 +7338,35 @@ class MainWindow(QMainWindow):
             f'{len(files)} fichier(s) écrit(s) dans :\n{folder}\n\n'
             f'Le CLJOB désigne les .ISO à cet emplacement :\n{seen}\n\n'
             'Ouvrez le CLJOB depuis ClTerm.\n'
-            'Le modèle de ce chemin se règle dans '
-            'Paramètres ▸ Dossiers par défaut.')
+            'Ce chemin se corrige dans '
+            'Paramètres ▸ Chemin vu par la machine.')
+
+    def _serie_arretee(self, exc, folder) -> None:
+        """Une série arrêtée en route : ce qui est écrit, et où."""
+        self._flash_status(
+            f'Série arrêtée : {exc.ecrites} pièce(s) sur {exc.total} '
+            f'écrite(s) → {folder}' if exc.ecrites else
+            'Export arrêté : aucune pièce écrite', False)
 
     def _export_destination(self):
         """Dossier d'export, dossier du travail, chemin machine et nom —
         ou `None` si l'opérateur renonce. Commun aux deux exports."""
-        base = (self.w_export_dir.currentText().strip()
-                or session.default_folder('export') or session.last_export())
+        base = self._export_base()
         if not self._confirm_export_dir(base):
             return None
-        base = self.w_export_dir.currentText().strip() or base
+        base = session.clean_folder(self.w_export_dir.currentText()) or base
+
+        # Le chemin machine suit **le dossier d'export choisi** : le
+        # modèle ne donnait que celui du dossier par défaut, et un export
+        # ailleurs écrivait un CLJOB qui renvoyait la machine vers
+        # `C:\TauDrive\…`, où les fichiers n'étaient pas. Demandé avant
+        # le nom : renoncer ne coûte rien.
+        racine = self._machine_root(base)
+        if racine is None:
+            return None
 
         # un dossier par travail : les fichiers d'un lot ne se mélangent pas
         # à ceux du précédent, et on sait toujours ce qu'on a envoyé
-        # Le dossier d'export et le chemin machine viennent du **même
-        # modèle** : le CLJOB désigne donc toujours le dossier où les
-        # fichiers viennent d'être écrits, vu depuis la machine.
         template = session.machine_template()
         job_name = iso.job_folder_name(self.document, template=template)
         job_name = self._name_export(pathlib.Path(base), job_name)
@@ -7282,10 +7374,108 @@ class MainWindow(QMainWindow):
             return None
         # Le chemin machine reprend le nom réellement retenu : les deux ne
         # peuvent pas diverger, même après une numérotation automatique.
-        machine_dir = iso.replace_tail(
-            iso.render_template(template, self.document), job_name)
+        machine_dir = f'{racine}\\{job_name}'
         folder = pathlib.Path(base) / job_name
         return base, folder, machine_dir, job_name
+
+    def _machine_root(self, base: str, demander: bool = True) -> str | None:
+        """Le chemin sous lequel la machine voit le dossier d'export
+        `base` — voir `iso.machine_root`. Inconnu : demandé une fois et
+        retenu, ou `None` si l'on renonce ; '' si `demander` est faux.
+
+        Un lecteur mappé (`Z:`) se lit aussi sous son nom de réseau.
+        """
+        modele = self._machine_model()
+        retenus = session.machine_views()
+        reference = session.default_folder('export')
+        reseau = session.unc_of(base)
+        for candidat in (base, reseau):
+            if candidat:
+                chemin, _ = iso.machine_root(candidat, retenus=retenus,
+                                             reference=reference,
+                                             modele=modele)
+                if chemin:
+                    return chemin
+        if not demander:
+            return ''
+        dialogue = folders.MachinePathDialog(
+            self, base, iso.machine_candidates(reseau or base, modele),
+            job=iso.job_folder_name(self.document,
+                                    template=session.machine_template()))
+        if dialogue.exec() != QDialog.DialogCode.Accepted:
+            return None
+        session.set_machine_view(base, dialogue.chemin())
+        self._show_machine_root()
+        return dialogue.chemin()
+
+    def _machine_model(self) -> str:
+        """Le modèle de chemin machine sans le dossier du travail : la
+        façon dont la machine voit le dossier d'export par défaut."""
+        try:
+            document = self.document
+        except Exception:                                   # noqa: BLE001
+            document = Document(name='travail')     # pas encore d'onglet
+        return iso.parent_path(iso.render_template(
+            session.machine_template(), document))
+
+    def _export_base(self) -> str:
+        """Le dossier d'export : celui de la barre, nettoyé des guillemets
+        d'un chemin collé — et remis propre dans la barre —, sinon le
+        réglage, sinon le dernier employé."""
+        brut = self.w_export_dir.currentText()
+        texte = session.clean_folder(brut)
+        if texte != brut.strip():
+            self.w_export_dir.setCurrentText(texte)
+        return (texte or session.default_folder('export')
+                or session.last_export())
+
+    def _show_machine_root(self, *_) -> None:
+        """L'infobulle du dossier d'export dit où la machine lira : on le
+        sait avant d'exporter, pas en lisant le CLJOB."""
+        base = (session.clean_folder(self.w_export_dir.currentText())
+                or session.default_folder('export') or session.last_export())
+        if base and not session.absolute_folder(base):
+            self.w_export_dir.setToolTip(
+                EXPORT_DIR_TIP + '\n\nChemin incomplet : il faut une lettre '
+                'de lecteur (D:\\…) ou \\\\poste\\partage.')
+            return
+        try:
+            vu = self._machine_root(base, demander=False) if base else ''
+        except Exception as exc:                            # noqa: BLE001
+            avale('chemin machine : infobulle', exc)
+            vu = ''
+        suite = ('' if not base else
+                 f'\n\nVu par la machine : {vu}' if vu else
+                 '\n\nVu par la machine : inconnu — demandé au prochain '
+                 'export')
+        self.w_export_dir.setToolTip(EXPORT_DIR_TIP + suite)
+
+    def _edit_machine_root(self) -> None:
+        """Corrige le chemin machine du dossier d'export en cours."""
+        base = self._export_base()
+        if not session.absolute_folder(base):
+            QMessageBox.information(
+                self, 'Chemin vu par la machine',
+                'Choisissez d\'abord un dossier d\'export, dans la barre '
+                'd\'outils.')
+            return
+        modele = self._machine_model()
+        actuel = self._machine_root(base, demander=False)
+        propositions = iso.machine_candidates(session.unc_of(base) or base,
+                                              modele)
+        dialogue = folders.MachinePathDialog(
+            self, base, ([actuel] if actuel else [])
+            + [p for p in propositions if p.casefold() != actuel.casefold()],
+            edition=True)
+        if dialogue.exec() != QDialog.DialogCode.Accepted:
+            return
+        session.set_machine_view(base, dialogue.chemin())
+        apres = self._machine_root(base, demander=False)
+        self._show_machine_root()
+        self.statusBar().showMessage(
+            f'Vu par la machine : {base} → {apres}' if apres else
+            f'{base} : chemin machine oublié, demandé au prochain export',
+            8000)
 
     def _export_morceaux(self) -> None:
         """Un dessin plus grand que le champ : un job par morceau.
@@ -7313,10 +7503,15 @@ class MainWindow(QMainWindow):
         base, folder, machine_dir, job_name = destination
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            files = iso.export_morceaux(
-                self.document, str(folder), plan, marge_mm=dialog.marge(),
-                marques=dialog.marques(), machine_iso_dir=machine_dir,
-                optimize=self.optimize, group_by_recipe=self.group_recipes)
+            with longtask.barre(self, 'Export de la série…') as progres:
+                files = iso.export_morceaux(
+                    self.document, str(folder), plan, marge_mm=dialog.marge(),
+                    marques=dialog.marques(), machine_iso_dir=machine_dir,
+                    optimize=self.optimize,
+                    group_by_recipe=self.group_recipes, progress=progres)
+        except iso.Interrompu as exc:
+            self._serie_arretee(exc, folder)
+            return
         except Exception as exc:
             self._flash_status(f'Export échoué : {exc}', False)
             QMessageBox.critical(self, 'Exporter en morceaux',

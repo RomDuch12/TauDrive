@@ -162,7 +162,10 @@ icon_file = str(ICON) if ICON.is_file() else None
 gui = Analysis(                                   # noqa: F821
     [str(ROOT / 'TauDrive.py')],
     pathex=[str(SRC)],
-    binaries=[],
+    # le moteur Rust, à côté des modules qui l'appellent : voir
+    # `engrave.moteur`. `outils/publier.py` le construit d'abord.
+    binaries=[(str(ROOT / 'build' / 'rust' / 'release' / 'tau_moteur.dll'),
+               'engrave')],
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
