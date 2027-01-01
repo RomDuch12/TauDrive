@@ -340,3 +340,12 @@ TauDrive lui-même ne change pas dans cette version.
   (EX-314).
   **À vérifier** : si une forme décalée vous semblait incomplète, rouvrez
   l'aperçu ; elle doit être entière.
+
+### v1.286.0 — le texte SVG le long d'une courbe
+
+- **Le texte posé sur un tracé est lu** : le tour d'un tampon, l'arrondi d'un
+  logo. Il manquait dans le dessin importé. Chaque lettre tourne avec la
+  courbe, au même endroit que dans un navigateur (EX-315).
+- TauConvert le lit aussi.
+  **À vérifier** : un dessin déjà importé garde ses tracés ; réimportez-le
+  pour retrouver ce texte.

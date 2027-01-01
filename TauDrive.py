@@ -5595,6 +5595,24 @@ def autotest() -> int:
               and _ico[1:] == (14.0, 1, 1) and _seule[2:] == (1, 0),
               f'gras {_gras[1]:.2f}, maigre {_fin_i[1]:.2f}')
 
+        # Texte le long d'un tracé (EX-315) : un demi-cercle de rayon 40,
+        # lettres dehors, calées au milieu
+        _arc_t = ('<path id="p" d="M10 60A40 40 0 0 1 90 60" fill="none"/>'
+                  '<text font-family="Arial" font-size="10"><textPath {} '
+                  'text-anchor="middle" startOffset="50%">HHHHH'
+                  '</textPath></text>')
+        _sur, _rs = _lire_svg(_arc_t.format('href="#p"'))
+        _dist = [_msvg.hypot(x - 50, y + 60) for c in _sur for x, y in c]
+        _xs_t = [x for c in _sur for x, _ in c]
+        _nul_t = _lire_svg('<rect width="9" height="9"/>'
+                           + _arc_t.format('href="#rien"'))[1]
+        check('SVG : texte le long d un trace, cale en son milieu (EX-315)',
+              len(_sur) == 5 and _rs['textes'] == 0
+              and 39.5 < min(_dist) < 40.1 and 47.0 < max(_dist) < 48.0
+              and abs(min(_xs_t) + max(_xs_t) - 100.0) < 0.1
+              and _nul_t['textes'] > 0,
+              f'de {min(_dist):.2f} a {max(_dist):.2f} du centre')
+
         # la flèche d'une corde doit tenir dans la tolérance, quel que soit le
         # rayon : un compte fixe de segments rate toujours d'un côté
         _rond = [q for q, b in zip(_polys_svg, _bs)

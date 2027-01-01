@@ -733,11 +733,69 @@ fn generique(nom: &str) -> Option<&'static str> {
     })
 }
 
+/// Le tracé qu'un `textPath` suit, mesuré de bout en bout.
+struct Voie {
+    /// Distance au départ, origine, direction.
+    segments: Vec<(f64, Point, Point)>,
+    longueur: f64,
+    depart: f64,
+}
+
+impl Voie {
+    fn new(traces: &[Polyligne], e: Node, cible: Node, taille: f64) -> Option<Voie> {
+        let (mut segments, mut longueur) = (Vec::new(), 0.0);
+        for (a, b) in traces.iter().flat_map(|t| t.iter().zip(t.iter().skip(1))) {
+            let n = (b.0 - a.0).hypot(b.1 - a.1);
+            if n > 0.0 {
+                segments.push((longueur, *a, ((b.0 - a.0) / n, (b.1 - a.1) / n)));
+                longueur += n;
+            }
+        }
+        if segments.is_empty() {
+            return None;
+        }
+        // où commence le texte : une longueur, ou une part du tracé
+        let brut = e.attribute("startOffset").unwrap_or("").trim();
+        let premier = |v: &str| nombres(v).first().copied().unwrap_or(0.0);
+        let n = premier(brut);
+        let depart = if brut.ends_with('%') {
+            longueur * n / 100.0
+        } else if n == 0.0 {
+            0.0
+        } else {
+            let voulue = premier(cible.attribute("pathLength").unwrap_or(""));
+            taille_police(brut, taille) * if voulue > 0.0 { longueur / voulue } else { 1.0 }
+        };
+        Some(Voie { segments, longueur, depart })
+    }
+
+    /// Le point et la direction à la distance `s`, ou rien hors du tracé.
+    fn en(&self, s: f64) -> Option<(Point, Point)> {
+        if !(0.0..=self.longueur).contains(&s) {
+            return None;
+        }
+        let rang = self.segments.partition_point(|v| v.0 <= s).max(1) - 1;
+        let (avant, o, d) = self.segments[rang];
+        Some(((o.0 + d.0 * (s - avant), o.1 + d.1 * (s - avant)), d))
+    }
+}
+
+/// Ce qu'il faut pour lire un texte : les feuilles de style, les éléments
+/// nommés, la finesse des courbes.
+struct Autour<'s, 'a, 'i> {
+    styles: &'s Styles,
+    reemplois: &'s mut Reemplois<'a, 'i>,
+    tolerance: f64,
+}
+
 /// Le texte d'un élément, caractère par caractère, avec les places données.
 #[derive(Default)]
 struct Ecrit {
     lettres: Vec<(char, usize)>,
     styles: Vec<Props>,
+    voies: Vec<Voie>,
+    /// Par style, le rang du tracé suivi.
+    suivies: Vec<Option<usize>>,
     /// `x`, `y`, `dx`, `dy`, par rang de caractère.
     places: [HashMap<usize, f64>; 4],
 }
@@ -754,18 +812,41 @@ impl Ecrit {
         }
     }
 
-    fn descend(&mut self, e: Node, parent: Option<&Props>, styles: &Styles, r: &mut RapportSvg) {
-        let p = Props::de(e, parent, styles);
+    fn voie<'a, 'i>(&mut self, e: Node<'a, 'i>, parent: &Props, a: &mut Autour<'_, 'a, 'i>) -> Option<usize> {
+        let (cible, _) = a.reemplois.cible(e)?;
+        // aplati fin : c'est lui qui donne l'angle de chaque lettre
+        let pose = transformation(cible.attribute("transform").unwrap_or(""));
+        let traces: Vec<Polyligne> = primitive(cible.tag_name().name(), cible, a.tolerance / 10.0)
+            .into_iter()
+            .map(|t| t.into_iter().map(|q| applique(pose, q)).collect())
+            .collect();
+        self.voies.push(Voie::new(&traces, e, cible, Props::de(e, Some(parent), a.styles).taille)?);
+        Some(self.voies.len() - 1)
+    }
+
+    fn descend<'a, 'i>(
+        &mut self,
+        e: Node<'a, 'i>,
+        parent: Option<&Props>,
+        voie: Option<usize>,
+        a: &mut Autour<'_, 'a, 'i>,
+        r: &mut RapportSvg,
+    ) {
+        let p = Props::de(e, parent, a.styles);
         if p.cache() {
             return;
         }
         self.styles.push(p.clone());
+        self.suivies.push(voie);
         let (style, debut) = (self.styles.len() - 1, self.lettres.len());
         self.texte(&tete(e), style);
         for t in e.children().filter(Node::is_element) {
             match t.tag_name().name() {
-                "tspan" | "a" => self.descend(t, Some(&p), styles, r),
-                "textPath" => r.textes += 1, // le long d'un tracé : dit
+                "tspan" | "a" => self.descend(t, Some(&p), voie, a, r),
+                "textPath" => match self.voie(t, &p, a) {
+                    None => r.textes += 1, // tracé introuvable : dit
+                    suivie => self.descend(t, Some(&p), suivie, a, r),
+                },
                 _ => {}
             }
             self.texte(&queue(t), style);
@@ -791,6 +872,9 @@ struct Bloc {
 type Style = (String, f64, f64, f64);
 
 struct Suite {
+    /// Le tracé suivi : `x` est alors une distance, `y` un écart.
+    voie: Option<usize>,
+    avance: f64,
     texte: String,
     x: f64,
     y: f64,
@@ -925,9 +1009,15 @@ impl Lecteur<'_> {
         Ok((police, capitale, ecart, p.taille * base))
     }
 
-    fn texte(&mut self, e: Node, parent: Option<&Props>) -> Resultat<Vec<Polyligne>> {
+    fn texte<'a, 'i>(
+        &mut self,
+        e: Node<'a, 'i>,
+        parent: Option<&Props>,
+        r: &mut Reemplois<'a, 'i>,
+    ) -> Resultat<Vec<Polyligne>> {
         let mut t = Ecrit::default();
-        t.descend(e, parent, &self.styles, &mut self.rapport);
+        let mut autour = Autour { styles: &self.styles, reemplois: r, tolerance: self.tolerance };
+        t.descend(e, parent, None, &mut autour, &mut self.rapport);
         if t.lettres.last().is_some_and(|l| l.0 == ' ' && !t.styles[l.1].garde_blancs()) {
             t.lettres.pop();
         }
@@ -937,6 +1027,7 @@ impl Lecteur<'_> {
         let mut faits: HashMap<usize, Style> = HashMap::new();
         let mut blocs: Vec<Bloc> = Vec::new();
         let (mut cx, mut cy) = (0.0, 0.0);
+        let mut suivie = None;
         let mut i = 0;
         while i < t.lettres.len() {
             let n = t.lettres[i].1;
@@ -944,9 +1035,24 @@ impl Lecteur<'_> {
                 v.insert(self.style(&t.styles[n])?);
             }
             let (police, capitale, ecart, base) = &faits[&n];
-            let [x, y, dx, dy] = [0, 1, 2, 3].map(|k: usize| t.places[k].get(&i).copied());
+            let [mut x, mut y, dx, dy] = [0, 1, 2, 3].map(|k: usize| t.places[k].get(&i).copied());
+            let (voie, quitte) = (t.suivies[n], suivie);
+            suivie = voie;
+            if let Some(v) = voie {
+                // `x` compte depuis le départ ; `y` n'a pas de sens
+                let depart = t.voies[v].depart;
+                if voie != quitte {
+                    (cx, cy) = (depart, 0.0);
+                }
+                y = None;
+                x = x.map(|x| x + depart);
+            } else if let Some(v) = quitte.map(|q: usize| &t.voies[q]) {
+                if let Some((fin, _)) = v.en(v.longueur) {
+                    (cx, cy) = fin;
+                }
+            }
             (cx, cy) = (x.unwrap_or(cx), y.unwrap_or(cy));
-            if blocs.is_empty() || x.is_some() || y.is_some() {
+            if blocs.is_empty() || voie != quitte || x.is_some() || y.is_some() {
                 let ancre = t.styles[n].get("text-anchor").trim().to_string();
                 blocs.push(Bloc { ancre, debut: cx, fin: cx, suites: Vec::new() });
             }
@@ -955,6 +1061,7 @@ impl Lecteur<'_> {
             while j < t.lettres.len()
                 && t.lettres[j].1 == n
                 && *ecart == 0.0
+                && voie.is_none()
                 && !t.places.iter().any(|p| p.contains_key(&j))
             {
                 j += 1;
@@ -963,7 +1070,15 @@ impl Lecteur<'_> {
             let avance = self.polices.largeur(&mot, *capitale, police)?;
             if let Some(b) = blocs.last_mut() {
                 if !mot.trim().is_empty() {
-                    b.suites.push(Suite { texte: mot, x: cx, y: cy + base, capitale: *capitale, police: police.clone() });
+                    b.suites.push(Suite {
+                        voie,
+                        avance,
+                        texte: mot,
+                        x: cx,
+                        y: cy + base,
+                        capitale: *capitale,
+                        police: police.clone(),
+                    });
                 }
                 cx += avance + ecart;
                 b.fin = cx;
@@ -978,9 +1093,27 @@ impl Lecteur<'_> {
                 _ => 0.0,
             };
             for s in &b.suites {
+                // chaque lettre se pose par son milieu, et tourne avec le
+                // tracé ; celle dont le milieu tombe à côté ne se voit pas
+                let milieu = s.avance / 2.0;
+                let pose = match s.voie {
+                    None => ((s.x + decale + milieu, 0.0), (1.0, 0.0)),
+                    Some(v) => match t.voies[v].en(s.x + decale + milieu) {
+                        Some(pose) => pose,
+                        None => continue,
+                    },
+                };
                 for poly in self.polices.contours(&s.texte, s.capitale, &s.police, self.tolerance)? {
                     // un glyphe monte, un SVG descend
-                    out.push(poly.into_iter().map(|(px, py)| (px + s.x + decale, s.y - py)).collect());
+                    let ((ox, oy), (c, d)) = pose;
+                    out.push(match s.voie {
+                        None => poly.into_iter().map(|(px, py)| (px + s.x + decale, s.y - py)).collect(),
+                        Some(_) => poly
+                            .into_iter()
+                            .map(|(px, py)| (px - milieu, s.y - py))
+                            .map(|(u, v)| (ox + u * c - v * d, oy + u * d + v * c))
+                            .collect(),
+                    });
                 }
             }
         }
@@ -1021,7 +1154,7 @@ impl Lecteur<'_> {
             }
             let contours = match tag {
                 "text" => {
-                    let c = self.texte(enfant, props)?;
+                    let c = self.texte(enfant, props, r)?;
                     self.rapport.textes += usize::from(c.is_empty());
                     c
                 }
@@ -1220,6 +1353,17 @@ mod tests {
         // une règle illisible : on ne sait plus ce qui se voit
         let (p, _) = lit(&format!("<style>path[d]{{stroke:red}}</style>{icone}<line x2=\"4\"/>"));
         assert_eq!(p.len(), 2);
+    }
+
+    #[test]
+    fn texte_sur_un_trace() {
+        // tête en bas, de droite à gauche ; ce qui dépasse ne se voit pas
+        let t = r##"<path id="p" d="M50 20H30" fill="none"/><text font-size="8"><textPath href="#p">HHHHHHHHH</textPath></text>"##;
+        let (p, r) = lit(t);
+        assert!(p.len() < 5 && p.iter().flatten().all(|q| q.1 < -19.9 * 0.26 && q.0 < 51.0 * 0.27), "{p:?}");
+        assert_eq!(r.textes, 0);
+        let (_, r) = lit(r##"<rect width="9" height="9"/><text>a<textPath href="#rien">b</textPath></text>"##);
+        assert_eq!(r.textes, 1);
     }
 
     #[test]

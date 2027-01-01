@@ -38,6 +38,7 @@ compté et signalé : le taire ferait croire à un dessin complet.
 """
 from __future__ import annotations
 
+import bisect
 import math
 import re
 import xml.etree.ElementTree as ET
@@ -862,8 +863,42 @@ def _police_css(props: dict, ask, rapport: dict) -> str:
     return secours or police
 
 
+class _Voie:
+    """Le tracé qu'un `textPath` suit, mesuré de bout en bout."""
+
+    def __init__(self, traces: list[G.Polyline], element, cible,
+                 taille: float) -> None:
+        self.segments: list[tuple] = []
+        self.longueur = 0.0
+        for trace in traces:
+            for (x0, y0), (x1, y1) in zip(trace, trace[1:]):
+                n = math.hypot(x1 - x0, y1 - y0)
+                if n > 0:
+                    self.segments.append((self.longueur, n, x0, y0,
+                                          (x1 - x0) / n, (y1 - y0) / n))
+                    self.longueur += n
+        # où commence le texte : une longueur, ou une part du tracé
+        brut = element.get('startOffset', '')
+        depart = (_numbers(brut) or [0.0])[0]
+        if brut.strip().endswith('%'):
+            self.depart = self.longueur * depart / 100.0
+        else:
+            voulue = (_numbers(cible.get('pathLength', '')) or [0.0])[0]
+            self.depart = (_font_size(brut, taille) if depart else 0.0) * (
+                self.longueur / voulue if voulue > 0 else 1.0)
+
+    def en(self, s: float):
+        """`(x, y, cos, sin)` à la distance `s`, ou None hors du tracé."""
+        if not self.segments or not 0.0 <= s <= self.longueur:
+            return None
+        rang = bisect.bisect_right(self.segments, s, key=lambda v: v[0]) - 1
+        avant, _n, x, y, c, d = self.segments[max(0, rang)]
+        return x + c * (s - avant), y + d * (s - avant), c, d
+
+
 def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
-                    props: dict | None = None) -> list[G.Polyline]:
+                    props: dict | None = None,
+                    reemplois: _Reemplois | None = None) -> list[G.Polyline]:
     """Contours d'un `<text>`, dans le repère local de l'élément.
 
     Le texte se lit caractère par caractère, comme le veut la norme : `x`,
@@ -883,6 +918,7 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
     lettres: list[tuple[str, int]] = []          # (caractère, style)
     styles: list[dict] = []
     places: dict = {'x': {}, 'y': {}, 'dx': {}, 'dy': {}}
+    voies: list[_Voie | None] = []               # le tracé suivi, par style
 
     def texte(brut: str, style: int) -> None:
         garde = styles[style].get('white-space', '').startswith('pre')
@@ -893,18 +929,37 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
                 c = ' '
             lettres.append((c, style))
 
-    def descend(element, parent: dict | None) -> None:
+    def voie_de(element, parent: dict) -> _Voie | None:
+        cible = (reemplois.cible(element)[0] if reemplois is not None
+                 else None)
+        if cible is None:
+            return None
+        # aplati fin : c'est lui qui donne l'angle de chaque lettre
+        traces = shape_polylines(_tag(cible), cible.attrib, tolerance / 10)
+        pose = parse_transform(cible.get('transform', ''))
+        voie = _Voie([[mat_apply(pose, x, y) for x, y in t] for t in traces],
+                     element, cible,
+                     _font_size(_props(element, parent).get('font-size')))
+        return voie if voie.segments else None
+
+    def descend(element, parent: dict | None,
+                voie: _Voie | None = None) -> None:
         p = _props(element, parent)
         if _hidden(p):
             return
         styles.append(p)
+        voies.append(voie)
         style, debut = len(styles) - 1, len(lettres)
         texte(element.text, style)
         for e in element:
             if _tag(e) in ('tspan', 'a'):
-                descend(e, p)
+                descend(e, p, voie)
             elif _tag(e) == 'textPath':
-                rapport['textes'] += 1           # le long d'un tracé : dit
+                suivie = voie_de(e, p)
+                if suivie is None:
+                    rapport['textes'] += 1       # tracé introuvable : dit
+                else:
+                    descend(e, p, suivie)
             texte(e.tail, style)
         for nom, valeurs in places.items():
             for i, v in enumerate(_numbers(element.get(nom, ''))):
@@ -935,27 +990,44 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
                                             0.0))
         return faits[n]
 
-    # blocs : [ancre, début, fin, [(texte, x, y, capitale, police)]]
+    # blocs : [ancre, début, fin, [(texte, x, y, capitale, police, voie,
+    # avance)]] ; le long d'un tracé, x est une distance et y un écart
     blocs: list[list] = []
     cx = cy = 0.0
+    suivie = None
     i = 0
     while i < len(lettres):
         n = lettres[i][1]
         police, capitale, ecart, base = style_de(n)
         pose = [places[k].get(i) for k in ('x', 'y', 'dx', 'dy')]
+        voie, quitte = voies[n], suivie
+        suivie = voie
+        if voie is not None:
+            # `x` compte depuis le départ ; `y` n'a pas de sens
+            if voie is not quitte:
+                cx, cy = voie.depart, 0.0
+            pose[1] = None
+            if pose[0] is not None:
+                pose[0] += voie.depart
+        elif quitte is not None:
+            cx, cy = quitte.en(quitte.longueur)[:2]
         cx, cy = (c if v is None else v for c, v in zip((cx, cy), pose))
-        if not blocs or pose[0] is not None or pose[1] is not None:
+        if (not blocs or voie is not quitte or pose[0] is not None
+                or pose[1] is not None):
             blocs.append([styles[n].get('text-anchor', 'start').strip(),
                           cx, cx, []])
         cx, cy = cx + (pose[2] or 0.0), cy + (pose[3] or 0.0)
         j = i + 1
         while (j < len(lettres) and lettres[j][1] == n and not ecart
+               and voie is None
                and not any(j in v for v in places.values())):
             j += 1
         mot = ''.join(c for c, _ in lettres[i:j])
+        avance = textvec.advance_width(mot, capitale, police)
         if mot.strip():
-            blocs[-1][3].append((mot, cx, cy + base, capitale, police))
-        cx += textvec.advance_width(mot, capitale, police) + ecart
+            blocs[-1][3].append((mot, cx, cy + base, capitale, police, voie,
+                                 avance))
+        cx += avance + ecart
         blocs[-1][2] = cx
         i = j
 
@@ -963,9 +1035,22 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
     for ancre, debut, fin, suites in blocs:
         decale = {'middle': (debut - fin) / 2, 'end': debut - fin}.get(
             ancre, 0.0)
-        for mot, x, y, capitale, police in suites:
+        for mot, x, y, capitale, police, voie, avance in suites:
+            pose = None
+            if voie is not None:
+                # chaque lettre se pose par son milieu, et tourne avec le
+                # tracé ; celle dont le milieu tombe à côté ne se voit pas
+                pose = voie.en(x + decale + avance / 2)
+                if pose is None:
+                    continue
             for poly in textvec.outline(mot, capitale, police,
                                         tolerance_mm=tolerance):
+                if pose is not None:
+                    ox, oy, c, s = pose
+                    out.append([(ox + (px - avance / 2) * c - (y - py) * s,
+                                 oy + (px - avance / 2) * s + (y - py) * c)
+                                for px, py in poly])
+                    continue
                 out.append([(px + x + decale, y - py) for px, py in poly])
     return out
 
@@ -1068,7 +1153,7 @@ def _walk(element, matrice, tolerance: float, out: list, rapport: dict,
             continue
         if tag == 'text':
             contours = _text_polylines(enfant, tolerance, ask, rapport,
-                                       props)
+                                       props, reemplois)
             if not contours:
                 rapport['textes'] += 1
             else:
