@@ -28,6 +28,7 @@ import datetime
 import json
 import pathlib
 import zipfile
+import zlib
 
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox,
                                QLabel, QLineEdit, QTextBrowser,
@@ -190,12 +191,30 @@ def _hostname() -> str:
 # Inspection, puis import
 # --------------------------------------------------------------------------
 
-def inspect(path: str | pathlib.Path) -> dict:
-    """Ce que l'archive contient, **sans rien changer**.
+def _lire(path: str | pathlib.Path) -> dict:
+    """Tout ce que l'archive contient, lu et trié **avant** qu'une valeur
+    ne bouge : `meta`, `reglages`, `process`, `gabarits`, `codes`,
+    `dessins`.
 
-    C'est l'étape qui manque à la plupart des imports : on voit d'abord,
-    on décide ensuite.
+    Un membre abîmé est refusé ici, en clair ; une entrée abîmée dans une
+    liste est laissée de côté. L'import lisait chaque membre au moment de
+    l'écrire : des montages illisibles l'arrêtaient une fois les process
+    déjà remplacés.
     """
+    def membre(z, nom: str) -> dict:
+        brut = json.loads(z.read(nom).decode('utf-8'))
+        if not isinstance(brut, dict):
+            raise SettingsError(f'archive abîmée : « {nom} » est illisible.')
+        return brut
+
+    def liste(z, nom: str, cle: str) -> list[dict]:
+        if nom not in z.namelist():
+            return []
+        brut = membre(z, nom).get(cle) or []
+        if not isinstance(brut, list):
+            raise SettingsError(f'archive abîmée : « {nom} » est illisible.')
+        return [e for e in brut if isinstance(e, dict)]
+
     try:
         with zipfile.ZipFile(path) as z:
             noms = z.namelist()
@@ -203,30 +222,48 @@ def inspect(path: str | pathlib.Path) -> dict:
                 raise SettingsError(
                     'ce fichier n\'est pas une archive de réglages '
                     'TauDrive.')
-            meta = json.loads(z.read(M_META).decode('utf-8'))
-            process = []
-            if M_RECIPES in noms:
-                brut = json.loads(z.read(M_RECIPES).decode('utf-8'))
-                process = brut.get('recipes', []) or []
-            codes = []
-            if M_CODES in noms:
-                brut = json.loads(z.read(M_CODES).decode('utf-8'))
-                codes = [c for c in brut.get('presets', []) or []
-                         if isinstance(c, dict) and c.get('name')]
-            dessins = [n for n in noms
-                       if n.startswith(M_DRAWINGS) and not n.endswith('/')]
+            meta = membre(z, M_META)
+            reglages = meta.get('reglages') or {}
+            if not isinstance(reglages, dict):
+                raise SettingsError(
+                    f'archive abîmée : « {M_META} » est illisible.')
+            try:
+                version = int(meta.get('format') or 0)
+            except (TypeError, ValueError, OverflowError):
+                raise SettingsError(
+                    'archive abîmée : version de format illisible.') from None
+            return {
+                'meta': meta, 'format': version, 'reglages': reglages,
+                'process': [e for e in liste(z, M_RECIPES, 'recipes')
+                            if isinstance(e.get('name', ''), str)],
+                'gabarits': liste(z, M_GABARITS, 'montages'),
+                'codes': [e for e in liste(z, M_CODES, 'presets')
+                          if e.get('name') and isinstance(e['name'], str)],
+                'dessins': [n for n in noms if n.startswith(M_DRAWINGS)
+                            and not n.endswith('/')],
+            }
     except SettingsError:
         raise
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+    except (OSError, ValueError, KeyError, RuntimeError, zlib.error,
+            zipfile.BadZipFile) as exc:
         raise SettingsError(f'archive illisible : {exc}') from None
 
-    version = int(meta.get('format', 0) or 0)
+
+def inspect(path: str | pathlib.Path) -> dict:
+    """Ce que l'archive contient, **sans rien changer**.
+
+    C'est l'étape qui manque à la plupart des imports : on voit d'abord,
+    on décide ensuite.
+    """
+    lu = _lire(path)
+    meta, version = lu['meta'], lu['format']
+    process, codes = lu['process'], lu['codes']
     if version > FORMAT:
         raise SettingsError(
             f'archive écrite par une version plus récente de TauDrive '
             f'(format {version}, connu jusqu\'à {FORMAT}).')
 
-    reglages = meta.get('reglages', {}) or {}
+    reglages = lu['reglages']
     return {
         'format': version,
         'ecrit': meta.get('ecrit', ''),
@@ -238,7 +275,7 @@ def inspect(path: str | pathlib.Path) -> dict:
         'noms_process': [r.get('name', '?') for r in process],
         'nb_codes': len(codes),
         'noms_codes': [c.get('name', '?') for c in codes],
-        'nb_dessins': len(dessins),
+        'nb_dessins': len(lu['dessins']),
         'chemins': sorted(c for c in reglages if _is_path_key(c)),
     }
 
@@ -284,6 +321,8 @@ def apply(path: str | pathlib.Path, *, settings: bool = True,
     if process_mode not in {m for m, _ in PROCESS_MODES}:
         raise ValueError(f'mode inconnu : {process_mode!r}')
     vu = inspect(path)
+    lu = _lire(path)
+    venues = [recipes.recipe_from_dict(r) for r in lu['process']]
     compte = {'reglages': 0, 'process': 0, 'codes': 0, 'dessins': 0,
               'ignores': [], 'remplacees': 0}
 
@@ -300,10 +339,6 @@ def apply(path: str | pathlib.Path, *, settings: bool = True,
         s.sync()
 
     if process and vu['nb_process']:
-        with zipfile.ZipFile(path) as z:
-            brut = json.loads(z.read(M_RECIPES).decode('utf-8'))
-        venues = [recipes.recipe_from_dict(r)
-                  for r in brut.get('recipes', []) if isinstance(r, dict)]
         connues = recipes.load_local()
         noms = {r.name for r in connues}
         if process_mode == 'add':
@@ -328,17 +363,12 @@ def apply(path: str | pathlib.Path, *, settings: bool = True,
         # préférence à fusionner. Deux montages du même nom aux cotes
         # différentes seraient le pire des deux mondes.
         try:
-            with zipfile.ZipFile(path) as z:
-                if M_GABARITS in z.namelist():
-                    brut = json.loads(z.read(M_GABARITS).decode('utf-8'))
-                    from . import gabarits
-                    venus = [g for g in brut.get('montages', [])
-                             if isinstance(g, dict)]
-                    if venus:
-                        # remplacer sciemment : un fichier du poste devenu
-                        # illisible est mis de côté, pas un obstacle
-                        gabarits.enregistrer(venus, remplace_illisible=True)
-                        compte['gabarits'] = len(venus)
+            if lu['gabarits']:
+                from . import gabarits
+                # remplacer sciemment : un fichier du poste devenu
+                # illisible est mis de côté, pas un obstacle
+                gabarits.enregistrer(lu['gabarits'], remplace_illisible=True)
+                compte['gabarits'] = len(lu['gabarits'])
         except (OSError, ValueError, KeyError, TypeError) as exc:
             from .avale import avale
             avale('réglages : gabarits non repris', exc)
@@ -348,11 +378,8 @@ def apply(path: str | pathlib.Path, *, settings: bool = True,
         # règle de fusion : ce sont des réglages de plaque, pas des cotes
         # de mécanique
         try:
-            with zipfile.ZipFile(path) as z:
-                brut = json.loads(z.read(M_CODES).decode('utf-8'))
             from . import codepresets, echange
-            venus = [c for c in brut.get('presets', [])
-                     if isinstance(c, dict) and c.get('name')]
+            venus = lu['codes']
             connus = codepresets.load()
             noms = {c['name'] for c in connus}
             if process_mode == 'add':

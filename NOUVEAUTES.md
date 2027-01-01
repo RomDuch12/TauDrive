@@ -487,3 +487,11 @@ TauDrive lui-même ne change pas dans cette version.
   alerte, et l'export en morceaux pouvait perdre le bord du dessin (EX-330).
   **À vérifier** : un travail à trait épaissi posé au ras du champ peut
   maintenant déclencher l'alerte ; elle est juste.
+
+### v1.302.0 — une archive de réglages abîmée ne s'importe plus à moitié
+
+- Importer une archive de réglages abîmée pouvait remplacer les process, puis
+  s'arrêter sur un message incompréhensible. L'archive est maintenant lue en
+  entier d'abord : si une partie est illisible, elle est nommée, et rien n'a
+  changé sur le poste (EX-331).
+  **À vérifier** : rien ; une archive saine s'importe comme avant.

@@ -6946,6 +6946,41 @@ def autotest() -> int:
               '(EX-328)',
               all(abs(a - b) < 0.01 * a for a, b in _longs_c),
               ' · '.join(f'{a:.0f} puis {b:.0f} mm' for a, b in _longs_c))
+        # une archive de reglages abimee : refusee en clair, avant que
+        # rien ne bouge sur le poste
+        import json as _js_ra
+        import pathlib as _pl_ra
+        import tempfile as _tf_ra
+        import zipfile as _zf_ra
+        from engrave import recipes as _rc_ra, settingsio as _si_ra
+        _ou_ra = _pl_ra.Path(_tf_ra.mkdtemp(prefix='taudrive-ra-'))
+        _bon_ra = {
+            _si_ra.M_META: {'format': 1, 'reglages': {'essai/ra': '1'}},
+            _si_ra.M_RECIPES: {'recipes': [{'name': 'RA'}, 3, None]},
+            _si_ra.M_GABARITS: {'montages': []},
+            _si_ra.M_CODES: {'presets': []}}
+
+        def _archive_ra(**change):
+            _f_ra = _ou_ra / 'a.taudrive-reglages'
+            with _zf_ra.ZipFile(_f_ra, 'w') as _z_ra:
+                for _n_ra, _v_ra in {**_bon_ra, **change}.items():
+                    _z_ra.writestr(_n_ra, _js_ra.dumps(_v_ra))
+            return _f_ra
+
+        _av_ra = [_rc_ra.recipe_to_dict(r) for r in _rc_ra.load_local()]
+        _clairs_ra = 0
+        _abimes_ra = [(n, v) for n in _bon_ra for v in ('abc', [1], None)]
+        for _n_ra, _v_ra in _abimes_ra:
+            try:
+                _si_ra.apply(_archive_ra(**{_n_ra: _v_ra}))
+            except _si_ra.SettingsError as _x_ra:
+                _clairs_ra += _n_ra in str(_x_ra)
+        _vu_ra = _si_ra.inspect(_archive_ra())
+        check('reglages : une archive abimee est refusee entiere (EX-331)',
+              _clairs_ra == len(_abimes_ra) and _vu_ra['nb_process'] == 1
+              and _av_ra == [_rc_ra.recipe_to_dict(r)
+                             for r in _rc_ra.load_local()],
+              f'{_clairs_ra} refus en clair sur {len(_abimes_ra)}')
         # un trait epaissi sort du dessin : le champ et les morceaux le
         # comptent, l'alignement non
         from engrave import model as _m_ep, morceaux as _mo_ep
