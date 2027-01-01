@@ -1597,6 +1597,75 @@ def autotest() -> int:
               and '12 411' in toolstore.writable()[1],
               toolstore.writable()[1][:48] + '…')
 
+        # magasin désigné : un outil remplacé sur la machine est signalé
+        import struct as _st_mg
+        from engrave.model import Recipe as _Rec_mg
+        from engrave import preflight as _pf_mg
+        from PySide6.QtWidgets import QFileDialog as _QFD_mg
+        from PySide6.QtWidgets import QMessageBox as _QMB_mg
+        _mal_mg, _regle_mg = [], toolstore.mag_path()
+        _garde_mg = _QFD_mg.getOpenFileName, _QMB_mg.warning
+        with tempfile.TemporaryDirectory() as _tmp_mg:
+            _f_mg = pathlib.Path(_tmp_mg) / 'dbpunte.mag'
+            _oct_mg = bytearray(toolstore.HEADER
+                                + toolstore.SLOTS * toolstore.STRIDE)
+
+            def _pose_mg(n, nom, v, p, hz, ns):
+                b = toolstore.HEADER + (n - 1) * toolstore.STRIDE
+                _oct_mg[b + 40:b + 40 + len(nom) + 1] = nom.encode() + b'\0'
+                for o, t, x in ((toolstore.OFF_SPEED, '<f', v),
+                                (toolstore.OFF_POWER, '<f', p),
+                                (toolstore.OFF_FREQ, '<i', hz),
+                                (toolstore.OFF_PULSE, '<i', ns)):
+                    _st_mg.pack_into(t, _oct_mg, b + o, x)
+                _f_mg.write_bytes(_oct_mg)
+            _pose_mg(3, 'Marqueur', 60000.0, 15.1, 160000, 120)
+            _faux_mg = pathlib.Path(_tmp_mg) / 'faux.mag'
+            _faux_mg.write_bytes(b'rien')
+            _dits_mg = []
+            _doc_mg = Document(name='Magasin')
+            _doc_mg.add(Rect(width=5, height=5, recipe=_Rec_mg(
+                'Repérage', 15.1, 160.0, 120, 60000.0, tool_number=3)))
+
+            def _notes_mg():
+                return [(n, t) for n, t in _pf_mg.inspect(_doc_mg).notes
+                        if 'T3' in t]
+            try:
+                _pan_mg = toolstore.ToolStorePanel()
+                _QMB_mg.warning = staticmethod(
+                    lambda *a, **k: _dits_mg.append(a[2]))
+                _QFD_mg.getOpenFileName = staticmethod(
+                    lambda *a, **k: (str(_faux_mg), ''))
+                _pan_mg.w_file.click()
+                if len(_dits_mg) != 1 or toolstore.mag_path() != _regle_mg:
+                    _mal_mg.append('faux magasin accepté')
+                _QFD_mg.getOpenFileName = staticmethod(
+                    lambda *a, **k: (str(_f_mg), ''))
+                _pan_mg.w_file.click()
+                if (toolstore.source() != (str(_f_mg), 'machine')
+                        or _pan_mg.w_list.count() != 1):
+                    _mal_mg.append('magasin non lu')
+                if _notes_mg():
+                    _mal_mg.append(f'accord signalé : {_notes_mg()}')
+                _pose_mg(3, 'Surfaces', 60000.0, 15.1, 160000, 20)
+                _n_mg = _notes_mg()
+                if (len(_n_mg) != 1 or _n_mg[0][0] != _pf_mg.ATTENTION
+                        or 'impulsion 120 ns ici, 20 au magasin'
+                        not in _n_mg[0][1] or 'vitesse' in _n_mg[0][1]):
+                    _mal_mg.append(f'outil changé : {_n_mg}')
+                _pose_mg(3, '------', 60000.0, 15.1, 160000, 120)
+                _pose_mg(4, 'Autre', 60000.0, 15.1, 160000, 120)
+                _n_mg = _notes_mg()
+                if len(_n_mg) != 1 or 'vide ou absent' not in _n_mg[0][1]:
+                    _mal_mg.append(f'outil retiré : {_n_mg}')
+                if _f_mg.read_bytes() != bytes(_oct_mg):
+                    _mal_mg.append('magasin modifié')
+            finally:
+                _QFD_mg.getOpenFileName, _QMB_mg.warning = _garde_mg
+                toolstore.set_mag_path(_regle_mg)
+        check('magasin : désigné à l\'écran, et un outil qui ne correspond '
+              'pas est signalé (EX-352)', not _mal_mg, f'{_mal_mg}')
+
         # --- modèles de traitement, figés dans les recettes ---------------------
 
         from engrave.model import Treatment

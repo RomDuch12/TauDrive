@@ -516,6 +516,12 @@ def _notes(document: Document, report: Report, passes: list) -> None:
                  f'paramètres différents. L\'ISO n\'emporte que le numéro : '
                  f'la machine appliquera ce que porte son magasin.'))
 
+    # L'outil que la machine prendra est-il celui qu'on croit ? Un magasin
+    # réorganisé garde ses numéros et change ce qu'ils gravent.
+    from . import toolstore
+    for certain, texte in toolstore.controle([p.recipe for p in passes]):
+        add((ATTENTION if certain else INFO, texte))
+
     for mal in sorted({process_hors_limites(p.recipe) for p in passes}):
         if mal:
             add((BLOQUANT, f'{mal[0].upper()}{mal[1:]}.'))

@@ -201,10 +201,34 @@ def bundled_path() -> pathlib.Path:
     return resource_dir() / 'extrait' / 'outils.json'
 
 
+#: Dernier magasin lu : (chemin, date, taille) et ses outils.
+_LU: tuple = (None, [])
+
+
+def _mag(chemin: str) -> list[Tool]:
+    """`read_mag`, relu seulement si le fichier a changé."""
+    global _LU
+    try:
+        etat = pathlib.Path(chemin).stat()
+    except OSError:
+        return []
+    cle = (str(chemin), etat.st_mtime_ns, etat.st_size)
+    if _LU[0] != cle:
+        _LU = (cle, read_mag(chemin))
+    return _LU[1]
+
+
+def exploitables(chemin: str) -> list[Tool]:
+    """Les vrais outils d'un `dbpunte.mag`. Vide : ce n'en est pas un, ou
+    d'une version qu'on ne sait pas lire."""
+    return [t for t in _mag(chemin) if t.plausible() and not t.separator()]
+
+
 def source() -> tuple[str, str]:
-    """(chemin employé, nature). Le fichier machine prime sur l'extrait."""
+    """(chemin employé, nature). Le fichier machine prime sur l'extrait,
+    tant qu'il répond et qu'on y lit des outils."""
     regle = mag_path()
-    if regle and session.reachable(regle):
+    if regle and session.reachable(regle) and exploitables(regle):
         return regle, 'machine'
     embarque = bundled_path()
     if session.reachable(str(embarque)):
@@ -217,11 +241,75 @@ def tools(plausible_only: bool = True) -> list[Tool]:
     chemin, nature = source()
     if not chemin:
         return []
-    lus = read_mag(chemin) if nature == 'machine' \
+    lus = list(_mag(chemin)) if nature == 'machine' \
         else _from_json(pathlib.Path(chemin))
     if not plausible_only:
         return lus
     return [t for t in lus if t.plausible() and not t.separator()]
+
+
+def ecarts(recipe: Recipe, outil: Tool) -> list[str]:
+    """Ce que la process demande et que l'outil ne porte pas, à un demi
+    pour cent près — les valeurs de la machine sont des `f32`."""
+    from .model import SPEED_TO_DISPLAY, SPEED_UNIT
+    out = []
+    for nom, ici, la, unite in (
+            ('impulsion', recipe.pulse_width_ns, outil.pulse_width_ns, 'ns'),
+            ('fréquence', recipe.frequency_khz, outil.frequency_hz / 1000.0,
+             'kHz'),
+            ('puissance', recipe.power_percent, outil.power_percent, '%'),
+            ('vitesse', recipe.speed_mm_min * SPEED_TO_DISPLAY,
+             outil.speed_mm_min * SPEED_TO_DISPLAY, SPEED_UNIT)):
+        if abs(ici - la) > 0.005 * max(abs(ici), abs(la)):
+            out.append(f'{nom} {ici:g} {unite} ici, {la:g} au magasin')
+    return out
+
+
+def controle(recettes) -> list[tuple[bool, str]]:
+    """Compare des process aux outils qu'elles appellent.
+
+    Rend des (certain, phrase) — `certain` quand le magasin est lu sur la
+    machine, et non dans une copie qui peut dater. L'ISO donne puissance,
+    fréquence et vitesse à côté du numéro d'outil, mais **jamais la durée
+    d'impulsion** : celle-là ne peut venir que du magasin. Un outil appelé
+    avec plusieurs jeux de valeurs — un coupon — est laissé de côté : la
+    vérification le dit déjà.
+    """
+    _chemin, nature = source()
+    if nature == 'absent':
+        return []
+    magasin = {t.number: t for t in tools()}
+    if not magasin:
+        return []
+    ou = ('dans le magasin de la machine' if nature == 'machine' else
+          'dans la copie du magasin livrée avec TauDrive, qui peut dater')
+    par_outil: dict[int, dict] = {}
+    for r in recettes:
+        par_outil.setdefault(r.tool_number, {}).setdefault(
+            (r.power_percent, r.frequency_khz, r.pulse_width_ns,
+             r.speed_mm_min), r)
+    out = []
+    for numero, jeux in sorted(par_outil.items()):
+        if len(jeux) != 1:
+            continue
+        recette = next(iter(jeux.values()))
+        outil = magasin.get(numero)
+        if outil is None:
+            out.append((nature == 'machine',
+                        f'Process « {recette.name} » : l\'outil T{numero} '
+                        f'est vide ou absent {ou}.'))
+            continue
+        differe = ecarts(recette, outil)
+        if differe:
+            out.append((nature == 'machine',
+                        f'Process « {recette.name} » : T{numero} est '
+                        f'« {outil.name} » {ou} — {" ; ".join(differe)}. '
+                        f'L\'ISO ne transporte pas l\'impulsion : la machine '
+                        f'prend celle de l\'outil.'
+                        if recette.pulse_width_ns != outil.pulse_width_ns else
+                        f'Process « {recette.name} » : T{numero} est '
+                        f'« {outil.name} » {ou} — {" ; ".join(differe)}.'))
+    return out
 
 
 def writable() -> tuple[bool, str]:
@@ -255,23 +343,11 @@ class ToolStorePanel(QWidget):
         self.picked: Tool | None = None
 
         dehors = QVBoxLayout(self)
-        chemin, nature = source()
-        origine = {'machine': 'lu directement sur la machine',
-                   'extrait': 'extrait embarqué avec TauDrive',
-                   'absent': 'introuvable'}[nature]
-        self.w_source = QLabel(f'<b>Magasin</b> — {origine}<br>'
-                               f'<span style="color:{theme.hex_of('text_dim')}">{chemin}</span>')
+        self.w_source = QLabel()
         self.w_source.setWordWrap(True)
         dehors.addWidget(self.w_source)
 
         self.w_list = QListWidget()
-        for outil in tools():
-            item = QListWidgetItem(outil.label())
-            item.setData(Qt.UserRole, outil)
-            item.setToolTip(
-                f'Résolution {outil.resolution_px_mm} pts/mm · '
-                f'spot {outil.spot_mm:g} mm')
-            self.w_list.addItem(item)
         self.w_list.itemDoubleClicked.connect(lambda *_: self._take())
         dehors.addWidget(self.w_list, 1)
 
@@ -279,7 +355,7 @@ class ToolStorePanel(QWidget):
             'Charger un outil reprend puissance, fréquence, impulsion, '
             'vitesse et pas de hachurage.<br><b>Nombre de passes et '
             'profondeur ne sont pas dans le magasin</b> : ils appartiennent '
-            'au travail, pas a l\'outil, et restent tels quels.')
+            'au travail, pas à l\'outil, et restent tels quels.')
         note.setWordWrap(True)
         note.setStyleSheet(theme.css())
         dehors.addWidget(note)
@@ -293,8 +369,74 @@ class ToolStorePanel(QWidget):
         self.w_load.clicked.connect(self._take)
         barre.addWidget(self.w_load, 1)
         dehors.addLayout(barre)
+
+        bas = QHBoxLayout()
+        self.w_file = QPushButton('Fichier de la machine…')
+        self.w_file.setToolTip(
+            'Désigner le dbpunte.mag de la machine, ou une copie récente.\n'
+            'Il est lu, jamais modifié.')
+        self.w_file.clicked.connect(self._designer)
+        bas.addWidget(self.w_file, 1)
+        self.w_reload = QPushButton('Relire')
+        self.w_reload.setToolTip('Relire le magasin, après un changement sur '
+                                 'la machine.')
+        self.w_reload.clicked.connect(self.reload)
+        bas.addWidget(self.w_reload)
+        dehors.addLayout(bas)
+        self._remplir(0)
+
+    def _remplir(self, rang: int) -> None:
+        import html
+        chemin, nature = source()
+        origine = {'machine': 'fichier de la machine',
+                   'extrait': 'copie livrée avec TauDrive, qui peut dater',
+                   'absent': 'aucun fichier désigné'}[nature]
+        if nature == 'machine':
+            import datetime
+            try:
+                quand = datetime.datetime.fromtimestamp(
+                    pathlib.Path(chemin).stat().st_mtime)
+                origine += f' du {quand:%d/%m/%Y %H:%M}'
+            except (OSError, ValueError, OverflowError):
+                pass
+        elif mag_path():
+            origine += (f'<br>Le fichier désigné ne répond pas, ou ne se lit '
+                        f'pas : {html.escape(mag_path())}')
+        self.w_source.setText(
+            f'<b>Magasin</b> — {origine}<br>'
+            f'<span style="color:{theme.hex_of("text_dim")}">'
+            f'{html.escape(chemin)}</span>')
+        self.w_list.clear()
+        for outil in tools():
+            item = QListWidgetItem(outil.label())
+            item.setData(Qt.UserRole, outil)
+            item.setToolTip(
+                f'Résolution {outil.resolution_px_mm} pts/mm · '
+                f'spot {outil.spot_mm:g} mm')
+            self.w_list.addItem(item)
         if self.w_list.count():
-            self.w_list.setCurrentRow(0)
+            self.w_list.setCurrentRow(min(max(0, rang),
+                                          self.w_list.count() - 1))
+
+    def _designer(self) -> None:
+        """Choisit le fichier du magasin ; un fichier illisible est refusé."""
+        from PySide6.QtWidgets import QFileDialog
+        depart = mag_path()
+        chemin, _ = QFileDialog.getOpenFileName(
+            self, 'Magasin d\'outils de la machine',
+            depart if depart and session.reachable(depart) else '',
+            'Magasin d\'outils (dbpunte.mag *.mag);;Tous (*)')
+        if not chemin:
+            return
+        if not exploitables(chemin):
+            QMessageBox.warning(
+                self, 'Magasin d\'outils',
+                f'Aucun outil lisible dans\n{chemin}\n\nLe magasin '
+                f'attendu est le dbpunte.mag de la machine. Le réglage '
+                f'n\'est pas changé.')
+            return
+        set_mag_path(chemin)
+        self.reload()
 
     def _take(self) -> None:
         item = self.w_list.currentItem()
@@ -306,12 +448,5 @@ class ToolStorePanel(QWidget):
     def reload(self) -> None:
         """Relit le magasin : utile après un retour du réseau."""
         session.forget_reachability()
-        garde = self.w_list.currentRow()
-        self.w_list.clear()
-        for outil in tools():
-            item = QListWidgetItem(outil.label())
-            item.setData(Qt.UserRole, outil)
-            self.w_list.addItem(item)
-        self.w_list.setCurrentRow(min(max(0, garde),
-                                      self.w_list.count() - 1))
+        self._remplir(self.w_list.currentRow())
 

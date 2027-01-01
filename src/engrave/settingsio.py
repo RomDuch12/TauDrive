@@ -73,7 +73,8 @@ VOLATILE = ('window/geometry', 'window/state', 'session/open',
 #: Elles se reprennent, mais elles méritent d'être annoncées : un dossier
 #: d'export qui pointe sur le partage d'un autre atelier ne se voit pas,
 #: il se découvre au premier export.
-PATHS = ('folders/', 'recent/exports', 'recent/folders/', 'exports/')
+PATHS = ('folders/', 'recent/exports', 'recent/folders/', 'exports/',
+         'machine/dbpunte')
 
 
 class SettingsError(RuntimeError):

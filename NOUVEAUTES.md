@@ -658,3 +658,13 @@ TauDrive lui-même ne change pas dans cette version.
   compte plus (EX-351).
   **À vérifier** : rien de particulier ; le nom du travail reste, comme avant,
   quand on annule.
+
+### v1.320.0 — un outil qui ne correspond pas au magasin est signalé
+
+- *Process…* ▸ *Magasin d'outils* ▸ *Fichier de la machine…* : désigner le
+  `dbpunte.mag` de la machine, ou une copie récente. Il est lu, jamais modifié ;
+  *Relire* le relit (EX-352).
+- La vérification avant export compare chaque process à l'outil qu'elle appelle :
+  outil vide, ou impulsion, fréquence, puissance, vitesse différentes (EX-352).
+  **À vérifier** : désigner le magasin actuel de la machine, puis exporter un
+  travail habituel et lire les écarts annoncés.
