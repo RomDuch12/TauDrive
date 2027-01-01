@@ -1734,9 +1734,12 @@ def autotest() -> int:
               and window.w_help.share_width() >= helpbar.MIN_WIDTH,
               f'{window.w_help.share_width()} px sur '
               f'{window.statusBar().width()}')
-        window._flash_status('essai', True, 0.05)
+        # une durée longue, coupée à la main : sur un poste chargé, un éclat
+        # de 50 ms finissait avant qu'on ait regardé
+        window._flash_status('essai', True, 60.0)
         app.processEvents()
         eclipse = not window.w_help.isVisible()
+        window._flash_timer.stop()
         window._clear_flash()
         app.processEvents()
         check('aide : elle s' + chr(39) + 'efface le temps d' + chr(39)
