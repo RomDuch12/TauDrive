@@ -90,8 +90,7 @@ def fill(contours: list[G.Polyline], step: float, inset: float = 0.0,
     if step <= 0 or not contours:
         return []
     try:
-        from shapely.geometry import Polygon
-        from shapely.validation import make_valid
+        import shapely                                    # noqa: F401
     except ImportError:
         return None
     polygones = []
@@ -104,7 +103,7 @@ def fill(contours: list[G.Polyline], step: float, inset: float = 0.0,
             c = list(c) + [c[0]]
         if len(c) < 4:
             continue
-        p = make_valid(Polygon(c))
+        p = _plein(c)
         if not p.is_empty and p.area > 1e-12:
             polygones.append(p)
     zone = _pair_impair(polygones)
@@ -149,6 +148,39 @@ def _travail(partie, step: float) -> float:
     x0, y0, x1, y1 = partie.bounds
     return (int(get_num_coordinates(partie))
             * (1.0 + min(x1 - x0, y1 - y0) / (2 * step)))
+
+
+def _plein(contour: G.Polyline):
+    """La surface d'un contour fermé, à la règle pair-impair.
+
+    `make_valid` ne la suit pas quand un contour se recoupe : il juge une
+    zone à ses voisines, et remplissait un cœur que deux boucles couvrent —
+    vide pour le hachurage, et pour tout logiciel de dessin. Chaque zone est
+    donc jugée au nombre de bords qu'un rayon y traverse.
+    """
+    import numpy as np
+    import shapely
+    from shapely.geometry import LineString, MultiPolygon, Polygon
+    p = Polygon(contour)
+    if p.is_valid:
+        return p
+    faces = shapely.get_parts(shapely.polygonize(
+        [shapely.node(LineString(contour))]))
+    faces = faces[shapely.area(faces) > 1e-12]
+    x0, y0 = np.array(contour[:-1], dtype=float).T
+    x1, y1 = np.array(contour[1:], dtype=float).T
+    plat = y0 == y1                     # jamais traversé par un rayon plat
+    pente = (x1 - x0) / np.where(plat, 1.0, y1 - y0)
+    centres = shapely.get_coordinates(shapely.point_on_surface(faces))
+    pleines = []
+    lot = max(1, 2_000_000 // len(x0))  # une étoile fait 180 000 zones
+    for k in range(0, len(faces), lot):
+        x, y = centres[k:k + lot, :1], centres[k:k + lot, 1:]
+        coupe = ((y0 > y) != (y1 > y)) & (x0 + (y - y0) * pente > x)
+        pleines.extend(faces[k:k + lot][coupe.sum(axis=1) % 2 == 1])
+    # zones d'un même nœud : elles se touchent sans se recouvrir
+    plein = shapely.coverage_union_all(pleines)
+    return MultiPolygon(_parts(plein))
 
 
 def _pair_impair(polygones: list):

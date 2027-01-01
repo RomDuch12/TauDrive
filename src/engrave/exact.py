@@ -38,6 +38,9 @@ _PETIT = 3000
 #: différence de deux triangles confondus à 1e-15 près… égale au triangle.
 _GRILLE = 1e-6
 
+#: Demi-largeur de remplissage tolérée hors du dessin, en mm.
+_DEHORS = 0.001
+
 
 def corrige(source: list[G.Polyline], distance: float,
             obtenu: list[G.Polyline], retournes: frozenset, onglet: float,
@@ -87,6 +90,14 @@ def corrige(source: list[G.Polyline], distance: float,
         if _suit(exact, obtenu, TOLERANCE * abs(distance)):
             return obtenu
         ecart = _surface(obtenu)
+        # Un trait plus fin que deux fois le retrait se retourne en une lame
+        # mince, sous la tolérance — mais posée hors du dessin, dans le creux
+        # d'un « % » : là, rien n'est toléré.
+        if (remplissage and pousse < 0 and ecart is not None
+                and not shapely.buffer(
+                    ecart.difference(zone, grid_size=_GRILLE),
+                    -_DEHORS).is_empty):
+            return _contours(traits, exact)
         ecart = exact if ecart is None else ecart.symmetric_difference(
             exact, grid_size=_GRILLE)
         if (shapely.buffer(ecart, -abs(distance) * TOLERANCE,
@@ -95,6 +106,12 @@ def corrige(source: list[G.Polyline], distance: float,
             return obtenu
     except shapely.errors.ShapelyError:
         return obtenu
+    return _contours(traits, exact)
+
+
+def _contours(traits: list[G.Polyline], exact) -> list[G.Polyline]:
+    """Les bords d'une surface, après les traits passés tels quels."""
+    from .rings import _parts
     sortie = [list(c) for c in traits]
     for p in _parts(exact):
         for anneau in (p.exterior, *p.interiors):
@@ -188,12 +205,11 @@ def _segments(contours: list[G.Polyline]):
 
 def _surface(contours: list[G.Polyline]):
     """La surface que ces contours délimitent, à la règle pair-impair."""
-    from shapely.geometry import MultiPolygon, Polygon
-    from shapely.validation import make_valid
-    from .rings import _pair_impair, _parts
-    # `make_valid` rend aussi les segments d'un contour qui se replie : on
-    # n'en garde que les surfaces, GEOS refusant de comparer un mélange
+    from shapely.geometry import MultiPolygon
+    from .rings import _pair_impair, _parts, _plein
+    # un contour ouvert vaut le même refermé, comme pour le hachurage
     zone = _pair_impair([p for c in contours if len(c) >= 4
-                         for p in _parts(make_valid(Polygon(c)))
+                         for p in _parts(_plein(
+                             c if c[0] == c[-1] else [*c, c[0]]))
                          if p.area > 1e-12])
     return None if zone is None else MultiPolygon(_parts(zone))

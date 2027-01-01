@@ -1476,14 +1476,13 @@ def _clip_side(passages: list[G.Polyline], contours: list[G.Polyline],
     `shapely`, rendus tels quels.
     """
     try:
-        from shapely.geometry import LineString, Polygon
+        from shapely.geometry import LineString
         from shapely.prepared import prep
-        from shapely.validation import make_valid
-        from .rings import _pair_impair
+        from .rings import _pair_impair, _plein
     except ImportError:
         return passages
-    matiere = _pair_impair([make_valid(Polygon(c)) for c in contours
-                            if len(c) >= 4])
+    matiere = _pair_impair([_plein(c if c[0] == c[-1] else [*c, c[0]])
+                            for c in contours if len(c) >= 4])
     if matiere is None or matiere.is_empty:
         return passages
     # un micron de jeu : un passage qui longe le bord reste entier

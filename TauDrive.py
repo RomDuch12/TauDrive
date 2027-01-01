@@ -5092,6 +5092,31 @@ def autotest() -> int:
         check('anneaux : aucun éclat hors de la forme (EX-297)',
               not _dehors_r, f'{len(_dehors_r)} anneau(x) dehors')
 
+        # Contour qui se recoupe, trait plus fin que le retrait (EX-312) : le
+        # zone que deux boucles couvrent est vide, et rien ne se
+        # pose dans le creux d'un « % » aux pleins trop minces.
+        _croise_r = [[(4., 7.), (4., 2.), (8., 7.), (2., 8.), (2., 4.),
+                      (0., 6.), (0., 5.), (6., 6.), (4., 0.), (4., 7.)]]
+        _pc_r = _tv_r.outline('%', 3, 'C:/Windows/Fonts/times.ttf')
+        from shapely.geometry import Point as _Point_r
+        _coeur_r = _Point_r(4.5, 5).buffer(0.3)
+
+        def _rempli_r(_cont, **_reg):
+            return _tp_r.fill_contours(_Path_r(
+                polylines=_cont, recipe=_Recipe_r('r', hatch_mm=0.1, **_reg)),
+                _cont)
+        _dans_r = [sum(_Ligne_r(_l).intersection(_coeur_r).length
+                       for _l in _rempli_r(_croise_r, **_reg))
+                   for _reg in ({}, {'hatch_inset_mm': 0.015},
+                                {'fill_style': 'rings'})]
+        _pose_r = _exact_r._surface(_pc_r).buffer(1e-3)
+        _creux_r = sum(_Ligne_r(_l).difference(_pose_r).length
+                       for _l in _rempli_r(_pc_r, hatch_inset_mm=0.1))
+        check('remplissage : pair-impair aussi avec retrait et en anneaux '
+              '(EX-312)', max(_dans_r) < 1e-6 and _creux_r < 1e-6,
+              f'cœur {_dans_r[1]:.1f} et {_dans_r[2]:.1f} mm, creux du '
+              f'« % » {_creux_r:.2f} mm')
+
         # Export en morceaux (EX-298) : le bord du dessin, posé sur la
         # frontière du dernier morceau à 1e-14 près, disparaissait.
         from engrave import morceaux as _mor_r

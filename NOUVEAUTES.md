@@ -308,3 +308,16 @@ TauDrive lui-même ne change pas dans cette version.
   **À vérifier** : un dessin déjà importé garde ses tracés. Si vous comptiez
   sur un tracé SVG sans couleur pour graver, donnez-lui un trait avant de le
   réimporter.
+
+### v1.283.0 — un remplissage qui reste dans le dessin
+
+- **Un contour qui se recoupe se remplit comme à l'écran** : avec un retrait
+  ou en anneaux, une zone laissée vide par le dessin pouvait être gravée
+  (EX-312).
+- **Les traits très fins ne débordent plus** : avec un retrait plus grand que
+  la moitié du trait, quelques rangées tombaient dans le creux d'un « % »
+  (EX-312).
+- Un contour très croisé, rosace ou guilloche, se remplit beaucoup plus vite.
+  **À vérifier** : un dessin dont un contour se recoupe, rempli avec retrait
+  ou en anneaux, peut graver moins de surface qu'avant. Regardez l'aperçu
+  avant de relancer une série.
