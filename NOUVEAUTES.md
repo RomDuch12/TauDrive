@@ -624,3 +624,13 @@ TauDrive lui-même ne change pas dans cette version.
   arrêter au lieu de figer la fenêtre (EX-347).
   **À vérifier** : fermer les anciennes versions avant d'ouvrir celle-ci ; elles
   ne connaissent pas ce partage.
+
+### v1.316.0 — un numéro de série déjà exporté est signalé
+
+- Le journal du dossier d'export note les numéros de série de chaque export
+  (EX-348).
+- La vérification avant export signale les numéros déjà sortis, avec la date, et
+  propose le premier numéro libre. Rien n'est bloqué : regraver après une
+  correction reste possible (EX-348).
+  **À vérifier** : les exports faits avant cette version ne sont pas connus ; au
+  premier export d'une série en cours, contrôler soi-même « Premier n° ».

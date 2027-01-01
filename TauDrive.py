@@ -1340,6 +1340,38 @@ def autotest() -> int:
                   and max(texte.encode('ascii', 'replace')) < 128,
                   cible.name)
 
+        # numéros de série : notés au journal, rappelés au contrôle suivant
+        from engrave import preflight as _pf_ns
+        _mal_ns = []
+        with tempfile.TemporaryDirectory() as _tmp_ns:
+            _doc_ns = Document(name='Série é', copies=5, serial_start=10)
+            _doc_ns.add(Text(text='N{n:04}', size_mm=3))
+
+            def _note_ns():
+                return [t for _n, t in _pf_ns.inspect(
+                    _doc_ns, destination_root=_tmp_ns).notes
+                    if 'déjà été exporté' in t]
+            if _note_ns():
+                _mal_ns.append('avant tout export')
+            journal.append(_tmp_ns, _doc_ns.name, journal.render(
+                journal.snapshot(_doc_ns), [], rang=1, dossier='a',
+                fichiers=5))
+            _doc_ns.serial_start = 12
+            _vu_ns = _note_ns()
+            if (len(_vu_ns) != 1 or '3 numéros' not in _vu_ns[0]
+                    or 'n° 12 au n° 14' not in _vu_ns[0]
+                    or '« Premier n° » à 15' not in _vu_ns[0]):
+                _mal_ns.append(f'reprise : {_vu_ns}')
+            _doc_ns.serial_start = 15
+            if _note_ns():
+                _mal_ns.append('suite libre')
+            _doc_ns.serial_start = 10
+            _doc_ns.shapes[0].text = 'N{{n}}'
+            if _note_ns() or 'serie' in journal.snapshot(_doc_ns):
+                _mal_ns.append('sans numéro gravé')
+        check('numéros de série : un numéro déjà exporté est signalé (EX-348)',
+              not _mal_ns, f'{_mal_ns}')
+
         # --- recette : commentaire et enregistrement ----------------------------
 
         from engrave.model import RECIPE_LIBRARY as _LIB

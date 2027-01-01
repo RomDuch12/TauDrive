@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import datetime as dt
 import pathlib
+import re
 
 from .iso import ascii_only, sanitize
 from .model import SPEED_TO_DISPLAY, SPEED_UNIT, Document
@@ -113,7 +114,69 @@ def snapshot(document: Document, *, optimize: bool = False,
         **({'strategie': 'ligne par ligne'}
            if document.strategy == 'rows' else {}),
         'recipes': recettes,
+        # absente quand rien ne grave de numéro
+        **({'serie': serie} if (serie := numeros(document)) else {}),
     }
+
+
+# --- numéros de série -----------------------------------------------------
+
+_LIGNE_SERIE = re.compile(
+    r'^  numeros  : (-?\d+) -> -?\d+, pas (-?\d+), (\d+) piece')
+_LIGNE_DATE = re.compile(r'^Export n\d+   (\d{4}-\d\d-\d\d \d\d:\d\d)')
+
+
+def numeros(document: Document) -> tuple[int, int, int] | None:
+    """(premier, pas, pièces) si un numéro de série est gravé, sinon None."""
+    from .model import Text
+    from .variables import FIELD
+    for s in document.shapes:
+        texte = getattr(s, 'text' if isinstance(s, Text) else 'data', '')
+        if (s.visible and isinstance(texte, str)
+                and any(m.group(1) == 'n' for m in FIELD.finditer(texte))):
+            return (int(document.serial_start), int(document.serial_step),
+                    max(1, int(document.copies)))
+    return None
+
+
+def _suite(premier: int, pas: int, pieces: int) -> set[int]:
+    return {premier + i * pas for i in range(pieces)}
+
+
+def deja_sortis(base: str | pathlib.Path, document: Document
+                ) -> tuple[list[int], str, int] | None:
+    """Les numéros de ce travail déjà exportés dans `base`.
+
+    Rend (numéros communs, date du dernier export qui en porte, premier
+    numéro libre ensuite), ou None. Le journal fait foi : il survit à la
+    fermeture de TauDrive, et se partage entre postes.
+    """
+    serie = numeros(document)
+    if serie is None:
+        return None
+    try:
+        texte = path_for(base, document.name).read_text(
+            encoding='ascii', errors='replace')
+    except OSError:
+        return None
+    voulus, communs, tous = _suite(*serie), set(), set()
+    quand = date = ''
+    for ligne in texte.splitlines():
+        if m := _LIGNE_DATE.match(ligne):
+            date = m.group(1)
+        elif m := _LIGNE_SERIE.match(ligne):
+            # borné : un journal retouché à la main ne doit rien figer
+            sortis = _suite(int(m.group(1)), int(m.group(2)),
+                            min(int(m.group(3)), 9999))
+            tous |= sortis
+            if voulus & sortis:
+                communs |= voulus & sortis
+                quand = date
+    if not communs:
+        return None
+    pas = serie[1]
+    libre = min(tous) + pas if pas < 0 else max(tous) + (pas or 1)
+    return sorted(communs), quand, libre
 
 
 def differences(avant: dict, apres: dict) -> list[str]:
@@ -164,6 +227,11 @@ def render(etat: dict, ecarts: list[str], *, rang: int, dossier: str,
         + (', groupe par process' if etat['grouper'] else ''),
         '  process :',
     ]
+    if etat.get('serie'):
+        premier, pas, pieces = etat['serie']
+        lignes.insert(-1, f'  numeros  : {premier} -> '
+                          f'{premier + (pieces - 1) * pas}, pas {pas}, '
+                          f'{pieces} piece(s)')
     for nom, valeurs in sorted(etat.get('recipes', {}).items()):
         detail = ', '.join(
             f'{libelle} {_format(champ, valeurs.get(champ), gabarit)}'

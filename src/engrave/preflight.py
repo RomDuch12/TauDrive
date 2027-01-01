@@ -430,6 +430,27 @@ def _conseil_enchainer(document, nom, recette, allumages, actuelle,
          f'{duration_text(duree)}. Se coche dans la process.'))
 
 
+def _notes_numeros(document: Document, report: Report, add) -> None:
+    """Des numéros de série déjà exportés : deux pièces porteraient le
+    même. Regraver après une correction est normal — rien n'est bloqué."""
+    from . import journal, session
+    racine = report.destination_root
+    if (not racine or journal.numeros(document) is None
+            or not session.reachable(racine)):
+        return
+    deja = journal.deja_sortis(racine, document)
+    if deja is None:
+        return
+    communs, quand, libre = deja
+    lesquels = (f'Le n° {communs[0]} a déjà été exporté'
+                if len(communs) == 1 else
+                f'{len(communs)} numéros de série ont déjà été exportés, '
+                f'du n° {communs[0]} au n° {communs[-1]}')
+    add((ATTENTION,
+         f'{lesquels} (dernière fois le {quand}). Pour des pièces '
+         f'nouvelles, mettre « Premier n° » à {libre}.'))
+
+
 def _notes(document: Document, report: Report, passes: list) -> None:
     """Les points qui méritent un regard, du plus grave au plus anodin."""
     add = report.notes.append
@@ -471,6 +492,8 @@ def _notes(document: Document, report: Report, passes: list) -> None:
         add((ATTENTION,
              f'{report.hidden} forme(s) masquée(s) — elles ne seront pas '
              f'gravées. Volontaire ?'))
+
+    _notes_numeros(document, report, add)
 
     _notes_polices(document, add)
 
