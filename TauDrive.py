@@ -6946,6 +6946,41 @@ def autotest() -> int:
               '(EX-328)',
               all(abs(a - b) < 0.01 * a for a, b in _longs_c),
               ' · '.join(f'{a:.0f} puis {b:.0f} mm' for a, b in _longs_c))
+        # un trait epaissi sort du dessin : le champ et les morceaux le
+        # comptent, l'alignement non
+        from engrave import model as _m_ep, morceaux as _mo_ep
+        from engrave import toolpath as _tp_ep
+        _mal_ep, _nb_ep = [], 0
+        for _rot_ep in (0.0, 33.0):
+            for _osc_ep in ('none', 'circle'):
+                for _bord_ep in (True, False):
+                    _r_ep = dataclasses.replace(
+                        _m_ep.Recipe(), hatch_mm=0.4, hatch_outline=_bord_ep,
+                        wobble=_osc_ep, wobble_amp_mm=0.1, wobble_pitch_mm=0.5)
+                    _s_ep = _m_ep.Path(polylines=[[(0, 0), (6, 1), (5, 5),
+                                                   (1, 3), (0, 0)]])
+                    _s_ep.recipe, _s_ep.rotation_deg = _r_ep, _rot_ep
+                    _s_ep.line_width_mm, _s_ep.line_step_mm = 0.4, 0.1
+                    _d_ep = _m_ep.Document(name='ep')
+                    _d_ep.add(_s_ep)
+                    _b_ep = _d_ep.engraved_bounds(toutes=True)
+                    _q_ep = [q for p in _tp_ep.shape_polylines(_s_ep)
+                             for q in p]
+                    _nb_ep += 1
+                    if (min(q[0] for q in _q_ep) < _b_ep[0] - 1e-6
+                            or min(q[1] for q in _q_ep) < _b_ep[1] - 1e-6
+                            or max(q[0] for q in _q_ep) > _b_ep[2] + 1e-6
+                            or max(q[1] for q in _q_ep) > _b_ep[3] + 1e-6):
+                        _mal_ep.append((_rot_ep, _osc_ep, _bord_ep))
+        _c_ep = _m_ep.Rect(width=109.9, height=20)
+        _c_ep.line_width_mm, _c_ep.line_step_mm = 0.4, 0.1
+        _e_ep = _m_ep.Document(name='ep', field_w=110.0, field_h=110.0)
+        _e_ep.add(_c_ep)
+        check('champ : un trait epaissi compte dans ce qui se grave (EX-330)',
+              not _mal_ep and _e_ep.out_of_field()
+              and _mo_ep.necessaire(_e_ep)
+              and abs(_tp_ep.shape_extent(_c_ep)[2] - 54.95) < 1e-6,
+              f'{_nb_ep} formes ; {_mal_ep[:2]}')
         # le conseil de vitesse : trente-sept durees d'un coup, les memes
         from engrave import toolpath as _tp_d
         _tr_d = [[(i * 7 % 50, i * 3 % 41), (i * 7 % 50 + i % 9 + 0.1,

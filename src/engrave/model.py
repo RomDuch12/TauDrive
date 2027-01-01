@@ -1079,7 +1079,7 @@ class Document:
                         avance=None
                         ) -> tuple[float, float, float, float] | None:
         """L'emprise de ce qui se grave, **toutes pièces confondues** :
-        `bounds`, oscillation et champs variables compris.
+        `bounds`, trait épaissi, oscillation et champs variables compris.
 
         `toutes` : relit chaque pièce de la série, avant un export. Sans
         lui — la barre d'état, à chaque clic — seules celles où un numéro
@@ -1087,12 +1087,12 @@ class Document:
         `avance(index, total)` : appelé avant chaque pièce.
         """
         from . import wobble
-        from .toolpath import shape_extent
+        from .toolpath import engraved_extent
         from .variables import has_fields
         boxes = []
 
         def ajoute(s, contexte) -> None:
-            b = shape_extent(s, contexte)
+            b = engraved_extent(s, contexte)
             if b:
                 r = s.recipe
                 m = wobble.reach(r.wobble_amp_mm, r.wobble_pitch_mm, r.wobble)

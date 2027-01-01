@@ -479,3 +479,11 @@ TauDrive lui-même ne change pas dans cette version.
 - Trois cents plaques se vérifient en 3,0 s au lieu de 4,7. Les essais qui ne
   pouvaient donner aucun conseil ne sont plus calculés (EX-329).
   **À vérifier** : rien ; les conseils et les durées affichées sont les mêmes.
+
+### v1.301.0 — un trait épaissi ne sort plus du champ sans alerte
+
+- L'alerte « hors champ » et l'export en morceaux tiennent compte de
+  l'épaisseur du trait. Avant, un trait épaissi au ras du champ en sortait sans
+  alerte, et l'export en morceaux pouvait perdre le bord du dessin (EX-330).
+  **À vérifier** : un travail à trait épaissi posé au ras du champ peut
+  maintenant déclencher l'alerte ; elle est juste.

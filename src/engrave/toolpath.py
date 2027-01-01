@@ -3619,6 +3619,47 @@ def shape_extent(shape: Shape, context: dict | None = None):
             local[2] + shape.x, local[3] + shape.y)
 
 
+def engraved_extent(shape: Shape, context: dict | None = None):
+    """`shape_extent`, **trait épaissi compris** ; sans l'oscillation, que
+    `Document.engraved_bounds` ajoute.
+
+    Un trait élargi sort du dessin d'une demi-épaisseur, et de bien plus à
+    la pointe d'un angle vif. L'aligner ou l'étirer ne regarde que le
+    dessin ; le champ et le découpage en morceaux, ce qui se grave.
+    """
+    boite = shape_extent(shape, context)
+    if boite is None or not shape.line_width_mm > 0:
+        return boite
+    key = geometry_key(shape, context)
+    if key is not None:
+        key = key + ('trait',)
+    local = _EXTENTS.get(key, _MISSING) if key is not None else _MISSING
+    if local is _MISSING:
+        boites = [(boite[0] - shape.x, boite[1] - shape.y,
+                   boite[2] - shape.x, boite[3] - shape.y)]
+        tours = len(pass_angles(shape.recipe))
+        if _oscille(shape.recipe):
+            # l'oscillation compte à part, et coûterait cher à calculer ici
+            sans = replace(shape, recipe=replace(shape.recipe,
+                                                 wobble_amp_mm=0.0))
+        else:
+            # le tracé même que l'affichage et l'export gardent en mémoire
+            sans = shape
+        for i in range(tours):
+            traits = _local_cached(sans, context, i)
+            if traits:
+                boites.append(G.bounds(traits))
+        local = (min(b[0] for b in boites), min(b[1] for b in boites),
+                 max(b[2] for b in boites), max(b[3] for b in boites))
+        if key is not None:
+            with _VERROU:
+                if key not in _EXTENTS:
+                    _EXTENTS[key] = local
+                    _EXTENT_ORDER.append(key)
+    return (local[0] + shape.x, local[1] + shape.y,
+            local[2] + shape.x, local[3] + shape.y)
+
+
 #: Ordres de parcours mémorisés — voir `_ordonne` —, au plus
 #: `_ORDRES_MAX` formes et `_ORDRES_MAX_RANGS` tracés en tout : 32 Mo.
 #: Assez pour mille plaques ; au-delà, les plus anciens s'en vont.
