@@ -25,6 +25,7 @@ prévenir serait exactement la perte qu'on cherche à éviter.
 from __future__ import annotations
 
 import datetime
+import io
 import json
 import pathlib
 import zipfile
@@ -36,6 +37,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox,
 
 from . import recipes, session
 from . import theme
+from .biblio import remplacer_octets
 
 #: Extension du fichier d'échange.
 SUFFIX = '.taudrive-reglages'
@@ -132,7 +134,10 @@ def export(path: str | pathlib.Path, *, with_drawings: bool = False,
     }
     try:
         cible.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(cible, 'w', zipfile.ZIP_DEFLATED) as z:
+        # monté en mémoire : une archive précédente reste intacte tant que
+        # la nouvelle n'est pas entière
+        tampon = io.BytesIO()
+        with zipfile.ZipFile(tampon, 'w', zipfile.ZIP_DEFLATED) as z:
             z.writestr(M_META, json.dumps(meta, indent=2,
                                           ensure_ascii=False))
             z.writestr(M_RECIPES, json.dumps(
@@ -149,6 +154,7 @@ def export(path: str | pathlib.Path, *, with_drawings: bool = False,
                 {'presets': codes}, indent=2, ensure_ascii=False))
             if with_drawings:
                 compte['dessins'] = _add_drawings(z)
+        remplacer_octets(cible, tampon.getvalue())
     except OSError as exc:
         raise SettingsError(f'écriture impossible : {exc}') from None
     compte['octets'] = cible.stat().st_size

@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFormLayout,
                                QWidget)
 
 from . import gabarits, montage, theme
+from .biblio import remplacer
 from .widgets import Combo
 
 
@@ -968,9 +969,8 @@ class MontageManager(QWidget):
         """Écrit les montages affichés. Rend leur nombre."""
         self._propres()
         liste = [gabarits.verifier(g) for g in self._liste]
-        pathlib.Path(chemin).write_text(
-            json.dumps({'montages': liste}, ensure_ascii=False, indent=2)
-            + '\n', encoding='utf-8')
+        remplacer(chemin, json.dumps({'montages': liste},
+                                     ensure_ascii=False, indent=2) + '\n')
         return len(liste)
 
     def _importer(self) -> None:

@@ -1372,6 +1372,45 @@ def autotest() -> int:
         check('numéros de série : un numéro déjà exporté est signalé (EX-348)',
               not _mal_ns, f'{_mal_ns}')
 
+        # exporter par-dessus un fichier : une panne laisse l'ancien intact
+        from engrave import biblio as _bib_ex, couples as _cpl_ex
+        from engrave import settingsio as _sio_ex
+        from engrave import vecexport as _vec_ex
+        _doc_ex, _mal_ex = Document(name='Panne'), []
+        _doc_ex.add(Rect(width=5, height=5))
+        _faire_ex = {k: (lambda p, k=k: _vec_ex.export(_doc_ex, p, kind=k))
+                     for k, *_ in _vec_ex.FORMATS}
+        _faire_ex['taureglages'] = _sio_ex.export
+        _faire_ex['fo.json'] = _cpl_ex.export_waveforms
+        _sync_ex = _bib_ex.os.fsync
+
+        def _panne_ex(_fd):
+            raise OSError(28, 'disque plein')
+        with tempfile.TemporaryDirectory() as _tmp_ex:
+            for _k_ex, _f_ex in _faire_ex.items():
+                _p_ex = pathlib.Path(_tmp_ex) / f'x.{_k_ex}'
+                _p_ex.write_bytes(b'ancien')
+                try:
+                    _bib_ex.os.fsync = _panne_ex
+                    _f_ex(_p_ex)
+                    _mal_ex.append(f'{_k_ex} : panne tue')
+                except Exception as _exc_ex:
+                    if 'disque plein' not in str(_exc_ex):
+                        _mal_ex.append(f'{_k_ex} : {_exc_ex}')
+                finally:
+                    _bib_ex.os.fsync = _sync_ex
+                if _p_ex.read_bytes() != b'ancien':
+                    _mal_ex.append(f'{_k_ex} : ancien perdu')
+                _f_ex(_p_ex)
+                if _p_ex.read_bytes() == b'ancien':
+                    _mal_ex.append(f'{_k_ex} : pas écrit')
+            if any(p.suffix == '.tmp'
+                   for p in pathlib.Path(_tmp_ex).iterdir()):
+                _mal_ex.append('brouillon laissé')
+        check('exporter par-dessus un fichier : une panne laisse l\'ancien '
+              'intact (EX-350)', not _mal_ex,
+              f'{_mal_ex or len(_faire_ex)} format(s)')
+
         # série coupée — arrêt ou panne : ses pièces entières sont notées
         from engrave import iso as _iso_sc
         _mal_sc, _doc_sc = [], Document(name='Coupée', copies=6,

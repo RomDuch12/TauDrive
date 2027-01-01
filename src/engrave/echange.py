@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLabel,
                                QListWidget, QListWidgetItem, QVBoxLayout)
 
 from . import theme
+from .biblio import remplacer
 
 #: Extensions. Un suffixe composé, pour que le sélecteur de fichiers ne
 #: propose pas n'importe quel `.json`.
@@ -76,8 +77,7 @@ def _ecrire(path, contenu: dict, suffixe: str) -> pathlib.Path:
         cible = cible.with_name(nom + suffixe)
     try:
         cible.parent.mkdir(parents=True, exist_ok=True)
-        cible.write_text(json.dumps(contenu, indent=2, ensure_ascii=False),
-                         encoding='utf-8')
+        remplacer(cible, json.dumps(contenu, indent=2, ensure_ascii=False))
     except OSError as exc:
         raise EchangeError(f'écriture impossible : {exc}') from None
     return cible

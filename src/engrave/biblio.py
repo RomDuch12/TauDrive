@@ -69,11 +69,18 @@ def lire(path: pathlib.Path, cle: str) -> list[dict] | None:
     return [e for e in brut if isinstance(e, dict)]
 
 
-def remplacer(path, texte: str) -> None:
+def remplacer(path, texte: str, encodage: str = 'utf-8',
+              erreurs: str = 'strict') -> None:
+    """`remplacer_octets` pour du texte, fins de ligne du système."""
+    remplacer_octets(path, texte.replace('\n', os.linesep)
+                     .encode(encodage, erreurs))
+
+
+def remplacer_octets(path, octets: bytes) -> None:
     """Écrit un fichier sans jamais laisser l'ancien à moitié écrasé.
 
     Écrire par-dessus vide d'abord le fichier : disque plein, partage qui
-    tombe, et il ne reste ni l'ancien ni le nouveau. Le texte est donc
+    tombe, et il ne reste ni l'ancien ni le nouveau. Le contenu est donc
     écrit à côté, en entier, puis prend la place. Lève `OSError` ;
     l'ancien est alors intact.
     """
@@ -82,8 +89,8 @@ def remplacer(path, texte: str) -> None:
         path = path.resolve()
     brouillon = path.with_name(path.name + '.tmp')
     try:
-        with open(brouillon, 'w', encoding='utf-8') as fichier:
-            fichier.write(texte)
+        with open(brouillon, 'wb') as fichier:
+            fichier.write(octets)
             fichier.flush()
             os.fsync(fichier.fileno())
     except OSError:
@@ -96,7 +103,7 @@ def remplacer(path, texte: str) -> None:
         # renommer : on écrit dedans, le brouillon servant de secours
         # tant que ce n'est pas fini
         try:
-            path.write_text(texte, encoding='utf-8')
+            path.write_bytes(octets)
         except PermissionError:
             _retire(brouillon)          # refusé d'emblée : rien n'a bougé
             raise

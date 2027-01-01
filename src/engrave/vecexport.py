@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox,
 from . import geometry as G
 from .model import Document
 from . import theme
+from .biblio import remplacer, remplacer_octets
 
 #: Formats offerts, avec leur libellé et leur filtre.
 FORMATS = (
@@ -194,11 +195,9 @@ def write_dxf(couches, path, *, closed_tolerance: float = 1e-6) -> int:
         cadre = io.StringIO()
         doc.write(cadre)
         debut, fin = cadre.getvalue().split(''.join(_ENTITES))
-        with open(path, 'w', encoding=doc.output_encoding,
-                  errors='dxfreplace') as f:
-            f.write(debut + _ENTITES[0])
-            f.writelines(corps)
-            f.write(_ENTITES[1] + fin)
+        remplacer(path, ''.join([debut, _ENTITES[0], *corps,
+                                 _ENTITES[1], fin]),
+                  doc.output_encoding, 'dxfreplace')
     except Exception as exc:
         raise ExportError(f'écriture DXF impossible : {exc}') from None
     return total
@@ -275,8 +274,7 @@ def write_eps(couches, path, *, title: str = 'TauDrive',
 
     out += ['showpage', '%%EOF', '']
     try:
-        pathlib.Path(path).write_text('\n'.join(out), encoding='ascii',
-                                      errors='replace')
+        remplacer(path, '\n'.join(out), 'ascii', 'replace')
     except OSError as exc:
         raise ExportError(f'écriture impossible : {exc}') from None
     return total
@@ -347,7 +345,7 @@ def write_svg(couches, path, *, title: str = 'TauDrive',
     out += ['</svg>', '']
     texte = chr(10).join(out)
     try:
-        pathlib.Path(path).write_text(texte, encoding='utf-8')
+        remplacer(path, texte)
     except OSError as exc:
         raise ExportError(f'écriture impossible : {exc}') from None
     return total
@@ -435,7 +433,7 @@ def write_pdf(couches, path, *, title: str = 'TauDrive',
     out += f'startxref\n{debut_xref}\n%%EOF\n'.encode('latin-1')
 
     try:
-        pathlib.Path(path).write_bytes(bytes(out))
+        remplacer_octets(path, bytes(out))
     except OSError as exc:
         raise ExportError(f'écriture impossible : {exc}') from None
     return total

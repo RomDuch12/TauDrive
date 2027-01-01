@@ -643,3 +643,10 @@ TauDrive lui-même ne change pas dans cette version.
 - *Exporter en morceaux* pose la question quand un numéro de série est déjà
   sorti (EX-349).
   **À vérifier** : après une série coupée, reprendre au « Premier n° » proposé.
+
+### v1.318.0 — un export coupé ne détruit plus le fichier qu'il remplace
+
+- Exporter un dessin (DXF, EPS, AI, SVG, PDF), une archive de réglages, des
+  process, des codes ou des montages par-dessus un fichier existant : si le
+  disque est plein ou le partage perdu, l'ancien fichier reste intact (EX-350).
+  **À vérifier** : rien de particulier ; les fichiers produits sont les mêmes.

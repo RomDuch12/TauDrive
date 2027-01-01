@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout,
                                QVBoxLayout)
 
 from . import session
+from .biblio import remplacer
 from .widgets import IntSpin
 from . import theme
 
@@ -282,9 +283,8 @@ def export_waveforms(path) -> pathlib.Path:
     """Écrit la table des formes d'onde en JSON. Rend le chemin."""
     cible = pathlib.Path(path)
     cible.parent.mkdir(parents=True, exist_ok=True)
-    cible.write_text(json.dumps(waveforms_dict(), indent=2,
-                                ensure_ascii=False) + '\n',
-                     encoding='utf-8')
+    remplacer(cible, json.dumps(waveforms_dict(), indent=2,
+                                ensure_ascii=False) + '\n')
     return cible
 
 
