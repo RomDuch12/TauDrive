@@ -8941,6 +8941,8 @@ def autotest() -> int:
         # plusieurs secondes, et autant de fils qu'on pressait de fois la
         # flèche du bas. L'esquisse doit être franchement plus rapide, et
         # donner la même emprise à un dixième de millimètre près.
+        # On compte le temps de calcul, pas celui de l'horloge : un poste
+        # qui se fige deux secondes pendant l'esquisse faussait la mesure.
         import time
 
         from engrave import dxfimport
@@ -8951,12 +8953,12 @@ def autotest() -> int:
                    and e.path.stat().st_size > 1_000_000]
         if _lourds:
             _cible = max(_lourds, key=lambda e: e.path.stat().st_size)
-            _t = time.time()
+            _t = time.process_time()
             _esq = _sk.dxf_outline(_cible.path)
-            _t_esq = time.time() - _t
-            _t = time.time()
+            _t_esq = time.process_time() - _t
+            _t = time.process_time()
             _exact, _rapport = dxfimport.read(_cible.path)
-            _t_exact = time.time() - _t
+            _t_exact = time.process_time() - _t
             _eb, _xb = _esq.bounds, _rapport.extent
             _ecart = max(abs((_eb[2] - _eb[0]) - (_xb[2] - _xb[0])),
                          abs((_eb[3] - _eb[1]) - (_xb[3] - _xb[1])))
@@ -9017,13 +9019,13 @@ def autotest() -> int:
                 _coupes.append(part)
                 return len(_coupes) < 6
 
-            _t = time.time()
+            _t = time.process_time()
             try:
                 drawings.load(_cible, recipe=PRESET_RECIPES[1],
                               progress=_couper)
                 _arret, _delai = 'lecture allée jusqu' + chr(39) + 'au bout', 0.0
             except dxfimport.Cancelled:
-                _arret, _delai = '', time.time() - _t
+                _arret, _delai = '', time.process_time() - _t
             check('Visualiser : « Annuler » coupe court, sans crier à l' + chr(39)
                   + 'erreur',
                   not _arret and 0 < _delai < _t_exact / 2,
