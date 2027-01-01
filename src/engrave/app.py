@@ -7415,6 +7415,18 @@ class MainWindow(QMainWindow):
         racine = self._machine_root(base)
         if racine is None:
             return None
+        signes = iso.signes_illisibles(racine)
+        if signes:
+            QMessageBox.warning(
+                self, 'Export',
+                f'La machine ne trouverait pas ce dossier :\n{racine}\n\n'
+                f'Son programme (CLJOB) s\'écrit sans accent ni signe '
+                f'particulier ({" ".join(signes)}) : il désignerait\n'
+                f'{iso.ascii_only(racine)}\n\n'
+                'Rien n\'est écrit. Renommez le dossier, ou choisissez-en un '
+                'autre. Si la machine le voit sous un autre nom : '
+                'Paramètres ▸ Chemin vu par la machine.')
+            return None
 
         # un dossier par travail : les fichiers d'un lot ne se mélangent pas
         # à ceux du précédent, et on sait toujours ce qu'on a envoyé

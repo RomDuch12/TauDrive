@@ -578,3 +578,11 @@ TauDrive lui-même ne change pas dans cette version.
   (EX-341).
 - La fenêtre prévient qu'un cadre rond ne peut pas s'étirer (EX-341).
   **À vérifier** : rien à refaire ; les dessins déjà enregistrés ne changent pas.
+
+### v1.311.0 — un dossier d'export accentué est refusé
+
+- Exporté dans un dossier accentué (« Série »), un job désignait « Serie », que
+  la machine ne trouvait pas. TauDrive s'arrête maintenant avant d'écrire, et dit
+  quoi faire (EX-342).
+  **À vérifier** : les jobs déjà exportés dans un dossier accentué ; renommer le
+  dossier sans accent, puis *Fichier ▸ Réparer un job déplacé…*.

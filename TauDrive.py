@@ -8822,6 +8822,33 @@ def autotest() -> int:
         check('job déplacé : réparé à l\'identique d\'un export sur place '
               '(EX-340)', len(_jobs_rj) == 2 and not _mal_rj, f'{_mal_rj}')
 
+        # un dossier accentué : le CLJOB désignerait un dossier inexistant
+        from PySide6.QtWidgets import (QDialogButtonBox as _QBB_ac,
+                                       QMessageBox as _QMB_ac)
+        from engrave import folders as _fo_ac
+        _dit_ac, _garde_ac = [], (_QMB_ac.warning,
+                                  window._machine_root,
+                                  window._confirm_export_dir)
+        try:
+            _QMB_ac.warning = staticmethod(
+                lambda *a, **k: _dit_ac.append(a[2]))
+            window._confirm_export_dir = lambda base: True
+            window._machine_root = lambda base, demander=True: 'D:\\Série'
+            _rendu_ac = window._export_destination()
+        finally:
+            _QMB_ac.warning = _garde_ac[0]
+            del window._machine_root, window._confirm_export_dir
+        _boite_ac = _fo_ac.MachinePathDialog(None, 'D:\\x', ['D:\\Série'])
+        _ok_ac = _boite_ac.boutons.button(_QBB_ac.Ok)
+        _etats_ac = [_ok_ac.isEnabled()]
+        _boite_ac.w_chemin.setCurrentText('D:\\Serie')
+        _etats_ac.append(_ok_ac.isEnabled())
+        check('export : un dossier accentué, que la machine ne trouverait pas, '
+              'est refusé (EX-342)',
+              _rendu_ac is None and len(_dit_ac) == 1
+              and 'D:\\Serie' in _dit_ac[0] and _etats_ac == [False, True],
+              f'{_etats_ac}')
+
         # une bibliothèque qu'on n'a pas su lire n'est jamais écrasée
         from engrave import biblio as _bib
         from engrave import codepresets as _cp_bib

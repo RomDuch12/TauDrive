@@ -248,6 +248,16 @@ def machine_path_valid(path: str) -> bool:
             and not any(c in s for s in segments for c in '<>:"|?*'))
 
 
+def signes_illisibles(path: str) -> str:
+    """Les signes d'un chemin machine que le CLJOB ne sait pas porter :
+    accents, signes typographiques. '' s'il n'y en a pas.
+
+    Ils y seraient translittérés — `Série` en `Serie` —, et le chemin
+    désignerait un dossier qui n'existe pas.
+    """
+    return ''.join(dict.fromkeys(c for c in path if not c.isascii()))
+
+
 def job_folder_name(document: Document,
                     when: dt.datetime | None = None,
                     template: str = '') -> str:

@@ -322,13 +322,18 @@ class MachinePathDialog(QDialog):
 
     def _dire(self, *_) -> None:
         chemin = self.chemin()
-        bon = self._iso.machine_path_valid(chemin)
+        signes = self._iso.signes_illisibles(chemin)
+        bon = self._iso.machine_path_valid(chemin) and not signes
         self.boutons.button(QDialogButtonBox.Ok).setEnabled(
             bon or (self._edition and not chemin))
         if not chemin:
             self.w_note.setText(
                 'Le chemin retenu sera oublié.' if self._edition else
                 'Un chemin complet : C:\\… ou \\\\poste\\partage\\…')
+        elif signes:
+            self.w_note.setText(
+                f'Sans accent ni signe particulier ({" ".join(signes)}) : le '
+                'programme de la machine ne les porte pas.')
         elif not bon:
             self.w_note.setText(
                 'Un chemin complet, vu depuis la machine : C:\\… ou '
