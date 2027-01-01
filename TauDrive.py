@@ -365,6 +365,12 @@ def autotest() -> int:
     from engrave import session as _ses_bac
     _bac_session = pathlib.Path(tempfile.mkdtemp(prefix='taudrive-bac-'))
     _ses_bac.isolate(_bac_session)
+    # La bibliothèque et les montages aussi : gardés d'un passage à l'autre,
+    # ceux d'un autotest interrompu faisaient échouer tous les suivants.
+    from engrave import recipes as _rec_bac
+    _poste_bac = _bac_session / 'poste'
+    _poste_bac.mkdir()
+    _rec_bac.library_dir = lambda: _poste_bac
 
     # **Un magasin d'outils d'essai.** Le cœur libre n'en livre aucun :
     # celui de l'atelier vient de son plugin. L'autotest pose le sien, comme
@@ -5803,7 +5809,9 @@ def autotest() -> int:
         # un caractère écrit par son code (EX-283)
         _doc_uc = _ez_txt.new('R2010')
         _doc_uc.header['$INSUNITS'] = 4
-        for _cal_uc, _mot_uc in (('code', '90\\U+00B0'), ('direct', '90°')):
+        for _cal_uc, _mot_uc in (('code', 'é90\\U+00B0\\U+00e9'),
+                                 ('direct', 'é90°é'),
+                                 ('\\U+65e5', '1')):
             _doc_uc.modelspace().add_text(
                 _mot_uc, dxfattribs={'height': 5.0, 'layer': _cal_uc})
             _doc_uc.modelspace().add_mtext(
@@ -5812,8 +5820,8 @@ def autotest() -> int:
         _f_uc = _bac / 'texte_code.dxf'
         _doc_uc.saveas(str(_f_uc))
         _lus_uc, _ = _dxi.read(str(_f_uc))
-        check('DXF : 90\\U+00B0 se lit 90°',
-              bool(_lus_uc.get('code'))
+        check('DXF : 90\\U+00B0 se lit 90°, majuscules ou minuscules (EX-321)',
+              bool(_lus_uc.get('code')) and '日' in _lus_uc
               and _lus_uc['code'] == _lus_uc['direct'],
               f'{len(_lus_uc.get("code", []))} contours')
 

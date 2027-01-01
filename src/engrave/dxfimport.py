@@ -373,13 +373,14 @@ def _dxf_font_name(doc, style_name: str) -> str:
 
 
 #: caractère écrit par son code : `90\\U+00B0` pour « 90° »
-_RE_UNICODE = re.compile(r'\\U\+([0-9A-F]{4})')
+_RE_UNICODE = re.compile(r'\\U\+([0-9A-Fa-f]{4})')
 
 
 def _unicode(texte: str) -> str:
     """Remplace les `\\U+XXXX` par leur caractère. ezdxf ne le fait que
     pour les vieux formats ; dans un DXF récent, la cote d'un angle se
-    gravait « 90\\U+00B0 »."""
+    gravait « 90\\U+00B0 ». Il l'écrit en minuscules, et ne le relit alors
+    jamais."""
     def lettre(m):
         code = int(m.group(1), 16)
         return m.group(0) if 0xD800 <= code < 0xE000 else chr(code)
@@ -1046,7 +1047,7 @@ def read(path: str | pathlib.Path, *, tolerance_mm: float = 0.02,
             if not polylines:
                 report.skipped_text += 1
                 continue
-            layer = getattr(entity.dxf, 'layer', '0') or '0'
+            layer = _unicode(calque_ent)
             scaled = [[(x * scale, y * scale) for x, y in poly]
                       for poly in polylines]
             layers.setdefault(layer, []).extend(scaled)
@@ -1067,7 +1068,7 @@ def read(path: str | pathlib.Path, *, tolerance_mm: float = 0.02,
         if not polylines:
             report.skipped_empty[kind] = report.skipped_empty.get(kind, 0) + 1
             continue
-        layer = getattr(entity.dxf, 'layer', '0') or '0'
+        layer = _unicode(calque_ent)
         scaled = [[(x * scale, y * scale) for x, y in poly]
                   for poly in polylines]
         layers.setdefault(layer, []).extend(scaled)
@@ -1081,7 +1082,7 @@ def read(path: str | pathlib.Path, *, tolerance_mm: float = 0.02,
                        'aucune géométrie exploitable dans ce fichier')
 
     for nom, combien in sorted(sautes.items()):
-        report.notes.append(f'calque « {nom} » {caches[nom]} : '
+        report.notes.append(f'calque « {_unicode(nom)} » {caches[nom]} : '
                             f'{combien} entité(s) non importée(s)')
     avance(0.95, 'mesure de l\'emprise…')
     report.layers = {name: len(polys) for name, polys in layers.items()}

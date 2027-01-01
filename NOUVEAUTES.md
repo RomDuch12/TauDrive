@@ -401,3 +401,11 @@ TauDrive lui-même ne change pas dans cette version.
 - La pointe s'avance aussi loin qu'avant ; très aiguë, elle finit d'équerre.
   **À vérifier** : un travail enregistré qui épaissit des angles aigus se grave
   un peu autrement. Comparez l'aperçu avant de relancer une série.
+
+### v1.292.0 — les caractères DXF écrits en code, majuscules ou minuscules
+
+- Un caractère spécial écrit `\U+00e9` dans un DXF, en minuscules, se gravait
+  en toutes lettres ; il se lit maintenant comme `\U+00E9`. Les noms de calque
+  aussi (EX-321).
+- TauConvert suit.
+  **À vérifier** : rien de particulier ; les autres DXF se lisent comme avant.

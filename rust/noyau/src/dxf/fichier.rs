@@ -76,7 +76,7 @@ pub fn unicode(s: &str) -> String {
         out.push_str(&reste[..i]);
         let c = reste
             .get(i + 3..i + 7)
-            .filter(|h| h.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b)))
+            .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
             .and_then(|h| u32::from_str_radix(h, 16).ok())
             .and_then(char::from_u32);
         match c {
@@ -362,6 +362,11 @@ impl<'a> Dessin<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caractere_par_son_code() {
+        assert_eq!(unicode(r"\U+65e5\U+672C \U+00g9 \U+d800"), r"日本 \U+00g9 \U+d800");
+    }
 
     #[test]
     fn fichier_coupe_refuse() {

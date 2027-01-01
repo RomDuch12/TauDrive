@@ -80,10 +80,8 @@ def set_library(presets: list[dict]) -> None:
 
 
 def library_path() -> pathlib.Path:
-    from PySide6.QtCore import QStandardPaths
-    base = QStandardPaths.writableLocation(
-        QStandardPaths.AppConfigLocation) or str(pathlib.Path.home())
-    return pathlib.Path(base) / 'codes.json'
+    from .recipes import library_dir
+    return library_dir() / 'codes.json'
 
 
 def load() -> list[dict]:
