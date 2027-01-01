@@ -6895,6 +6895,19 @@ def autotest() -> int:
               and abs(_doc_s.engraved_bounds(toutes=True)[2]
                       - max(_droites_s)) < 1e-9,
               'bord droit : ' + ' · '.join(f'{_v:.1f}' for _v in _droites_s))
+        # coupon : aucune etiquette ne ment
+        from engrave import coupon as _cp_e
+        _h_e = [s for s in _cp_e.build(
+            _r_mx, x_field='hatch_mm', x_from=0.02, x_to=0.1, x_count=4,
+            y_field='', hatched=False) if not isinstance(s, Text)]
+        _prof_e = {n: _cp_e.confondues(_cp_e.build(
+            _repl_w(_r_mx, passes=n), x_field='depth_total_mm', x_from=0.02,
+            x_to=0.2, x_count=4, y_field='')) for n in (1, 2)}
+        check('coupon : des cases pareilles sous deux etiquettes sont dites '
+              '(EX-326)',
+              len({s.recipe.hatch_mm for s in _h_e}) == 4
+              and _cp_e.confondues(_h_e) == 0 and _prof_e == {1: 3, 2: 0},
+              f'hachure variee sans remplissage · profondeur : {_prof_e}')
         _dir_mx = _pl_mx.Path(_tf_mx.mkdtemp(prefix='taudrive-mx-'))
         _ecrits = _iso_mx.export_morceaux(
             _doc_mx, _dir_mx, _plan_mx, marge_mm=2.0, marques=True,

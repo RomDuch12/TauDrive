@@ -299,12 +299,34 @@ def _apply(recipe: Recipe, variante: dict, hatched: bool) -> Recipe:
     if hatched:
         if recipe.hatch_mm <= 0 and 'hatch_mm' not in values:
             values['hatch_mm'] = HATCH_DEFAULT_MM
-    else:
+    elif 'hatch_mm' not in values:
+        # un axe l'emporte : décoché, l'essai de hachure gravait le même
+        # contour sous chaque étiquette
         values['hatch_mm'] = 0.0
     detail = ' · '.join(f'{axis_label(k)} {_format(v, k)}{axis_unit(k)}'
                         for k, v in variante.items())
     values['name'] = f'{recipe.name} — {detail}' if detail else recipe.name
     return dataclasses.replace(recipe, **values)
+
+
+def confondues(shapes: list[Shape]) -> int:
+    """Combien de cases répètent une autre **sous une autre étiquette**.
+
+    Une profondeur totale se répartit entre les passes : à une seule passe,
+    elle n'a aucun effet, et toutes les cases de l'axe sortent pareilles.
+    """
+    vues: dict[Recipe, str] = {}
+    n = 0
+    for s in shapes:
+        if isinstance(s, Text):
+            continue
+        r = s.recipe
+        cle = dataclasses.replace(
+            r, name='', depth_mode='step', depth_total_mm=0.0,
+            depth_step_mm=r.depth_step() if r.passes > 1 else 0.0)
+        if vues.setdefault(cle, s.name) != s.name:
+            n += 1
+    return n
 
 
 #: Pas de hachure posé quand on veut du plein et que la recette n'en a
@@ -710,6 +732,14 @@ class CouponDialog(QDialog):
                 f'<br><b>Plus grand que le champ {FIELD_W_MM:.0f} × '
                 f'{FIELD_H_MM:.0f} mm</b> — réduisez la case, l\'écart ou '
                 f'le nombre de valeurs.')
+        pareilles = confondues(shapes)
+        if pareilles:
+            etat += (f'<br>{theme.span("alarm")}<b>{pareilles} case(s) '
+                     'graveraient la même chose qu\'une autre</b>, sous une '
+                     'étiquette différente.</span>')
+            if 'depth_total_mm' in self.axes():
+                etat += (' À une seule passe, la profondeur est sans effet : '
+                         'demandez-en au moins deux.')
         self.w_note.setText(
             f'{cases} case(s) · emprise {w:.1f} × {h:.1f} mm{etat}')
 

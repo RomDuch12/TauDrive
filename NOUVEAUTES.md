@@ -447,3 +447,13 @@ TauDrive lui-même ne change pas dans cette version.
   champ, c'est la vérification avant export qui fait foi.
   **À vérifier** : une série déjà gravée, avec un numéro long près du bord,
   peut maintenant être signalée « hors champ ».
+
+### v1.297.0 — un coupon dont les étiquettes disent vrai
+
+- Essai de *hachure* avec « Remplir les cases » décoché : toutes les cases
+  sortaient en simple contour. Chacune porte maintenant sa hachure (EX-326).
+- Essai de *profondeur* à une seule passe : la profondeur n'y a aucun effet, et
+  toutes les cases sortaient pareilles. Le dialogue le dit, et demande au moins
+  deux passes.
+  **À vérifier** : un ancien coupon de profondeur fait à une seule passe ne
+  prouve rien ; à refaire avec deux passes ou plus.
