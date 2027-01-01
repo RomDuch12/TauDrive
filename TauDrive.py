@@ -8750,6 +8750,30 @@ def autotest() -> int:
               and _lot.common_recipe(formes_lot) is not None,
               f'mêlée → {PRESET_RECIPES[2].name}')
 
+        # retoucher un champ n'en ramène pas un autre à ses bornes
+        from engrave.app import Inspector as _Insp_hb
+        _mal_hb = []
+        for _fab_hb, _ch_hb, _v_hb in (
+                (Text, 'size_mm', 0.3), (Rect, 'width', 700.0),
+                (Rect, 'width', 0.05), (Rect, 'x', -640.0),
+                (Rect, 'rotation_deg', 400.0), (Code, 'module_mm', 0.015),
+                (Rect, 'line_width_mm', 25.0)):
+            _s_hb = _fab_hb()
+            setattr(_s_hb, _ch_hb, _v_hb)
+            _i_hb = _Insp_hb()
+            _i_hb.set_shape(_s_hb)
+            _i_hb.w_y.setValue(_s_hb.y + 1.0)
+            if getattr(_s_hb, _ch_hb) != _v_hb:
+                _mal_hb.append((_ch_hb, getattr(_s_hb, _ch_hb)))
+            _s_hb.x = 812.5                     # déplacée à la souris
+            _i_hb.follow_move()
+            _i_hb.w_y.setValue(_s_hb.y + 1.0)
+            if _s_hb.x != 812.5:
+                _mal_hb.append(('souris', _s_hb.x))
+            _i_hb.deleteLater()
+        check('propriétés : une valeur hors bornes survit aux retouches '
+              '(EX-338)', not _mal_hb, f'{_mal_hb}')
+
         # un champ mêlé, « — », n'a pas de cran suivant : la flèche
         # imposait sa valeur cachée, -20,95 mm de décalage, à tout le lot
         import dataclasses as _dc_lm

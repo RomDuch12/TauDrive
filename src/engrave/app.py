@@ -1619,6 +1619,22 @@ class RecipeEditor(QWidget):
         self._dire_couple(s.recipe)
 
 
+#: Au-delà, une valeur vient d'un fichier abîmé : elle est ramenée.
+VALEUR_MAX = 100_000
+
+
+def _bornes_tenant(valeur, lo, hi):
+    """Les bornes d'un champ, élargies à la valeur que porte la forme.
+
+    Un texte de 0,3 mm posé par une petite plaque passait à 0,5 — le
+    minimum du champ — dès qu'on le déplaçait d'un cran ; une pièce à
+    700 mm, d'un dessin gravé en morceaux, revenait à 500.
+    """
+    if not abs(valeur) <= VALEUR_MAX:
+        return lo, hi
+    return min(lo, valeur), max(hi, valeur)
+
+
 class Inspector(QWidget):
     """Édition de la forme sélectionnée et de sa process."""
 
@@ -1641,11 +1657,15 @@ class Inspector(QWidget):
         self._body: QWidget | None = None
 
     def _spin(self, value, lo, hi, step=1.0, decimals=3, suffix='') -> Spin:
+        # le formulaire se relit en entier à la moindre retouche : une
+        # valeur hors bornes, ramenée à la borne, changeait alors la forme
+        lo, hi = _bornes_tenant(value, lo, hi)
         w = Spin(value, lo, hi, step=step, decimals=decimals, suffix=suffix)
         w.valueChanged.connect(self._emit)
         return w
 
     def _int(self, value, lo, hi, suffix='') -> IntSpin:
+        lo, hi = _bornes_tenant(value, lo, hi)
         w = IntSpin(value, lo, hi, suffix=suffix)
         w.valueChanged.connect(self._emit)
         return w
@@ -1701,6 +1721,8 @@ class Inspector(QWidget):
             for widget, valeur in ((self.w_x, s.x), (self.w_y, s.y),
                                    (self.w_rot, s.rotation_deg)):
                 if abs(widget.value() - valeur) > 1e-9:
+                    widget.setRange(*_bornes_tenant(
+                        valeur, widget.minimum(), widget.maximum()))
                     widget.setValue(valeur)
         finally:
             self._guard = False

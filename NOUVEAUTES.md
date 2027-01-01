@@ -539,3 +539,11 @@ TauDrive lui-même ne change pas dans cette version.
   le retrait, le remplissage, l'enchaînement et l'oscillation (EX-337).
   **À vérifier** : un coupon dont les cases ne diffèrent que par l'angle de
   hachure ou l'oscillation, s'il a été réglé d'un bloc avant cette version.
+
+### v1.307.0 — retoucher un champ n'en change plus un autre
+
+- Dans les propriétés d'une forme, régler un champ ramenait les autres à leurs
+  bornes : un texte de 0,3 mm passait à 0,5 mm quand on changeait sa position,
+  une pièce à 700 mm du centre revenait à 500 (EX-338).
+  **À vérifier** : les très petits textes, sous 0,5 mm, retouchés dans ce
+  panneau avant cette version ; leur taille a pu passer à 0,5 mm.
