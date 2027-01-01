@@ -515,3 +515,14 @@ TauDrive lui-même ne change pas dans cette version.
   pour 19 mm sur une plaque codée, à chaque changement de largeur. C'est
   maintenant immédiat (EX-334).
   **À vérifier** : rien ; le contour obtenu a la même forme.
+
+### v1.305.0 — une épaisseur de trait sans effet se dit
+
+- Une épaisseur de trait plus fine que deux pas n'élargit rien : le trait se
+  gravait simple, sans un mot. La vérification avant export prévient, et la
+  fenêtre Traitement annonce l'épaisseur réellement gravée (EX-335).
+- Le bouton « Épaisseur = 2 × offset » accorde maintenant le pas à l'offset, et
+  le modèle « Relief compensé 0,015 » élargit enfin son trait.
+  **À vérifier** : les documents existants se gravent à l'identique. Un nouveau
+  traitement avec ce modèle grave un trait plus large, à valider sur chute. Un
+  modèle déjà rangé sur le poste garde son ancien pas.

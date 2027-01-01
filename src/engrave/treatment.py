@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout,
 from . import geometry as G
 from . import session
 from .model import Shape, Treatment
-from .toolpath import shape_extent
+from .toolpath import shape_extent, thicken_too_large, thickened
 from .widgets import Combo, Spin, fit_to_screen
 from . import theme
 
@@ -50,7 +50,7 @@ STORE = 'treatments/library'
 #: la matière et du faisceau, et se règlent sur chute.
 FACTORY: tuple[Treatment, ...] = (
     Treatment('Relief simple', 'rect', 1.0, 0.0, 0.0, 0.05),
-    Treatment('Relief compensé 0,015', 'rect', 1.0, 0.015, 0.03, 0.05),
+    Treatment('Relief compensé 0,015', 'rect', 1.0, 0.015, 0.03, 0.015),
     Treatment('Relief épais 0,1', 'rect', 1.5, 0.1, 0.2, 0.05),
     Treatment('Médaillon rond', 'circle', 2.0, 0.015, 0.0, 0.05),
 )
@@ -158,8 +158,8 @@ class TreatmentDialog(QDialog):
                  else f'{len(shapes)} formes')
         dehors.addWidget(QLabel(
             f'<b>{titre}</b><br>'
-            'L\'original est écarté et masqué ; les réglages ci-dessous '
-            'sont appliqués<br>à une copie restée en place.'))
+            'L\'original reste à sa place, masqué ; les réglages ci-dessous '
+            'sont appliqués<br>à une copie posée au même endroit.'))
 
         # Les modèles : un traitement au point se réemploie, il ne se
         # ressaisit pas. Ils vivent sur le poste, pas dans le document.
@@ -299,6 +299,12 @@ class TreatmentDialog(QDialog):
                 'Réglez d\'abord un offset : sans lui, il n\'y a pas de '
                 'bande à couvrir.')
             return
+        # un pas plus grand que l'offset ne poserait aucun passage : il est
+        # ramené au plus grand nombre de microns qui le divise juste
+        microns = round(offset * 1000)
+        pas = next((p for p in range(round(self.w_step.value() * 1000), 4, -1)
+                    if microns % p == 0), microns)
+        self.w_step.setValue(pas / 1000)
         self.w_width.setValue(round(offset * 2, 4))
 
     def values(self) -> dict:
@@ -321,7 +327,16 @@ class TreatmentDialog(QDialog):
             sens = 'épaissi' if v['offset_mm'] > 0 else 'aminci'
             morceaux.append(f'relief {sens} de {abs(v["offset_mm"]):g} mm')
         if v['line_width_mm']:
-            passages = max(1, int(v['line_width_mm'] / v['line_step_mm'] / 2))
-            morceaux.append(f'trait de {v["line_width_mm"]:g} mm '
-                            f'({passages} passage(s) de chaque côté)')
+            voulue, pas = v['line_width_mm'], v['line_step_mm']
+            passages, vraie = thickened(voulue, pas)
+            if thicken_too_large(voulue, pas):
+                morceaux.append('épaisseur sans effet : trop de passages, '
+                                'agrandissez le pas')
+            elif not passages:
+                morceaux.append(f'épaisseur sans effet : il faut au moins '
+                                f'deux pas, soit {2 * pas:g} mm — réduisez '
+                                f'le pas')
+            else:
+                morceaux.append(f'trait de {round(vraie, 4):g} mm '
+                                f'({passages} passage(s) de chaque côté)')
         self.w_note.setText(' · '.join(morceaux))

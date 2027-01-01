@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QLabel,
 from . import session
 from .model import Document, process_hors_limites
 from .toolpath import (MAX_PASSAGES, MAX_RANGEES, build_passes,
-                       total_duration_s, total_length_mm, total_travel_mm,
+                       thin_shapes, total_duration_s, total_length_mm, total_travel_mm,
                        unfilled_shapes, unthickened_shapes)
 
 #: Niveaux d'alerte, du plus grave au plus anodin.
@@ -460,6 +460,13 @@ def _notes(document: Document, report: Report, passes: list) -> None:
              f'pas : plus de {passages} passages. Leur tracé est gravé '
              f'sans épaississement. Épaisseur ou pas à revoir — le '
              f'remplissage creuse une bande large bien plus vite.'))
+    trop_fins = thin_shapes(document)
+    if trop_fins:
+        add((ATTENTION,
+             f'{len(trop_fins)} forme(s) dont l\'épaisseur de trait est '
+             f'sans effet : plus fine que deux pas entre passages — un '
+             f'seul d\'un côté du contour —, elle n\'en pose aucun. Le trait '
+             f'est gravé simple. Réduire le pas.'))
     if report.hidden:
         add((ATTENTION,
              f'{report.hidden} forme(s) masquée(s) — elles ne seront pas '

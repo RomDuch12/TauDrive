@@ -1368,6 +1368,47 @@ def autotest() -> int:
         check('traitement : la copie reçoit cadre, marge et offset',
               copie.frame == 'rect' and copie.frame_margin_mm > 0,
               f'cadre {copie.frame}, marge {copie.frame_margin_mm:g} mm')
+        # l'épaisseur annoncée est celle qui se grave, et le bouton
+        # « 2 × offset » en pose toujours une
+        from engrave import model as _m_et, preflight as _pf_et
+        from engrave import toolpath as _tp_et, treatment as _tr_et
+
+        def _grave_et(largeur, pas):
+            _s_et = _m_et.Path(polylines=[[(0.0, 0.0), (10.0, 0.0)]])
+            _s_et.line_width_mm, _s_et.line_step_mm = largeur, pas
+            _t_et = _tp_et.shape_polylines(_s_et)
+            _y_et = [y for p in _t_et for _, y in p]
+            return _s_et, (len(_t_et) - 1) // 2, max(_y_et) - min(_y_et)
+
+        _faux_et = []
+        for _i_et in range(1, 61):
+            for _p_et in (0.01, 0.02, 0.03, 0.05, 0.1):
+                _w_et = round(_i_et / 100, 2)
+                _, _n_et, _l_et = _grave_et(_w_et, _p_et)
+                _d_et = _tp_et.thickened(_w_et, _p_et)
+                if _d_et[0] != _n_et or abs(_d_et[1] - _l_et) > 1e-9:
+                    _faux_et.append((_w_et, _p_et, _d_et, _n_et, _l_et))
+        _dlg_et = TreatmentDialog(window, [copie])
+        for _o_et in range(5, 200, 3):
+            _dlg_et.w_step.setValue(0.05)
+            _dlg_et.w_offset.setValue(_o_et / 1000)
+            _dlg_et._double()
+            _v_et = _dlg_et.values()
+            _l_et = _grave_et(_v_et['line_width_mm'], _v_et['line_step_mm'])[2]
+            if abs(_l_et - _o_et / 500) > 1e-9:
+                _faux_et.append((_o_et, _v_et, _l_et))
+        _dlg_et.w_width.setValue(0.03)
+        _dlg_et.w_step.setValue(0.05)
+        _doc_et = _m_et.Document(name='et')
+        _doc_et.add(_grave_et(0.03, 0.05)[0])
+        check('épaisseur : annoncée telle que gravée, jamais muette (EX-335)',
+              not _faux_et and 'sans effet' in _dlg_et.w_note.text()
+              and any('sans effet' in t
+                      for _, t in _pf_et.inspect(_doc_et).notes)
+              and all(m.line_width_mm <= 0 or _tp_et.thickened(
+                  m.line_width_mm, m.line_step_mm)[0]
+                  for m in _tr_et.FACTORY),
+              f'300 réglages, 65 offsets ; {_faux_et[:2]}')
         essai_t = TreatmentDialog(window, [copie])
         essai_t.w_offset.setValue(0.15)
         essai_t.w_double.click()

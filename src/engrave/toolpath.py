@@ -1394,6 +1394,31 @@ def thicken_too_large(width: float, step: float) -> bool:
     return width > 0 and step > 0 and width / step > MAX_PASSAGES
 
 
+def thickened(width: float, step: float,
+              side: str = 'both') -> tuple[int, float]:
+    """Ce qu'un trait épaissi sera vraiment : (passages par côté, largeur).
+
+    L'épaisseur se fait par passages entiers, à `step` l'un de l'autre :
+    0,12 mm au pas de 0,05 en grave 0,1, et 0,03 rien du tout.
+    """
+    if width <= 0 or step <= 0 or thicken_too_large(width, step):
+        return 0, 0.0
+    un_cote = side in ('inside', 'outside')
+    n = int(width / step / (1 if un_cote else 2) + 1e-9)
+    return n, n * step * (1 if un_cote else 2)
+
+
+def thin_shapes(document: Document) -> list[Shape]:
+    """Formes dont l'épaisseur demandée, plus fine que les passages, est
+    sans effet."""
+    return [s for s in document.shapes
+            if s.visible and s.line_width_mm > 0
+            and not thicken_too_large(s.line_width_mm, line_step(s))
+            and not thickened(s.line_width_mm, line_step(s),
+                              'both' if isinstance(s, Code) else
+                              getattr(s, 'line_side', 'both'))[0]]
+
+
 def line_step(shape: Shape) -> float:
     """L'écart entre deux passages d'épaississement : celui du trait, à
     défaut le pas de hachurage de la recette, à défaut 0,05 mm."""
