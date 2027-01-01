@@ -1065,29 +1065,72 @@ class Document:
         return (min(b[0] for b in boxes), min(b[1] for b in boxes),
                 max(b[2] for b in boxes), max(b[3] for b in boxes))
 
-    def engraved_bounds(self) -> tuple[float, float, float, float] | None:
-        """L'emprise de ce qui se grave : `bounds`, oscillation comprise."""
+    def _pieces_types(self) -> list[int]:
+        """Les pièces d'une série où un numéro change de longueur, la
+        première et la dernière."""
+        n = max(1, int(self.copies))
+        vues: dict[tuple, int] = {}
+        for i in range(n):
+            vues.setdefault((len(str(self.serial_for(i))), len(str(i + 1))),
+                            i)
+        return sorted({*vues.values(), n - 1})
+
+    def engraved_bounds(self, *, toutes: bool = False, now=None,
+                        avance=None
+                        ) -> tuple[float, float, float, float] | None:
+        """L'emprise de ce qui se grave, **toutes pièces confondues** :
+        `bounds`, oscillation et champs variables compris.
+
+        `toutes` : relit chaque pièce de la série, avant un export. Sans
+        lui — la barre d'état, à chaque clic — seules celles où un numéro
+        s'allonge, la première et la dernière.
+        `avance(index, total)` : appelé avant chaque pièce.
+        """
         from . import wobble
         from .toolpath import shape_extent
+        from .variables import has_fields
         boxes = []
-        for s in self.shapes:
-            b = shape_extent(s) if s.visible else None
+
+        def ajoute(s, contexte) -> None:
+            b = shape_extent(s, contexte)
             if b:
                 r = s.recipe
                 m = wobble.reach(r.wobble_amp_mm, r.wobble_pitch_mm, r.wobble)
                 boxes.append((b[0] - m, b[1] - m, b[2] + m, b[3] + m))
+
+        variables = []
+        for s in self.shapes:
+            if not s.visible:
+                continue
+            texte = getattr(s, 'text' if isinstance(s, Text) else 'data', '')
+            if isinstance(texte, str) and has_fields(texte):
+                variables.append(s)
+            else:
+                ajoute(s, None)
+        if variables:
+            import datetime
+            from .iso import contexte_piece
+            now = now or datetime.datetime.now()
+            n = max(1, int(self.copies))
+            for i in range(n) if toutes else self._pieces_types():
+                if avance is not None:
+                    avance(i, n)
+                contexte = contexte_piece(self, i, now)
+                for s in variables:
+                    ajoute(s, contexte)
         if not boxes:
             return None
         return (min(b[0] for b in boxes), min(b[1] for b in boxes),
                 max(b[2] for b in boxes), max(b[3] for b in boxes))
 
-    def out_of_field(self, tolerance_mm: float = 1e-6) -> bool:
+    def out_of_field(self, tolerance_mm: float = 1e-6, **options) -> bool:
         """Vrai si une trajectoire sort du champ de marquage.
 
         La tolérance évite qu'une pièce ajustée exactement au champ soit
-        signalée à cause d'un arrondi flottant.
+        signalée à cause d'un arrondi flottant. `options` : celles de
+        `engraved_bounds`.
         """
-        b = self.engraved_bounds()
+        b = self.engraved_bounds(**options)
         if b is None:
             return False
         x1, y1, x2, y2 = b

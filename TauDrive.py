@@ -6881,6 +6881,20 @@ def autotest() -> int:
                 _faux_w.append(_sorte_w)
         check('champ : une oscillation qui en sort est signalee, et decoupee '
               '(EX-324)', not _faux_w, f'trois oscillations · {_faux_w}')
+        # la premiere piece d'une serie tient, la troisieme non
+        from engrave.iso import contexte_piece as _ctx_s
+        from engrave.toolpath import shape_extent as _ext_s
+        _txt_s = Text(text='{n}')
+        _doc_s = Document(name='lot', shapes=[_txt_s], copies=4,
+                          serial_start=8)
+        _txt_s.x = 54.9 - _ext_s(_txt_s, _ctx_s(_doc_s, 0))[2]
+        _droites_s = [_ext_s(_txt_s, _ctx_s(_doc_s, _i))[2] for _i in range(4)]
+        check('champ : une piece d une serie qui en sort est signalee (EX-325)',
+              _droites_s[0] < 55.0 < max(_droites_s)
+              and _doc_s.out_of_field() and _doc_s.out_of_field(toutes=True)
+              and abs(_doc_s.engraved_bounds(toutes=True)[2]
+                      - max(_droites_s)) < 1e-9,
+              'bord droit : ' + ' · '.join(f'{_v:.1f}' for _v in _droites_s))
         _dir_mx = _pl_mx.Path(_tf_mx.mkdtemp(prefix='taudrive-mx-'))
         _ecrits = _iso_mx.export_morceaux(
             _doc_mx, _dir_mx, _plan_mx, marge_mm=2.0, marques=True,

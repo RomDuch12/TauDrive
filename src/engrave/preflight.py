@@ -136,7 +136,9 @@ def inspect(document: Document, *, destination: str = '',
     report.length_mm = total_length_mm(passes)
     report.travel_mm = total_travel_mm(passes)
     report.duration_s = total_duration_s(passes, memo=memo)
-    report.out_of_field = document.out_of_field()
+    report.out_of_field = document.out_of_field(
+        toutes=True, now=now,
+        avance=lambda i, n: _avance(progress, 0.0, i, n))
 
     vues: dict[str, tuple[int, str, int]] = {}
     for p in passes:

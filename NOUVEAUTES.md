@@ -436,3 +436,14 @@ TauDrive lui-même ne change pas dans cette version.
   **À vérifier** : un travail oscillé posé au ras du champ peut désormais être
   signalé. L'alerte est prudente : elle peut venir quelques dixièmes de
   millimètre avant le bord. Le reculer un peu suffit.
+
+### v1.296.0 — « hors champ » regarde toutes les pièces d'une série
+
+- Un texte à champ variable (`{n}`, `{i}/{total}`, `{job}`…) se mesurait
+  toujours avec le numéro 1. Un numéro plus long pouvait sortir du champ sans
+  avertissement, et l'export en morceaux perdait ce bord. Chaque pièce est
+  maintenant mesurée avant l'export (EX-325).
+- La barre d'état ne relit que les pièces où un numéro s'allonge : au ras du
+  champ, c'est la vérification avant export qui fait foi.
+  **À vérifier** : une série déjà gravée, avec un numéro long près du bord,
+  peut maintenant être signalée « hors champ ».

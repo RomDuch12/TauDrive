@@ -7223,7 +7223,8 @@ class MainWindow(QMainWindow):
         # reste, plutôt que de poser deux questions à la suite. Dans les
         # deux cas, la réponse utile n'est pas « quand même » : c'est la
         # découpe en morceaux.
-        if not session.preflight() and self.document.out_of_field():
+        if not session.preflight() and self.document.out_of_field(
+                toutes=True):
             boite = QMessageBox(self)
             boite.setIcon(QMessageBox.Warning)
             boite.setWindowTitle('Hors champ')
