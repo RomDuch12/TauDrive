@@ -6921,6 +6921,31 @@ def autotest() -> int:
               and abs(_boite_q[3] - _boite_q[1] - 10.0) < 1e-6,
               f'4 x 10 mm deux fois plus large : '
               f'{_boite_q[2] - _boite_q[0]:g} x {_boite_q[3] - _boite_q[1]:g}')
+        # separer un dessin cale au ras de son cadre ne le remplit pas
+        import math as _math_c
+        from engrave import splitting as _sep_c
+        from engrave.model import Path as _Trace_c
+
+        def _long_c(doc):
+            return sum(_math_c.dist(a, b) for p in _passes_w(doc, optimize=False)
+                       for l in p.polylines for a, b in zip(l, l[1:]))
+
+        _longs_c = []
+        for _dec_c in (0.0, 0.2):
+            _enc_c = _Trace_c(polylines=[
+                [(x, y), (x + w, y), (x + w, y + w), (x, y + w), (x, y)]
+                for x, y, w in ((-9, -9, 5), (3, 3, 4))],
+                frame='rect', frame_margin_mm=0.0, frame_offset_mm=_dec_c,
+                recipe=_repl_w(_r_mx, hatch_mm=0.3))
+            _doc_c = Document(name='cadre', shapes=[_enc_c])
+            _avant_c = _long_c(_doc_c)
+            _doc_c.shapes = list(_sep_c.explode(_enc_c))
+            _doc_c.group([s.id for s in _doc_c.shapes])
+            _longs_c.append((_avant_c, _long_c(_doc_c)))
+        check('separer : un dessin au ras de son cadre reste en negatif '
+              '(EX-328)',
+              all(abs(a - b) < 0.01 * a for a, b in _longs_c),
+              ' · '.join(f'{a:.0f} puis {b:.0f} mm' for a, b in _longs_c))
         _dir_mx = _pl_mx.Path(_tf_mx.mkdtemp(prefix='taudrive-mx-'))
         _ecrits = _iso_mx.export_morceaux(
             _doc_mx, _dir_mx, _plan_mx, marge_mm=2.0, marques=True,

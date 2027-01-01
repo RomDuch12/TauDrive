@@ -1611,6 +1611,24 @@ def _temoins(c: G.Polyline) -> list[tuple[float, float]]:
             for k in range(0, n, pas)][:7]
 
 
+def _contenu(temoins: list, votes: list[bool], aretes) -> bool:
+    """Vrai si la majorité des témoins est dedans.
+
+    Un témoin posé **sur le bord** ne dit rien : le lancer de rayon y répond
+    selon le côté, dedans à gauche et en bas, dehors à droite et en haut. Un
+    contour calé dans l'angle de son cadre y perdait la moitié de ses voix,
+    et n'était plus son trou. Quand les votes se partagent, seuls comptent
+    les autres. `aretes(t)` : les arêtes `(ax, ay, bx, by)` proches de `t`.
+    """
+    oui = sum(votes)
+    if oui == 0 or oui == len(votes):
+        return oui > 0
+    francs = [v for (x, y), v in zip(temoins, votes)
+              if not any(_point_segment(x, y, (ax, ay), (bx, by)) <= 1e-6
+                         for ax, ay, bx, by in aretes((x, y)))]
+    return 2 * sum(francs or votes) > len(francs or votes)
+
+
 def _holes(contours: list[G.Polyline]) -> set[int]:
     """Les contours fermés qui sont des trous : contenus par un nombre
     impair d'autres. Rend leurs `id`.
@@ -1620,7 +1638,8 @@ def _holes(contours: list[G.Polyline]) -> set[int]:
     être dedans. Un seul sommet ne suffit pas : deux carrés qui se
     touchent par un coin font tomber ce sommet sur le bord du voisin, et
     le lancer de rayon le dit dedans — le carré passait pour un trou, et
-    « dedans » gravait dehors.
+    « dedans » gravait dehors. Un point posé sur le bord ne vote pas : voir
+    `_contenu`.
     """
     boites = []
     for c in contours:
@@ -1641,7 +1660,8 @@ def _holes(contours: list[G.Polyline]) -> set[int]:
             if not (bx0 - jeu <= ax0 and ax1 <= bx1 + jeu
                     and by0 - jeu <= ay0 and ay1 <= by1 + jeu):
                 continue
-            if 2 * sum(1 for p in points if _inside(p, d)) > len(points):
+            if _contenu(points, [_inside(p, d) for p in points],
+                        lambda _t, d=d: [(*a, *b) for a, b in zip(d, d[1:])]):
                 n += 1
         if n % 2:
             trous.add(id(c))
@@ -2951,7 +2971,9 @@ def _analyse_groupe(parts: list[Shape], decalages: list,
         for k, c in enumerate(propres):
             rangs.append((q, k))
             places.append(place(c, q))
-    niveaux = _emboitement(places)
+    niveaux = _emboitement(places, {
+        i for i, (q, _k) in enumerate(rangs)
+        if getattr(parts[q], 'detached_frame', False)})
 
     exclus: list[set] = [set() for _ in parts]
     ajouts: list[list] = [[] for _ in parts]
@@ -2996,14 +3018,29 @@ def _recouvrement(boites) -> bool:
     return False
 
 
-def _emboitement(contours: list[G.Polyline]) -> list[tuple[int, int]]:
+def _emboitement(contours: list[G.Polyline], cadres=frozenset()
+                 ) -> list[tuple[int, int]]:
     """(profondeur, parent) de chaque contour ; parent -1 s'il n'en a pas.
 
     La profondeur est le nombre de contours qui l'englobent — voir
     `_englobants` —, le parent le plus profond d'entre eux.
+
+    `cadres` : les rangs des cadres sortis d'un dessin. À marge nulle, le
+    dessin épaissi déborde du sien, qui l'entoure pourtant toujours : il
+    contient tout contour dont le centre est chez lui.
     """
     dans = _englobants(contours)
     boites = [G.bounds([c]) if c else None for c in contours]
+    for j in cadres:
+        b = boites[j]
+        for i, a in enumerate(boites):
+            if (a is None or b is None or i in cadres or len(contours[i]) < 3
+                    or contours[i][0] != contours[i][-1]):
+                continue
+            x, y = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
+            if b[0] < x < b[2] and b[1] < y < b[3]:
+                dans[i].add(j)
+                dans[j].discard(i)
 
     def aire(j: int) -> float:
         b = boites[j]
@@ -3118,7 +3155,8 @@ def _englobants(contours: list[G.Polyline]) -> list[set]:
                 if j < i:
                     dans[i].add(j)
                 continue
-            if 2 * sum(1 for t in temoins if dedans(t, j)) > len(temoins):
+            if _contenu(temoins, [dedans(t, j) for t in temoins],
+                        lambda t, j=j: rangee(j, t[1])):
                 dans[i].add(j)
     # deux contours presque confondus peuvent encore s'englober l'un
     # l'autre : là aussi, le premier dans l'ordre est tenu pour l'extérieur

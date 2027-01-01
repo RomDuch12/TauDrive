@@ -465,3 +465,11 @@ TauDrive lui-même ne change pas dans cette version.
   reste (EX-327). Une forme seule, ou tournée en biais, ne change pas.
   **À vérifier** : rien à reprendre dans les fichiers existants ; seul le geste
   change.
+
+### v1.299.0 — séparer un dessin encadré à marge nulle
+
+- Un dessin en négatif dont le cadre a une marge de 0 pouvait, une fois séparé,
+  se remplir au lieu de rester en relief, là où il touche le cadre. Il reste
+  maintenant en négatif (EX-328).
+  **À vérifier** : un fichier déjà enregistré avec un tel dessin séparé se
+  gravera autrement qu'avant, en négatif. Regardez l'aperçu avant de relancer.
