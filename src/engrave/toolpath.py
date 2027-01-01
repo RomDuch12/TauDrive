@@ -154,6 +154,36 @@ def profile_duration_s(profil: tuple, speed_mm_min: float) -> float:
             + rampe * (allumages + virages))
 
 
+def profile_durations_s(profil: tuple, speeds_mm_min) -> list[float]:
+    """`profile_duration_s` à plusieurs vitesses, d'un coup.
+
+    Triés, les sauts se partagent en deux : les courts, jamais à pleine
+    vitesse, les longs. Deux sommes cumulées donnent chaque part sans les
+    reparcourir — trois cents plaques en font douze mille, essayés à
+    trente-sept vitesses. Au dernier bit près de la somme, même durée.
+    """
+    from bisect import bisect_left
+    from itertools import accumulate
+    sauts, longueur, allumages, virages = profil
+    tries = sorted(s for s in sauts if s > 0)
+    racines = [0.0, *accumulate(map(math.sqrt, tries))]
+    cumuls = [0.0, *accumulate(tries)]
+    sortie = []
+    for vitesse in speeds_mm_min:
+        if vitesse <= 0:
+            sortie.append(0.0)
+            continue
+        v = min(vitesse, SPEED_MAX_MM_MIN) / 60.0
+        k = bisect_left(tries, v * v / ACCEL_MM_S2)
+        courts = 2.0 * racines[k] / math.sqrt(ACCEL_MM_S2)
+        longs = ((cumuls[-1] - cumuls[k]) / v
+                 + (len(tries) - k) * v / ACCEL_MM_S2)
+        sortie.append(courts + longs + allumages * LASER_ON_WAIT_S
+                      + longueur / v
+                      + 2.0 * v / ACCEL_MM_S2 * (allumages + virages))
+    return sortie
+
+
 def polylines_duration_s(polylines: list[G.Polyline], speed_mm_min: float,
                          start: tuple[float, float] = (0.0, 0.0),
                          memo: dict | None = None) -> float:

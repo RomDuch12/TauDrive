@@ -6946,6 +6946,18 @@ def autotest() -> int:
               '(EX-328)',
               all(abs(a - b) < 0.01 * a for a, b in _longs_c),
               ' · '.join(f'{a:.0f} puis {b:.0f} mm' for a, b in _longs_c))
+        # le conseil de vitesse : trente-sept durees d'un coup, les memes
+        from engrave import toolpath as _tp_d
+        _tr_d = [[(i * 7 % 50, i * 3 % 41), (i * 7 % 50 + i % 9 + 0.1,
+                                             i * 3 % 41)] for i in range(400)]
+        _prof_d = _tp_d.duration_profile(_tr_d)
+        _vit_d = [0.0, 1.0] + [float(v) for v in range(5000, 500001, 5000)]
+        _ecart_d = max(
+            abs(a - _tp_d.profile_duration_s(_prof_d, v)) / (1e-9 + a)
+            for a, v in zip(_tp_d.profile_durations_s(_prof_d, _vit_d),
+                            _vit_d))
+        check('verification : les durees d une traite sont les memes (EX-329)',
+              _ecart_d < 1e-9, f'{len(_vit_d)} vitesses, 400 sauts')
         _dir_mx = _pl_mx.Path(_tf_mx.mkdtemp(prefix='taudrive-mx-'))
         _ecrits = _iso_mx.export_morceaux(
             _doc_mx, _dir_mx, _plan_mx, marge_mm=2.0, marques=True,

@@ -244,14 +244,36 @@ def best_speed(polylines: list, speed_mm_min: float,
     la cherche de 5 en 5 m/min, entre 20 et 200. `memo` : voir
     `toolpath.duration_profile`.
     """
-    from .toolpath import duration_profile, profile_duration_s
+    from .toolpath import (duration_profile, profile_duration_s,
+                           profile_durations_s)
     profil = duration_profile(polylines, memo=memo)
     meilleure = (speed_mm_min, profile_duration_s(profil, speed_mm_min))
-    for v in range(20000, 200001, 5000):
-        d = profile_duration_s(profil, float(v))
+    vitesses = [float(v) for v in range(20000, 200001, 5000)]
+    for v, d in zip(vitesses, profile_durations_s(profil, vitesses)):
         if d < meilleure[1] - 1e-9:
-            meilleure = (float(v), d)
+            meilleure = (v, d)
     return meilleure
+
+
+#: Part du tracé gravé qu'un autre remplissage garde au moins.
+PART_GARDEE = 0.8
+
+
+def _gain_possible(polys: list, vitesse: float, actuelle: float,
+                   memo: dict | None) -> bool:
+    """Faux si aucun essai ne peut donner un conseil : il faut gagner une
+    seconde et un cinquième, et le trait lui-même se paie toujours.
+
+    Un essai reconstruit tout le travail ; sur un travail d'une demi-seconde,
+    c'était plusieurs secondes d'attente pour un conseil impossible.
+    """
+    from .toolpath import SPEED_MAX_MM_MIN, duration_profile
+    seuil = max(CONSEIL_GAIN_S, CONSEIL_GAIN_PART * actuelle)
+    if vitesse <= 0 or actuelle < seuil:
+        return False
+    longueur = duration_profile(polys, memo=memo)[1]
+    trait = longueur * 60.0 / min(vitesse, SPEED_MAX_MM_MIN)
+    return actuelle - PART_GARDEE * trait >= seuil
 
 
 def _notes_cadence(document: Document, report: Report, passes: list,
@@ -297,6 +319,8 @@ def _notes_cadence(document: Document, report: Report, passes: list,
                  f'longues que la vitesse est haute ({allumages} allumages '
                  f'ici). Changer la vitesse change l\'énergie déposée : à '
                  f'valider sur coupon.'))
+        if not _gain_possible(polys, recette.speed_mm_min, actuelle, memo):
+            continue
         if (not getattr(recette, 'link_paths', False)
                 and allumages >= CONSEIL_ALLUMAGES):
             _conseil_enchainer(document, nom, recette, allumages, actuelle,

@@ -473,3 +473,9 @@ TauDrive lui-même ne change pas dans cette version.
   maintenant en négatif (EX-328).
   **À vérifier** : un fichier déjà enregistré avec un tel dessin séparé se
   gravera autrement qu'avant, en négatif. Regardez l'aperçu avant de relancer.
+
+### v1.300.0 — une vérification avant export plus rapide
+
+- Trois cents plaques se vérifient en 3,0 s au lieu de 4,7. Les essais qui ne
+  pouvaient donner aucun conseil ne sont plus calculés (EX-329).
+  **À vérifier** : rien ; les conseils et les durées affichées sont les mêmes.
