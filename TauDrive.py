@@ -6216,6 +6216,19 @@ def autotest() -> int:
         for _f in _formes_mtg:
             _doc_mtg.add(_f)
         _paires = _mtg.pairs(_formes_mtg)
+        # une passe a un micron de fond ne s'ecrit pas comme un releve
+        from dataclasses import replace as _repl_z
+        _r_z = _repl_z(PRESET_RECIPES[0], passes=3, depth_mode='step',
+                       depth_step_mm=0.001)
+        from engrave.toolpath import Pass as _Passe_z
+        _p_z = _Passe_z(_r_z, [[(0.0, 0.0), (1.0, 0.0)]], z_mm=_r_z.depth_of(1))
+        from engrave import iso as _iso_z
+        _cotes_z = [_l for _l in _iso_z.render_iso(_p_z).splitlines()
+                    if _l.startswith('G00Z')]
+        check('ISO : une passe a 0,001 mm de fond se distingue du releve (EX-322)',
+              _cotes_z == ['G00Z-0.001100', 'G00Z-0.001000'],
+              ' puis '.join(_cotes_z))
+
         check('montage : six formes, trois paires code + texte',
               len(_formes_mtg) == 6 and len(_paires) == 3
               and _mtg.is_montage(_formes_mtg),

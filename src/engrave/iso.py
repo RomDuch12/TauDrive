@@ -383,6 +383,10 @@ def render_iso(pass_: Pass, *, header_comment: str = '') -> str:
     # passes s'enfoncent. C'est la convention des fichiers de la machine.
     z_down = Z_DOWN + min(0.0, pass_.z_mm)
     pose, leve = f'G00Z{_fmt(z_down)}', f'G00Z{_fmt(Z_UP)}'
+    if pose == leve:
+        # Une passe à un micron de fond s'écrirait comme un relevé : rien ne
+        # dirait plus à la machine de graver. Un dixième de micron plus bas.
+        pose = f'G00Z{_fmt(Z_UP - 0.0001)}'
     vitesse = f'F{_vitesse(r.speed_mm_min)}'
 
     fait = moteur.iso(pass_.polylines, pose, leve, vitesse)

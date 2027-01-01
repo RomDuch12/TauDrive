@@ -409,3 +409,12 @@ TauDrive lui-même ne change pas dans cette version.
   aussi (EX-321).
 - TauConvert suit.
   **À vérifier** : rien de particulier ; les autres DXF se lisent comme avant.
+
+### v1.293.0 — une passe à 0,001 mm de profondeur
+
+- Avec plusieurs passes, celle qui tombait à 0,001 mm de fond tout juste
+  s'écrivait dans l'ISO à la cote qui veut dire « laser levé ». Elle s'écrit
+  maintenant 0,0011 mm. Les autres profondeurs ne changent pas (EX-322).
+  **À vérifier** : si une process descend de 0,001 mm par passe (ou d'un pas
+  qui tombe sur 0,001), refaire un essai sur chute : la passe concernée
+  n'était peut-être pas gravée jusqu'ici.
