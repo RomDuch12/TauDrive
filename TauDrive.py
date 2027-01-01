@@ -1269,6 +1269,28 @@ def autotest() -> int:
               '40' in etiquettes and '80' in etiquettes,
               ' · '.join(etiquettes[:3]))
 
+        # de petites cases : les étiquettes ne se gravent pas l'une sur l'autre
+        from engrave import coupon as _cp_se
+        from engrave.toolpath import shape_extent as _ext_se
+        _mal_se, _tailles_se = [], []
+        for _case_se, _ecart_se in ((8.0, 3.0), (3.0, 1.0)):
+            _etq_se = [s for s in _cp_se.build(
+                PRESET_RECIPES[1], x_field='speed_mm_min', x_from=40000.0,
+                x_to=157500.0, x_count=5, y_field='power_percent',
+                cell_mm=_case_se, gap_mm=_ecart_se)
+                if s.name.startswith('étiquette')]
+            _tailles_se.append({round(s.size_mm, 3) for s in _etq_se})
+            _b_se = [_ext_se(s) for s in _etq_se]
+            _mal_se += [(i, j) for i, p in enumerate(_b_se)
+                        for j, q in enumerate(_b_se[:i])
+                        if min(p[2], q[2]) > max(p[0], q[0])
+                        and min(p[3], q[3]) > max(p[1], q[1])]
+        check('coupon : les étiquettes de petites cases ne se recouvrent pas '
+              '(EX-343)',
+              not _mal_se and _tailles_se[0] == {1.8}
+              and len(_tailles_se[1]) == 1 and max(_tailles_se[1]) < 1.8,
+              f'{_tailles_se}')
+
         # --- journal des exports ------------------------------------------------
 
         from engrave import journal

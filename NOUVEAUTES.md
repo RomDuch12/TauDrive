@@ -586,3 +586,11 @@ TauDrive lui-même ne change pas dans cette version.
   quoi faire (EX-342).
   **À vérifier** : les jobs déjà exportés dans un dossier accentué ; renommer le
   dossier sans accent, puis *Fichier ▸ Réparer un job déplacé…*.
+
+### v1.312.0 — des coupons lisibles sur de petites cases
+
+- Sur de petites cases, les étiquettes d'un coupon d'essai se gravaient l'une sur
+  l'autre. Elles se réduisent ensemble à la place disponible ; la fenêtre donne
+  leur taille, et prévient si elles deviennent illisibles (EX-343).
+  **À vérifier** : rien à refaire ; un coupon dont les étiquettes tenaient déjà
+  ne change pas.

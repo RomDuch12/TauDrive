@@ -257,6 +257,10 @@ def build(recipe: Recipe, *,
             recipe=_marker(recipe, labels_hatched),
             name=f'étiquette {axis_label(x_field)}'))
 
+    textes = [s for s in out if isinstance(s, Text)]
+    colonnes = [s for s in textes if s.y == y0 + marge / 2]
+    _serrer([s for s in textes if s not in colonnes], colonnes, pas)
+
     # en-tête : de quoi retrouver ce que le coupon voulait dire
     if show_title:
         titre = f'{recipe.name} · X {axis_label(x_field)} {axis_unit(x_field)}'
@@ -267,6 +271,30 @@ def build(recipe: Recipe, *,
                         recipe=_marker(recipe, labels_hatched),
                         name='titre du coupon'))
     return out
+
+
+#: Part du pas de la grille qu'une étiquette peut occuper.
+PLACE_ETIQUETTE = 0.9
+
+#: En dessous, en mm de capitale, une étiquette gravée ne se lit plus.
+LISIBLE_MM = 0.7
+
+
+def _serrer(lignes: list[Text], colonnes: list[Text], pas: float) -> None:
+    """Réduit les étiquettes qui se graveraient l'une sur l'autre.
+
+    Celles des lignes n'ont de voisines qu'au-dessus et dessous, celles
+    des colonnes que sur les côtés. Toutes prennent la même taille.
+    """
+    from .toolpath import shape_extent
+    place, pire = pas * PLACE_ETIQUETTE, 0.0
+    for textes, i in ((lignes, 1), (colonnes, 0)):
+        if len(textes) > 1:
+            boites = [b for b in map(shape_extent, textes) if b]
+            pire = max([pire] + [b[i + 2] - b[i] for b in boites])
+    if pire > place:
+        for s in lignes + colonnes:
+            s.size_mm *= place / pire
 
 
 def _axis_values(field: str, depart: float, fin: float, nombre: int,
@@ -732,6 +760,15 @@ class CouponDialog(QDialog):
                 f'<br><b>Plus grand que le champ {FIELD_W_MM:.0f} × '
                 f'{FIELD_H_MM:.0f} mm</b> — réduisez la case, l\'écart ou '
                 f'le nombre de valeurs.')
+        taille = min((s.size_mm for s in shapes if isinstance(s, Text)
+                      and s.name.startswith('étiquette')),
+                     default=self.w_label.value())
+        if taille < self.w_label.value() - 1e-6:
+            etat += (f'<br>Étiquettes réduites à {taille:.1f} mm pour ne pas '
+                     'se recouvrir'
+                     + (f' — {theme.span("alarm")}<b>illisibles</b></span> : '
+                        'agrandissez la case ou l\'écart.'
+                        if taille < LISIBLE_MM else '.'))
         pareilles = confondues(shapes)
         if pareilles:
             etat += (f'<br>{theme.span("alarm")}<b>{pareilles} case(s) '
