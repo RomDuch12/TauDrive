@@ -86,10 +86,11 @@ def sample(motif: str, when: dt.datetime | None = None) -> str:
 def build(reglages: dict | None = None, recipe=None) -> Text:
     """Le texte de date, prêt à être ajouté au document.
 
-    La taille est **calculée sur le rendu réel** quand une largeur est
-    imposée : la date du jour ne fait pas la même largeur qu'une autre —
-    `01/01/26` est plus étroite que `28/12/26` — et poser une taille
-    nominale donnerait une plaque à refaire un jour sur deux.
+    Quand une largeur est imposée, la taille est calculée sur le rendu
+    réel de la date **la plus large à venir** : `11/01/27` est bien plus
+    étroite que `28/12/28`, et la date se relit à chaque export. Réglée
+    sur celle du jour de la pose, la plaque débordait de sa largeur un
+    autre jour, de 43 % au pire.
     """
     r = dict(_FALLBACK)
     r.update(reglages or defaults())
@@ -100,16 +101,63 @@ def build(reglages: dict | None = None, recipe=None) -> Text:
     if recipe is not None:
         forme.recipe = recipe
     if r['fit'] in ('width', 'box'):
-        forme.size_mm = _fit_size(sample(str(r['format'])), forme,
+        forme.size_mm = _fit_size(_larges(str(r['format']), forme), forme,
                                   float(r['width_mm']),
                                   float(r['size_mm'])
                                   if r['fit'] == 'box' else None)
     return forme
 
 
-def _fit_size(rendu: str, forme: Text, largeur_mm: float,
+#: Années couvertes par le réglage de la taille : un document ressert
+#: longtemps.
+ANNEES = 20
+
+
+def _trace(rendu: str, forme: Text, corps: float) -> list:
+    return textvec.layout(rendu, corps, forme.font_path, forme.align,
+                          forme.valign, forme.line_spacing,
+                          measured=getattr(forme, 'cap_measured', True))
+
+
+def _larges(motif: str, forme: Text, gardees: int = 12) -> list[str]:
+    """Les dates à venir les plus larges dans cette police.
+
+    Sept mille dates ne se vectorisent pas une à une : la somme des chasses
+    des chiffres les classe, et seules les premières seront mesurées.
+    """
+    maintenant = dt.datetime.now()
+    try:
+        def encre(texte: str) -> float:
+            xs = [x for p in _trace(texte, forme, 10.0) for x, _ in p]
+            return max(xs) - min(xs)
+
+        # un chiffre compte pour sa chasse au milieu, et pour son encre
+        # seule aux deux bouts
+        milieu, tete, queue = {}, {}, {}
+        for c in '0123456789':
+            milieu[c] = encre(f'0{c}0')
+            tete[c] = encre(f'{c}0')
+            queue[c] = encre(f'0{c}')
+
+        def poids(texte: str) -> float:
+            return (tete.get(texte[:1], 0.0) + queue.get(texte[-1:], 0.0)
+                    + sum(milieu.get(c, 0.0) for c in texte[1:-1]))
+
+        heure = max(range(24), key=lambda h: poids(f'0{h:02}0'))
+        minute = max(range(60), key=lambda m: poids(f'0{m:02}'))
+        debut = maintenant.replace(hour=heure, minute=minute)
+        vues = {sample(motif, debut + dt.timedelta(days=i))
+                for i in range(366 * ANNEES)}
+        choisies = sorted(vues, key=lambda t: (-poids(t), t))[:gardees]
+    except Exception as exc:                            # noqa: BLE001
+        avale('date : largeur des chiffres non mesurée', exc)
+        choisies = []
+    return [sample(motif, maintenant), *choisies]
+
+
+def _fit_size(rendus: list[str], forme: Text, largeur_mm: float,
               hauteur_mm: float | None) -> float:
-    """Taille qui fait tenir `rendu` dans la largeur — et la hauteur.
+    """Taille qui fait tenir chaque rendu dans la largeur — et la hauteur.
 
     Mesuré sur les contours réellement vectorisés, pas sur une estimation
     de chasse : une police condensée et une police large ne tiennent pas
@@ -117,19 +165,18 @@ def _fit_size(rendu: str, forme: Text, largeur_mm: float,
     """
     essai = 10.0
     try:
-        contours = textvec.layout(rendu, essai, forme.font_path,
-                                  forme.align, forme.valign,
-                                  forme.line_spacing,
-                                  measured=getattr(forme, 'cap_measured',
-                                                   True))
+        traces = [t for t in (_trace(r, forme, essai) for r in rendus) if t]
     except Exception:
         return forme.size_mm
-    if not contours:
+    if not traces:
         return forme.size_mm
-    xs = [x for c in contours for x, _ in c]
-    ys = [y for c in contours for _, y in c]
-    largeur = max(xs) - min(xs)
-    hauteur = max(ys) - min(ys)
+
+    def etendue(trace, axe: int) -> float:
+        vals = [p[axe] for c in trace for p in c]
+        return max(vals) - min(vals)
+
+    largeur = max(etendue(t, 0) for t in traces)
+    hauteur = max(etendue(t, 1) for t in traces)
     if largeur <= 0 or hauteur <= 0:
         return forme.size_mm
     facteur = largeur_mm / largeur
@@ -220,9 +267,11 @@ class DateOptions(QDialog):
         self.w_width.setEnabled(largeur)
         self.w_size.setEnabled(v['fit'] in ('height', 'box'))
         rendu = sample(v['format'])
-        cotes = ('hauteur imposée' if v['fit'] == 'height'
-                 else 'largeur imposée' if v['fit'] == 'width'
-                 else 'dans la boîte')
-        self.w_note.setText(f'Aujourd\'hui : <b>{rendu}</b> — {cotes}. '
-                            f'La taille sera recalculée à chaque date, '
-                            f'pour que la largeur tienne.')
+        cotes = ('hauteur imposée, la largeur varie avec la date.'
+                 if v['fit'] == 'height' else
+                 ('largeur imposée' if v['fit'] == 'width'
+                  else 'dans la boîte')
+                 + '. La taille est réglée sur la date la plus large à '
+                   'venir : aucune ne débordera, les autres seront un peu '
+                   'moins larges.')
+        self.w_note.setText(f'Aujourd\'hui : <b>{rendu}</b> — {cotes}')

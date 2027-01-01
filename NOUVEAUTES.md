@@ -495,3 +495,16 @@ TauDrive lui-même ne change pas dans cette version.
   entier d'abord : si une partie est illisible, elle est nommée, et rien n'a
   changé sur le poste (EX-331).
   **À vérifier** : rien ; une archive saine s'importe comme avant.
+
+### v1.303.0 — la date automatique tient dans sa largeur, le couteau rend l'onglet
+
+- Une date automatique à largeur imposée, ou dans une boîte, ne déborde plus
+  un autre jour. Sa taille était réglée sur la date du jour de la pose ; elle
+  l'est maintenant sur la plus large des vingt ans à venir (EX-332).
+  **À vérifier** : les dates déjà posées gardent leur taille. Pour profiter du
+  nouveau réglage, supprimez la date et posez-la de nouveau.
+- Couteau : le raccord « onglet » ne faisait rien, la fenêtre gardait la bande
+  d'avant. Il fonctionne, et la surface annoncée est juste même avec plusieurs
+  tracés (EX-333).
+  **À vérifier** : avec plusieurs tracés en chanfrein, l'angle où un contour
+  fermé commence est maintenant traité comme les autres.

@@ -1580,12 +1580,20 @@ def autotest() -> int:
 
         ajustee = datestamp.build({'format': '%d/%m/%y', 'fit': 'width',
                                    'width_mm': 20.0, 'size_mm': 5.0, 'font': ''})
-        emprise = shape_extent(ajustee)
-        check('date : la taille est calculée sur le rendu réel',
-              emprise is not None
-              and abs((emprise[2] - emprise[0]) - 20.0) < 0.05,
-              f'{emprise[2] - emprise[0]:.2f} mm pour 20 demandés'
-              if emprise else 'sans emprise')
+        # sur la date la plus large à venir : réglée sur celle du jour, une
+        # plaque posée le 11 janvier débordait le 28 décembre (EX-332)
+        import dataclasses as _dc_da
+        import datetime as _dt_da
+        _largeurs_da = []
+        for _i_da in range(0, 3650, 7):
+            _jour_da = _dt_da.datetime.now() + _dt_da.timedelta(days=_i_da)
+            _e_da = shape_extent(_dc_da.replace(
+                ajustee, text=_jour_da.strftime('%d/%m/%y')))
+            _largeurs_da.append(_e_da[2] - _e_da[0])
+        check('date : la taille tient pour toutes les dates à venir (EX-332)',
+              19.0 < max(_largeurs_da) <= 20.01,
+              f'{min(_largeurs_da):.2f} à {max(_largeurs_da):.2f} mm pour '
+              f'20 demandés')
 
         # --- barre d'outils : icônes, annuler en tête, export en évidence ------
 
@@ -3786,6 +3794,29 @@ def autotest() -> int:
         _fen = _KD(window, [[(0.0, 0.0), (30.0, 0.0), (30.0, 15.0)]])
         _fen.w_width.setValue(0.4)
         app.processEvents()
+        # chaque raccord et chaque bout proposés, par la vraie fenêtre ;
+        # « onglet » levait une erreur et gardait le résultat d'avant
+        _bandes_kn = {}
+        for _ij_kn in range(_fen.w_join.count()):
+            for _ic_kn in range(_fen.w_cap.count()):
+                _fen.w_join.setCurrentIndex(_ij_kn)
+                _fen.w_cap.setCurrentIndex(_ic_kn)
+                _bandes_kn[_fen.w_join.currentData(),
+                           _fen.w_cap.currentData()] = round(
+                               _kn.area_mm2(_fen.contours()), 6)
+        _onglet_kn = (_bandes_kn['miter', 'flat']
+                      - _bandes_kn['bevel', 'flat'])
+        _carre_kn = [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)]
+        _deux_kn = _kn.area_mm2(_kn.outline(
+            [_carre_kn, [(20.0, 0.0), (20.0, 10.0)]], 1.0,
+            cap='flat', join='miter'))
+        check('couteau : raccords, bouts et surface annoncée justes (EX-333)',
+              len(set(_bandes_kn.values())) == len(_bandes_kn)
+              and abs(_onglet_kn - 0.02) < 1e-6
+              and abs(_deux_kn - 50.0) < 1e-6,
+              f'{len(_bandes_kn)} réglages ; deux tracés {_deux_kn:.3f} mm²')
+        _fen.w_join.setCurrentIndex(0)
+        _fen.w_cap.setCurrentIndex(0)
         check('couteau : le dialogue annonce le résultat avant de le poser',
               'sans intersection' in _fen.w_note.text()
               and len(_fen.contours()) == 1 and _fen._ok.isEnabled(),

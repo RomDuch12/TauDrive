@@ -136,16 +136,25 @@ def outline(polylines: list[G.Polyline], width: float, *,
             f'rien dire.')
 
     from shapely.geometry import LineString, MultiLineString
-    from shapely.ops import unary_union
+    from shapely.ops import linemerge, unary_union
 
     lignes = [LineString([(float(x), float(y)) for x, y in poly])
               for poly in polylines if len(poly) >= 2]
     if not lignes:
         raise KnifeError('aucun tracé à épaissir.')
 
-    source = (lignes[0] if len(lignes) == 1
-              else unary_union(MultiLineString(lignes)))
-    bande = source.buffer(width / 2.0, cap_style=cap, join_style=join,
+    source = lignes[0]
+    if len(lignes) > 1 or not source.is_simple:
+        # un trait qui se recoupe est coupé à ses croisements : d'un seul
+        # tenant, GEOS rend parfois une bande fausse. Puis les bouts qui se
+        # suivent sont recollés, sans quoi l'angle où un contour commence
+        # perdait son onglet.
+        source = unary_union(MultiLineString(lignes))
+        if source.geom_type == 'MultiLineString':
+            source = linemerge(source)
+    # l'onglet s'écrit à l'anglaise chez shapely : « miter » y est refusé
+    raccord = 'mitre' if join == 'miter' else join
+    bande = source.buffer(width / 2.0, cap_style=cap, join_style=raccord,
                           mitre_limit=miter_limit,
                           quad_segs=max(1, int(resolution)))
     if bande.is_empty:
@@ -212,20 +221,11 @@ def area_mm2(contours: list[G.Polyline]) -> float:
     Utile pour dire ce que la lame va enlever avant de la lancer : une
     bande de 0,2 mm sur un tracé d'un mètre, c'est 200 mm² à graver.
     """
-    total = 0.0
-    for poly in contours:
-        aire = 0.0
-        for (x1, y1), (x2, y2) in zip(poly, poly[1:]):
-            aire += x1 * y2 - x2 * y1
-        total += abs(aire) / 2.0
-    # les trous ont été comptés positivement : la bande vaut l'extérieur
-    # moins l'intérieur, donc la somme alternée des surfaces triées
-    aires = sorted((abs(sum(x1 * y2 - x2 * y1
-                            for (x1, y1), (x2, y2) in zip(p, p[1:]))) / 2.0)
-                   for p in contours)
-    if len(aires) >= 2:
-        return max(0.0, aires[-1] - sum(aires[:-1]))
-    return total
+    # `outline` fait tourner les trous à l'inverse des bords : la somme
+    # **signée** les déduit d'elle-même. Retrancher tout du plus grand
+    # contour prenait un second trait, à part, pour un trou du premier.
+    return abs(sum(x1 * y2 - x2 * y1 for poly in contours
+                   for (x1, y1), (x2, y2) in zip(poly, poly[1:]))) / 2.0
 
 
 def length_mm(polylines: list[G.Polyline]) -> float:
