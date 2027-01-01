@@ -354,10 +354,9 @@ def enregistrer(gabarits: list[dict], *,
         gardees = []
     p.parent.mkdir(parents=True, exist_ok=True)
     _garder_avant(p)
-    p.write_text(
-        json.dumps({'montages': verifies + gardees},
-                   ensure_ascii=False, indent=2) + '\n',
-        encoding='utf-8')
+    from .biblio import remplacer as _remplacer
+    _remplacer(p, json.dumps({'montages': verifies + gardees},
+                             ensure_ascii=False, indent=2) + '\n')
     return p
 
 

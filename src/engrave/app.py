@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox,
                                QStatusBar, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from . import aimant, icons, iso, journal, preflight, recipes, resize
+from . import aimant, biblio, icons, iso, journal, preflight, recipes, resize
 from . import serialize, session
 from . import textvec, theme
 from . import barcode, codeplate, codepresets, coupon, drawings
@@ -4217,10 +4217,12 @@ class MainWindow(QMainWindow):
             if reponse != 'remplacer':
                 return False
         try:
-            pathlib.Path(path).write_text(serialize.dumps(tab.document),
-                                          encoding='utf-8')
+            biblio.remplacer(path, serialize.dumps(tab.document))
         except OSError as exc:
-            QMessageBox.critical(self, 'Enregistrer', f'Échec :\n{exc}')
+            QMessageBox.critical(
+                self, 'Enregistrer',
+                f'Échec :\n{exc}\n\nLe dessin reste ouvert : '
+                'enregistrez-le ailleurs.')
             return False
         session.remember_file('enregistrer', path)
         tab.file_path = path
@@ -6909,7 +6911,6 @@ class MainWindow(QMainWindow):
         Sans cela, des process d'usine prenaient la place de celles de
         l'atelier, sous les mêmes réglages de couleur, sans rien dire.
         """
-        from . import biblio
         codepresets.library()
         etat = biblio.etat()
         if etat:

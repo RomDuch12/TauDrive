@@ -594,3 +594,11 @@ TauDrive lui-même ne change pas dans cette version.
   leur taille, et prévient si elles deviennent illisibles (EX-343).
   **À vérifier** : rien à refaire ; un coupon dont les étiquettes tenaient déjà
   ne change pas.
+
+### v1.313.0 — un enregistrement interrompu ne détruit plus le dessin
+
+- Disque plein ou partage qui tombe pendant *Enregistrer* : il ne restait qu'un
+  morceau du fichier, l'ancien dessin était perdu. L'ancien reste maintenant
+  intact tant que le nouveau n'est pas écrit en entier. Même protection pour les
+  montages (EX-344).
+  **À vérifier** : rien à refaire.

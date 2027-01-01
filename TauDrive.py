@@ -8844,6 +8844,35 @@ def autotest() -> int:
         check('job déplacé : réparé à l\'identique d\'un export sur place '
               '(EX-340)', len(_jobs_rj) == 2 and not _mal_rj, f'{_mal_rj}')
 
+        # un enregistrement coupé en route ne tronque pas l'ancien dessin
+        from engrave import biblio as _bib_en
+        _vrai_en, _mal_en = os.fsync, []
+        with tempfile.TemporaryDirectory() as _tmp_en:
+            _f_en = pathlib.Path(_tmp_en) / 'dessin.taudrive'
+            _bib_en.remplacer(_f_en, 'ancien é')
+
+            def _plein_en(_fd):
+                raise OSError(28, 'No space left on device')
+            os.fsync = _plein_en
+            try:
+                _bib_en.remplacer(_f_en, 'nouveau' * 99)
+                _mal_en.append('tu')
+            except OSError:
+                pass
+            finally:
+                os.fsync = _vrai_en
+            if (_f_en.read_text(encoding='utf-8') != 'ancien é'
+                    or len(list(_f_en.parent.iterdir())) != 1):
+                _mal_en.append('tronqué')
+            # tenu ouvert par un autre programme : écrit quand même
+            with open(_f_en, 'rb'):
+                _bib_en.remplacer(_f_en, 'nouveau')
+            if (_f_en.read_text(encoding='utf-8') != 'nouveau'
+                    or len(list(_f_en.parent.iterdir())) != 1):
+                _mal_en.append('ouvert ailleurs')
+        check('enregistrer : une écriture interrompue laisse l\'ancien fichier '
+              'intact (EX-344)', not _mal_en, f'{_mal_en}')
+
         # un dossier accentué : le CLJOB désignerait un dossier inexistant
         from PySide6.QtWidgets import (QDialogButtonBox as _QBB_ac,
                                        QMessageBox as _QMB_ac)

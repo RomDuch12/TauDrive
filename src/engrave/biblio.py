@@ -13,6 +13,7 @@ fait une copie à côté.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import shutil
 import time
@@ -68,6 +69,47 @@ def lire(path: pathlib.Path, cle: str) -> list[dict] | None:
     return [e for e in brut if isinstance(e, dict)]
 
 
+def remplacer(path, texte: str) -> None:
+    """Écrit un fichier sans jamais laisser l'ancien à moitié écrasé.
+
+    Écrire par-dessus vide d'abord le fichier : disque plein, partage qui
+    tombe, et il ne reste ni l'ancien ni le nouveau. Le texte est donc
+    écrit à côté, en entier, puis prend la place. Lève `OSError` ;
+    l'ancien est alors intact.
+    """
+    path = pathlib.Path(path)
+    if path.is_symlink():
+        path = path.resolve()
+    brouillon = path.with_name(path.name + '.tmp')
+    try:
+        with open(brouillon, 'w', encoding='utf-8') as fichier:
+            fichier.write(texte)
+            fichier.flush()
+            os.fsync(fichier.fileno())
+    except OSError:
+        _retire(brouillon)
+        raise
+    try:
+        os.replace(brouillon, path)
+    except OSError:
+        # ouvert ailleurs, ou un partage qui laisse écrire sans laisser
+        # renommer : on écrit dedans, le brouillon servant de secours
+        # tant que ce n'est pas fini
+        try:
+            path.write_text(texte, encoding='utf-8')
+        except PermissionError:
+            _retire(brouillon)          # refusé d'emblée : rien n'a bougé
+            raise
+    _retire(brouillon)
+
+
+def _retire(path: pathlib.Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def ecrire(path: pathlib.Path, cle: str, entrees: list[dict]) -> None:
     """Écrit la liste, d'un bloc. Lève `OSError` si elle n'a pu l'être.
 
@@ -77,10 +119,7 @@ def ecrire(path: pathlib.Path, cle: str, entrees: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path in _echecs and path.exists():
         shutil.copy2(path, _libre(path))
-    tmp = path.with_suffix('.tmp')
-    tmp.write_text(json.dumps({cle: entrees}, indent=2, ensure_ascii=False),
-                   encoding='utf-8')
-    tmp.replace(path)
+    remplacer(path, json.dumps({cle: entrees}, indent=2, ensure_ascii=False))
     _echecs.pop(path, None)
 
 
