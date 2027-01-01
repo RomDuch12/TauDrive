@@ -457,3 +457,11 @@ TauDrive lui-même ne change pas dans cette version.
   deux passes.
   **À vérifier** : un ancien coupon de profondeur fait à une seule passe ne
   prouve rien ; à refaire avec deux passes ou plus.
+
+### v1.298.0 — étirer une sélection étire aussi les textes verticaux
+
+- Élargir une sélection sans garder les proportions agrandissait en hauteur
+  les formes tournées de 90 ou 270°. Elles s'élargissent maintenant comme le
+  reste (EX-327). Une forme seule, ou tournée en biais, ne change pas.
+  **À vérifier** : rien à reprendre dans les fichiers existants ; seul le geste
+  change.

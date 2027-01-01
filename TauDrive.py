@@ -6908,6 +6908,19 @@ def autotest() -> int:
               len({s.recipe.hatch_mm for s in _h_e}) == 4
               and _cp_e.confondues(_h_e) == 0 and _prof_e == {1: 3, 2: 0},
               f'hachure variee sans remplissage · profondeur : {_prof_e}')
+        # etirer une selection : une forme a 90 degres suit l'ecran
+        from engrave import resize as _rz_q
+        _paire_q = [Rect(width=10, height=4, x=-10, recipe=_r_mx),
+                    Rect(width=10, height=4, x=10, rotation_deg=90.0,
+                         recipe=_r_mx)]
+        _rz_q.scale_selection(_paire_q, 2.0, 1.0)
+        _boite_q = _ext_s(_paire_q[1])
+        check('redimensionner : etiree a plusieurs, une forme a 90 degres suit '
+              'l ecran (EX-327)',
+              abs(_boite_q[2] - _boite_q[0] - 8.0) < 1e-6
+              and abs(_boite_q[3] - _boite_q[1] - 10.0) < 1e-6,
+              f'4 x 10 mm deux fois plus large : '
+              f'{_boite_q[2] - _boite_q[0]:g} x {_boite_q[3] - _boite_q[1]:g}')
         _dir_mx = _pl_mx.Path(_tf_mx.mkdtemp(prefix='taudrive-mx-'))
         _ecrits = _iso_mx.export_morceaux(
             _doc_mx, _dir_mx, _plan_mx, marge_mm=2.0, marques=True,

@@ -9,7 +9,8 @@ une mise à l'échelle **non uniforme** s'applique dans les axes propres de
 la forme, pas dans ceux de l'écran. C'est le seul choix qui garde un
 rectangle rectangle ; l'autre convention en ferait un parallélogramme,
 que le modèle ne sait pas représenter. Une mise à l'échelle uniforme,
-elle, est exacte quelle que soit la rotation.
+elle, est exacte quelle que soit la rotation ; et dans une sélection, une
+forme tournée d'un quart de tour suit l'écran, ses deux axes échangés.
 """
 from __future__ import annotations
 
@@ -140,13 +141,31 @@ def move_selection_center(shapes: list[Shape], cx: float, cy: float) -> None:
         shape.y += dy
 
 
+def _quart_de_tour(shape: Shape) -> bool:
+    """Tournée de 90 ou 270° : sa largeur propre est verticale."""
+    return abs(shape.rotation_deg % 180.0 - 90.0) < 1e-6
+
+
 def scale_selection(shapes: list[Shape], fx: float, fy: float) -> None:
-    """Met une sélection à l'échelle autour de son centre commun."""
+    """Met une sélection à l'échelle autour de son centre commun.
+
+    Une forme seule suit ses axes propres, ceux de ses cotes affichées.
+    Dans une sélection, ce sont ceux de l'écran : une forme tournée d'un
+    quart de tour recevait le facteur horizontal sur sa hauteur.
+    """
     if not shapes:
         return
-    origin = selection_center(shapes) if len(shapes) > 1 else None
+    if len(shapes) == 1:
+        scale_shape(shapes[0], fx, fy)
+        return
+    ox, oy = selection_center(shapes)
     for shape in shapes:
-        scale_shape(shape, fx, fy, origin)
+        x, y = ox + (shape.x - ox) * fx, oy + (shape.y - oy) * fy
+        if _quart_de_tour(shape):
+            scale_shape(shape, fy, fx)
+        else:
+            scale_shape(shape, fx, fy)
+        shape.x, shape.y = x, y
 
 
 def rotate_selection(shapes: list[Shape], angle_deg: float) -> None:
@@ -392,7 +411,10 @@ class ResizeDialog(QDialog):
 
     def _update_note(self) -> None:
         fx, fy = self.factors()
-        rotated = any(abs(s.rotation_deg) > 1e-9 for s in self.shapes)
+        rotated = any(
+            min(s.rotation_deg % 180.0, -s.rotation_deg % 180.0) > 1e-6
+            and not (len(self.shapes) > 1 and _quart_de_tour(s))
+            for s in self.shapes)
         if rotated and abs(fx - fy) > 1e-9:
             self.w_note.setText(
                 '⚠ mise à l\'échelle non uniforme sur une forme tournée : '
