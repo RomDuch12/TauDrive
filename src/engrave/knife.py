@@ -135,6 +135,7 @@ def outline(polylines: list[G.Polyline], width: float, *,
             f'sous le diamètre du faisceau, et le contour ne veut plus '
             f'rien dire.')
 
+    import shapely
     from shapely.geometry import LineString, MultiLineString
     from shapely.ops import linemerge, unary_union
 
@@ -154,9 +155,12 @@ def outline(polylines: list[G.Polyline], width: float, *,
             source = linemerge(source)
     # l'onglet s'écrit à l'anglaise chez shapely : « miter » y est refusé
     raccord = 'mitre' if join == 'miter' else join
-    bande = source.buffer(width / 2.0, cap_style=cap, join_style=raccord,
-                          mitre_limit=miter_limit,
-                          quad_segs=max(1, int(resolution)))
+    # la bande de chaque trait, puis leur union : d'un bloc, une lame large
+    # sur une plaque de trois cents traits figeait la fenêtre vingt secondes
+    bande = shapely.union_all(shapely.buffer(
+        shapely.get_parts(source), width / 2.0, cap_style=cap,
+        join_style=raccord, mitre_limit=miter_limit,
+        quad_segs=max(1, int(resolution))))
     if bande.is_empty:
         raise KnifeError('la bande calculée est vide.')
     return _contours(bande)

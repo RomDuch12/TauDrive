@@ -3817,6 +3817,16 @@ def autotest() -> int:
               f'{len(_bandes_kn)} réglages ; deux tracés {_deux_kn:.3f} mm²')
         _fen.w_join.setCurrentIndex(0)
         _fen.w_cap.setCurrentIndex(0)
+        # une lame large sur beaucoup de traits : vingt secondes d'un bloc
+        import time as _t_kn
+        _traits_kn = [[(i * 0.3, 0.0), (i * 0.3 + 0.2, 7.0)]
+                      for i in range(300)]
+        _t0_kn = _t_kn.process_time()
+        _large_kn = _kn.outline(_traits_kn, 19.0)
+        _t1_kn = _t_kn.process_time() - _t0_kn
+        check('couteau : une lame large sur 300 traits reste immédiate '
+              '(EX-334)', len(_large_kn) == 1 and _t1_kn < 2.0,
+              f'{_t1_kn:.2f} s')
         check('couteau : le dialogue annonce le résultat avant de le poser',
               'sans intersection' in _fen.w_note.text()
               and len(_fen.contours()) == 1 and _fen._ok.isEnabled(),

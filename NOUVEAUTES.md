@@ -508,3 +508,10 @@ TauDrive lui-même ne change pas dans cette version.
   tracés (EX-333).
   **À vérifier** : avec plusieurs tracés en chanfrein, l'angle où un contour
   fermé commence est maintenant traité comme les autres.
+
+### v1.304.0 — le couteau répond tout de suite, même avec une lame large
+
+- Une lame large sur un dessin chargé figeait la fenêtre Couteau : 23 secondes
+  pour 19 mm sur une plaque codée, à chaque changement de largeur. C'est
+  maintenant immédiat (EX-334).
+  **À vérifier** : rien ; le contour obtenu a la même forme.
