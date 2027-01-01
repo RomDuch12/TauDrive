@@ -5117,6 +5117,37 @@ def autotest() -> int:
               f'cœur {_dans_r[1]:.1f} et {_dans_r[2]:.1f} mm, creux du '
               f'« % » {_creux_r:.2f} mm')
 
+        # Épaissir (EX-313) : le creux d'un « g » gravait un chevron trop
+        # loin, et des contours qui se croisent s'élargissaient du mauvais
+        # côté.
+        import shapely as _sh_r
+
+        def _hors_bande(_cont, _l, _cote):
+            _tr = _sh_r.MultiLineString(
+                _tp_r.thicken(_cont, _l, 0.1, _cote))
+            _bord = _sh_r.MultiLineString(_cont)
+            _plein = _exact_r._surface(_cont)
+            _bande = _bord.buffer(_l + 0.01, join_style='mitre')
+            _attendu = (_plein.intersection if _cote == 'inside'
+                        else _sh_r.Polygon(_plein.envelope.buffer(9).exterior
+                                           ).difference)
+            _attendu = (_attendu(_bord.buffer(_l - 0.05))
+                        if _cote == 'inside' else
+                        _bord.buffer(_l - 0.05).difference(_plein))
+            return (_tr.difference(_bande).length, _attendu.difference(
+                _tr.buffer(0.08)).area)
+        _g_r = _hors_bande(_tv_r.outline(
+            'g', 7, 'C:/Windows/Fonts/framd.ttf'), 0.6, 'outside')
+        _deux_r = [_geo.rect_contour(10, 4), _geo.rect_contour(4, 10)]
+        _noeud_r = [[(0., 0.), (8., 6.), (8., 0.), (0., 6.), (0., 0.)]]
+        _bandes_r = [_hors_bande(_c, 0.5, _s) for _c in (_deux_r, _noeud_r)
+                     for _s in ('inside', 'outside')]
+        check('épaissir : ni chevron trop loin, ni mauvais côté (EX-313)',
+              _g_r[0] < 1e-6 and max(_b[0] for _b in _bandes_r) < 1e-6
+              and max(_b[1] for _b in _bandes_r) < 0.1,
+              f'« g » {_g_r[0]:.2f} mm dehors · croisés : '
+              f'{max(_b[1] for _b in _bandes_r):.3f} mm² oubliés')
+
         # Export en morceaux (EX-298) : le bord du dessin, posé sur la
         # frontière du dernier morceau à 1e-14 près, disparaissait.
         from engrave import morceaux as _mor_r

@@ -1423,8 +1423,15 @@ def thicken(polylines: list[G.Polyline], width: float,
     trous = (_holes([p for p in sources if ferme(p)])
              if side in ('inside', 'outside') else set())
 
-    def signes(poly: G.Polyline) -> tuple[tuple[int, ...], int]:
-        """Les côtés où décaler ce tracé, et combien de passages.
+    # des contours qui se croisent n'ont pas de côté : le même bord longe
+    # la matière tantôt à droite, tantôt à gauche. Décalés des deux côtés,
+    # le rognage à la matière ne garde que le bon.
+    croises = (side in ('inside', 'outside')
+               and _se_croisent([p for p in sources if ferme(p)]))
+
+    def signes(poly: G.Polyline) -> tuple[tuple[int, ...], int, bool]:
+        """Les côtés où décaler ce tracé, combien de passages, et s'il
+        faut les rogner à la matière.
 
         Un décalage positif part à droite du sens de parcours : pour un
         contour trigonométrique, c'est l'extérieur. Le sens d'un DXF
@@ -1438,30 +1445,113 @@ def thicken(polylines: list[G.Polyline], width: float,
         deux fois trop large, et débordé de la pièce.
         """
         if side not in ('inside', 'outside') or not ferme(poly):
-            return (1, -1), count_deux
+            return (1, -1), count_deux, False
         aire = _signed_area(poly)
+        if croises:
+            return (1, -1), count_un, True
         if abs(aire) < 1e-12:
-            return (1, -1), count_deux
+            return (1, -1), count_deux, False
         dehors = 1 if aire > 0 else -1
         if id(poly) in trous:
             dehors = -dehors
-        return ((dehors,) if side == 'outside' else (-dehors,)), count_un
+        return ((dehors,) if side == 'outside' else (-dehors,)), count_un, True
 
     ajoutes: list[G.Polyline] = []
     # les passages d'un seul côté, à part : ils seront rognés à la matière
     d_un_cote: list[G.Polyline] = []
     for poly in sources:
-        cotes, count = signes(poly)
+        cotes, count, rogne = signes(poly)
         for i in range(1, count + 1):
             offset = i * step
             for sign in cotes:
                 shifted = _offset_polyline(poly, sign * offset)
                 if shifted:
-                    (d_un_cote if len(cotes) == 1 else ajoutes).append(shifted)
+                    (d_un_cote if rogne else ajoutes).extend(
+                        _sans_boucles(poly, shifted, offset))
     if d_un_cote:
         ajoutes += _clip_side(d_un_cote, [p for p in sources if ferme(p)],
                               side)
     return list(polylines) + normalise(polylines, ajoutes, step)
+
+
+def _se_croisent(contours: list[G.Polyline]) -> bool:
+    """Vrai si un contour se recoupe, ou en croise un autre."""
+    try:
+        import shapely
+    except ImportError:
+        return False
+    anneaux = [shapely.LinearRing(c) for c in contours if len(c) >= 4]
+    if not anneaux:
+        return False
+    return bool(not shapely.is_simple(anneaux).all()
+                or shapely.STRtree(anneaux).query(
+                    anneaux, predicate='crosses').size)
+
+
+def _sans_boucles(source: G.Polyline, decale: G.Polyline,
+                  offset: float) -> list[G.Polyline]:
+    """`decale` sans les boucles qui s'éloignent de plus d'`offset`.
+
+    Au creux d'un angle, un côté plus court que le décalage se retourne, et
+    ses voisins se croisent au-delà de la largeur demandée : un chevron se
+    gravait au-dessus du creux d'un « g », jusqu'à 0,9 mm trop loin sur une
+    écriture. Seul un côté retourné **et** trop loin fait rogner ; tout le
+    reste sort tel quel.
+    """
+    if len(source) != len(decale) or len(source) < 4:
+        return [decale]
+    import numpy as np
+    a, b = np.array(source, dtype=float), np.array(decale, dtype=float)
+    db = np.diff(b, axis=0)
+    rangs = np.nonzero((np.diff(a, axis=0) * db).sum(axis=1) < -1e-12)[0]
+    if not len(rangs):
+        return [decale]
+    try:
+        import shapely
+    except ImportError:
+        return [decale]
+    ligne = shapely.LineString(a)
+    shapely.prepare(ligne)
+    loin = np.zeros(len(rangs), dtype=bool)
+    for t in (0.02, 0.5, 0.98):
+        loin |= ~shapely.dwithin(ligne, shapely.points(
+            b[rangs] + db[rangs] * t), offset * 1.001 + 1e-4)
+    if not loin.any():
+        return [decale]
+    # Le côté fautif et ses deux voisins, rien d'autre : ailleurs, l'onglet
+    # rabattu d'une pointe passe un peu la largeur, et se garde.
+    n = len(db)
+    suspects = rangs[loin]
+    ferme = decale[0] == decale[-1]
+    voisins = np.concatenate([suspects, suspects - 1, suspects + 1])
+    suspects = set((voisins % n if ferme else voisins.clip(0, n - 1)).tolist())
+    bande = shapely.buffer(ligne, offset + 1e-4, join_style='mitre',
+                           mitre_limit=MITER_LIMIT)
+    sortie: list[G.Polyline] = []
+    courant: G.Polyline = []
+    for k in range(n):
+        p, q = decale[k], decale[k + 1]
+        if k in suspects:
+            reste = shapely.intersection(shapely.LineString([p, q]), bande)
+            bouts = [[(float(x), float(y)) for x, y in m.coords]
+                     for m in (getattr(reste, 'geoms', None) or [reste])
+                     if m.geom_type == 'LineString' and m.length > 1e-6]
+        else:
+            bouts = [[p, q]]
+        for bout in bouts:
+            if courant and math.dist(courant[-1], bout[0]) < 1e-9:
+                courant.extend(bout[1:])
+            else:
+                if len(courant) > 1:
+                    sortie.append(courant)
+                courant = list(bout)
+    if len(courant) > 1:
+        sortie.append(courant)
+    # un contour fermé, coupé ailleurs, ne l'est pas à son point de départ
+    if ferme and len(sortie) > 1 \
+            and math.dist(sortie[-1][-1], sortie[0][0]) < 1e-9:
+        sortie[0] = sortie.pop() + sortie[0][1:]
+    return sortie
 
 
 def _clip_side(passages: list[G.Polyline], contours: list[G.Polyline],

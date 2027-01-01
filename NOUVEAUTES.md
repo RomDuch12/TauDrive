@@ -321,3 +321,13 @@ TauDrive lui-même ne change pas dans cette version.
   **À vérifier** : un dessin dont un contour se recoupe, rempli avec retrait
   ou en anneaux, peut graver moins de surface qu'avant. Regardez l'aperçu
   avant de relancer une série.
+
+### v1.284.0 — épaissir reste dans la largeur demandée
+
+- **Plus de chevron trop loin** : au creux d'un angle, un « g » ou une
+  écriture épaissis gravaient un petit « V » au-delà de la largeur demandée,
+  jusqu'à 0,9 mm trop loin (EX-313).
+- **Épaissir dedans ou dehors** marche aussi sur des contours qui se croisent
+  ou se recoupent : des bandes entières manquaient (EX-313).
+  **À vérifier** : un dessin épaissi peut sortir un peu différent d'avant à
+  ces endroits. Regardez l'aperçu avant de relancer une série.
