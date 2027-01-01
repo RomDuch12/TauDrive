@@ -727,7 +727,7 @@ def read(raw: bytes, tolerance_mm: float = 0.02, *, ask=None
     echelle, note = _document_scale(racine)
     rapport = {'echelle_mm': echelle, 'note': note,
                'textes': 0, 'images': 0, 'usages': 0, 'masques': 0,
-               'invisibles': 0,
+               'invisibles': 0, 'rognes': 0, 'depassent': 0,
                'police_substituee': {},
                'avertissement': _vieux_pixels(racine, echelle)}
 
@@ -748,7 +748,8 @@ def read(raw: bytes, tolerance_mm: float = 0.02, *, ask=None
           ask_une_fois, _props(racine), reemplois)
     if not polys:
         # rien ne se voit : mieux vaut tout montrer que refuser le fichier
-        polys, rapport['invisibles'] = reemplois.invisibles, 0
+        polys = reemplois.invisibles
+        rapport.update(invisibles=0, rognes=0, depassent=0)
     return ([p for p in polys if len(p) >= 2], rapport)
 
 
@@ -766,7 +767,7 @@ _HERITEES = ('font-size', 'font-family', 'text-anchor', 'visibility',
 
 #: Propriétés de présentation lues sur un élément.
 _PRESENTATION = _HERITEES[:-1] + ('display', 'opacity', 'font',
-                                  'baseline-shift')
+                                  'baseline-shift', 'clip-path')
 
 #: `xml:space`, l'ancêtre de `white-space`.
 _XML_SPACE = '{http://www.w3.org/XML/1998/namespace}space'
@@ -1347,6 +1348,10 @@ class _Reemplois:
         self.invisibles: list = []
         #: boîtes d'éléments en cours de calcul, l'une dans l'autre
         self.boites = 0
+        #: boîte de chaque découpe (`clipPath`), dans son repère
+        self.decoupes: dict = {}
+        #: vrai quand l'élément qui vient est déjà en train d'être découpé
+        self.decoupe = False
         #: la fenêtre : ce que valent cent pour cent
         boite = _numbers(racine.get('viewBox', ''))
         self.vue = (tuple(boite[2:4]) if len(boite) >= 4 else tuple(
@@ -1408,6 +1413,61 @@ def _choisi(switch) -> list:
     return enfants[:1]
 
 
+#: Ce qui dépasse d'une découpe de moins que cette part ne compte pas.
+_MARGE_DECOUPE = 0.01
+
+
+def _boite_decoupe(valeur: str, tolerance: float, rapport: dict,
+                   reemplois: _Reemplois, vue: tuple) -> tuple | None:
+    """La boîte d'un `clip-path: url(#…)`, ou rien si elle n'est pas sûre."""
+    lien = re.match(r'url\(\s*["\']?#([^"\')]*)["\']?\s*\)', valeur.strip())
+    cible = reemplois.par_id.get(lien[1].strip()) if lien else None
+    if (cible is None or _tag(cible) != 'clipPath'
+            or cible.get('clipPathUnits') == 'objectBoundingBox'):
+        return None
+    cle = (lien[1].strip(), vue)
+    if cle not in reemplois.decoupes:
+        reemplois.decoupes[cle] = None           # une découpe d'elle-même
+        if reemplois.boites >= 3:
+            return None
+        props, dedans = _props(cible), []
+        reemplois.boites += 1
+        n = len(reemplois.invisibles)
+        _walk(cible, _transformation(
+            cible, _font_size(props.get('font-size')), vue, lambda: []),
+            tolerance, dedans, dict(rapport, police_substituee={}), None,
+            props, reemplois, vue)
+        reemplois.boites -= 1
+        dedans += reemplois.invisibles[n:]
+        del reemplois.invisibles[n:]
+        reemplois.decoupes[cle] = G.bounds(dedans) if dedans else None
+    return reemplois.decoupes[cle]
+
+
+def _rogne(boite: tuple, matrice, out: list, n: int, rapport: dict,
+           reemplois: _Reemplois) -> None:
+    """Écarte de `out[n:]` les tracés hors de la découpe.
+
+    Seule la boîte de la découpe compte : ce qui est écarté ne se voit
+    sûrement pas. Ce qui dépasse en partie reste entier, et se signale.
+    """
+    coins = [mat_apply(matrice, x, y)
+             for x in boite[::2] for y in boite[1::2]]
+    x0, y0, x1, y1 = G.bounds([coins])
+    marge = _MARGE_DECOUPE * max(x1 - x0, y1 - y0)
+    x0, y0, x1, y1 = x0 - marge, y0 - marge, x1 + marge, y1 + marge
+    gardes = []
+    for poly in filter(None, out[n:]):
+        a, b, c, d = G.bounds([poly])
+        if c < x0 or a > x1 or d < y0 or b > y1:
+            reemplois.invisibles.append(poly)
+            rapport['rognes'] += 1
+            continue
+        rapport['depassent'] += a < x0 or b < y0 or c > x1 or d > y1
+        gardes.append(poly)
+    out[n:] = gardes
+
+
 def _walk(element, matrice, tolerance: float, out: list, rapport: dict,
           ask=None, props: dict | None = None,
           reemplois: _Reemplois | None = None,
@@ -1445,6 +1505,18 @@ def _walk(element, matrice, tolerance: float, out: list, rapport: dict,
 
         locale = mat_mul(_transformation(enfant, corps, vue, contenu),
                          matrice)
+        if reemplois is not None:
+            libre, reemplois.decoupe = not reemplois.decoupe, False
+            if (libre and reemplois.trie and tag != 'svg'
+                    and mes_props.get('clip-path')):
+                boite = _boite_decoupe(mes_props['clip-path'], tolerance,
+                                       rapport, reemplois, vue)
+                if boite is not None:
+                    n, reemplois.decoupe = len(out), True
+                    _walk((enfant,), matrice, tolerance, out, rapport, ask,
+                          props, reemplois, vue)
+                    _rogne(boite, locale, out, n, rapport, reemplois)
+                    continue
         if tag in _GROUPS:
             if tag == 'svg' and reemplois is not None:
                 # un dessin posé dans un autre a sa place et sa `viewBox`

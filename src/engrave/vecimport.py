@@ -1381,6 +1381,14 @@ def read(path: str | pathlib.Path, *, tolerance_mm: float = TOLERANCE_MM,
             report.notes.append(
                 f"{note['invisibles']} élément(s) sans trait ni remplissage, "
                 'invisible(s) dans le dessin : non importé(s)')
+        if note.get('rognes'):
+            report.notes.append(
+                f"{note['rognes']} tracé(s) caché(s) par une découpe : "
+                'non importé(s)')
+        if note.get('depassent'):
+            report.notes.append(
+                f"{note['depassent']} tracé(s) dépassent d'une découpe : "
+                'importé(s) en entier')
         if note.get('avertissement'):
             report.notes.append(note['avertissement'])
     if not polys:

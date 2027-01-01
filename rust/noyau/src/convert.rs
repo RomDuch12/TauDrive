@@ -178,6 +178,12 @@ pub fn lire(source: &Path, tolerance: f64, polices: &mut Polices) -> Resultat<(C
                     s.invisibles
                 ));
             }
+            if s.rognes > 0 {
+                r.notes.push(format!("{} tracé(s) caché(s) par une découpe : non importé(s)", s.rognes));
+            }
+            if s.depassent > 0 {
+                r.notes.push(format!("{} tracé(s) dépassent d'une découpe : importé(s) en entier", s.depassent));
+            }
             r.notes.extend(s.avertissement);
             if s.usages > 0 {
                 r.non_geres.insert("références « use »".into(), s.usages);

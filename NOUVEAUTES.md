@@ -374,3 +374,12 @@ TauDrive lui-même ne change pas dans cette version.
   **À vérifier** : un SVG dont la page n'a pas les proportions de son dessin
   change d'échelle — il tient entier dans la page, comme à l'écran. Contrôlez
   la cote affichée à l'import.
+
+### v1.289.0 — ce qu'une découpe SVG cache ne se grave plus
+
+- Un dessin découpé (`clip-path`) gardait dans le fichier des tracés
+  invisibles, qui se gravaient. Ceux qui sont **entièrement** hors de la
+  découpe ne sont plus importés, et le rapport d'import les compte (EX-318).
+- TauConvert suit.
+  **À vérifier** : un tracé qui dépasse en partie d'une découpe est importé en
+  entier. Le rapport d'import le signale ; coupez-le à la main au besoin.

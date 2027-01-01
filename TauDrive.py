@@ -5626,6 +5626,18 @@ def autotest() -> int:
               and _b3[3] > 10,
               f'{_b1[2]:.1f} de large pour 100')
 
+        # ce qu'une découpe cache ne se grave pas (EX-318)
+        _dc = ('<clipPath id="c"><rect width="50" height="50"/></clipPath>'
+               '<g {}><rect width="9" height="9"/>'
+               '<rect x="40" width="30" height="9"/>'
+               '<rect x="80" width="9" height="9"/></g>')
+        _d1, _d2, _d3 = (_lire_svg(_dc.format(a)) for a in (
+            'clip-path="url(#c)"', 'style="clip-path:url(#c)" '
+            'transform="rotate(30)"', 'clip-path="url(#absent)"'))
+        check('SVG : ce qu une decoupe cache ne se grave pas (EX-318)',
+              (len(_d1[0]), _d1[1]['rognes'], _d1[1]['depassent'])
+              == (2, 1, 1) and len(_d2[0]) == 2 and len(_d3[0]) == 3)
+
         # un sélecteur fautif ne vise rien, et n'arrête pas la lecture
         check('SVG : un selecteur CSS fautif n arrete pas la lecture (EX-316)',
               len(_lire_svg('<style>#a > > rect{display:none}</style>'

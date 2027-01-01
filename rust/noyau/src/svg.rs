@@ -20,6 +20,9 @@ pub struct RapportSvg {
     pub usages: usize,
     /// Éléments sans trait ni remplissage, laissés de côté.
     pub invisibles: usize,
+    /// Tracés cachés par une découpe, et tracés qui en dépassent.
+    pub rognes: usize,
+    pub depassent: usize,
     pub substitutions: BTreeMap<String, usize>,
     pub avertissement: Option<String>,
 }
@@ -634,7 +637,10 @@ const HERITEES: [&str; 16] = [
     "efface",
 ];
 /// Celles qu'un enfant ne reçoit pas.
-const PROPRES: [&str; 5] = ["font-size", "display", "opacity", "font", "baseline-shift"];
+const PROPRES: [&str; 6] = ["font-size", "display", "opacity", "font", "baseline-shift", "clip-path"];
+
+/// Ce qui dépasse d'une découpe de moins que cette part ne compte pas.
+const MARGE_DECOUPE: f64 = 0.01;
 
 fn propriete(nom: &str) -> Option<&'static str> {
     HERITEES.iter().chain(&PROPRES).find(|c| **c == nom && nom != "efface").copied()
@@ -1196,6 +1202,10 @@ struct Reemplois<'a, 'i> {
     vue: Vue,
     /// Boîtes d'éléments en cours de calcul, l'une dans l'autre.
     boites: usize,
+    /// Boîte de chaque découpe (`clipPath`), dans son repère.
+    decoupes: HashMap<(String, u64, u64), Option<crate::geom::Boite>>,
+    /// Vrai quand l'élément qui vient est déjà en train d'être découpé.
+    decoupe: bool,
 }
 
 impl<'a, 'i> Reemplois<'a, 'i> {
@@ -1209,7 +1219,7 @@ impl<'a, 'i> Reemplois<'a, 'i> {
         let b = nombres(racine.attribute("viewBox").unwrap_or(""));
         let px = |nom: &str| longueur_mm(racine.attribute(nom).unwrap_or("")) / PX_MM;
         let vue = if b.len() >= 4 { (b[2], b[3]) } else { (px("width"), px("height")) };
-        Reemplois { par_id, en_cours: Vec::new(), reste: 100_000, vue, boites: 0 }
+        Reemplois { par_id, en_cours: Vec::new(), reste: 100_000, vue, boites: 0, decoupes: HashMap::new(), decoupe: false }
     }
 
     fn cible(&mut self, e: Node<'a, 'i>) -> Option<(Node<'a, 'i>, &'a str)> {
@@ -1498,7 +1508,7 @@ impl Lecteur<'_> {
 
     /// Les tracés d'un groupe dans son propre repère, pour en connaître la
     /// boîte ; le reste de la lecture n'en garde rien.
-    fn contenu<'a, 'i>(&mut self, e: Node<'a, 'i>, p: &Props, r: &mut Reemplois<'a, 'i>, vue: Vue) -> Resultat<Vec<Polyligne>> {
+    fn contenu<'a, 'i>(&mut self, e: Node<'a, 'i>, m: Matrice, p: &Props, r: &mut Reemplois<'a, 'i>, vue: Vue) -> Resultat<Vec<Polyligne>> {
         if r.boites >= 3 {
             return Ok(Vec::new()); // boîtes dans des boîtes
         }
@@ -1508,12 +1518,59 @@ impl Lecteur<'_> {
             std::mem::take(&mut self.invisibles),
             std::mem::take(&mut self.rapport),
         );
-        let fini = self.parcourt(e, IDENTITE, Some(p), r, vue);
+        let fini = self.parcourt(e, m, Some(p), r, vue);
         let mut dedans = std::mem::take(&mut self.out);
         dedans.append(&mut self.invisibles);
         (self.out, self.invisibles, self.rapport) = avant;
         r.boites -= 1;
         fini.map(|()| dedans)
+    }
+
+    /// La boîte d'un `clip-path: url(#…)`, ou rien si elle n'est pas sûre.
+    fn boite_decoupe<'a, 'i>(&mut self, valeur: &str, r: &mut Reemplois<'a, 'i>, vue: Vue) -> Resultat<Option<crate::geom::Boite>> {
+        let nom = || {
+            let (dedans, _) = valeur.trim().strip_prefix("url(")?.split_once(')')?;
+            dedans.trim().trim_matches(['"', '\'']).strip_prefix('#').map(str::trim)
+        };
+        let Some((nom, cible)) = nom().and_then(|n| Some((n, *r.par_id.get(n)?))) else { return Ok(None) };
+        if cible.tag_name().name() != "clipPath" || cible.attribute("clipPathUnits") == Some("objectBoundingBox") {
+            return Ok(None);
+        }
+        let cle = (nom.to_string(), vue.0.to_bits(), vue.1.to_bits());
+        if let Some(b) = r.decoupes.get(&cle) {
+            return Ok(*b);
+        }
+        r.decoupes.insert(cle.clone(), None); // une découpe d'elle-même
+        let p = Props::de(cible, None, &self.styles);
+        let style = self.styles.de(cible).to_string();
+        let m = matrice(cible, &style, p.taille, vue, &mut || Ok(Vec::new()))?;
+        let dedans = self.contenu(cible, m, &p, r, vue)?;
+        let boite = crate::geom::bornes(&dedans);
+        r.decoupes.insert(cle, boite);
+        Ok(boite)
+    }
+
+    /// Écarte de `out[n..]` les tracés hors de la découpe. Seule sa boîte
+    /// compte : ce qui est écarté ne se voit sûrement pas. Ce qui dépasse en
+    /// partie reste entier, et se signale.
+    fn rogne(&mut self, b: crate::geom::Boite, m: Matrice, n: usize) {
+        let coins = [(b.0, b.1), (b.0, b.3), (b.2, b.1), (b.2, b.3)].map(|q| applique(m, q)).to_vec();
+        let Some((x0, y0, x1, y1)) = crate::geom::bornes(&[coins]) else { return };
+        let marge = MARGE_DECOUPE * (x1 - x0).max(y1 - y0);
+        let (x0, y0, x1, y1) = (x0 - marge, y0 - marge, x1 + marge, y1 + marge);
+        for poly in self.out.split_off(n) {
+            let un = [poly];
+            let bornes = crate::geom::bornes(&un);
+            let [poly] = un;
+            let Some((a, b, c, d)) = bornes else { continue };
+            if c < x0 || a > x1 || d < y0 || b > y1 {
+                self.invisibles.push(poly);
+                self.rapport.rognes += 1;
+                continue;
+            }
+            self.rapport.depassent += usize::from(a < x0 || b < y0 || c > x1 || d > y1);
+            self.out.push(poly);
+        }
     }
 
     fn suite<'a, 'i>(
@@ -1540,9 +1597,20 @@ impl Lecteur<'_> {
             let cotes = Cotes::de(enfant, &style, p.taille, vue);
             let tolerance = self.tolerance;
             let sienne = matrice(enfant, &style, p.taille, vue, &mut || {
-                if groupe { self.contenu(enfant, &p, r, vue) } else { Ok(primitive(tag, &cotes, tolerance)) }
+                if groupe { self.contenu(enfant, IDENTITE, &p, r, vue) } else { Ok(primitive(tag, &cotes, tolerance)) }
             })?;
             let mut locale = compose(sienne, m);
+            let libre = !std::mem::take(&mut r.decoupe);
+            if libre && !self.styles.incomplet && tag != "svg" && !p.get("clip-path").is_empty() {
+                if let Some(b) = self.boite_decoupe(p.get("clip-path"), r, vue)? {
+                    let n = self.out.len();
+                    r.decoupe = true;
+                    let un: Box<dyn Iterator<Item = Node<'a, 'i>>> = Box::new(std::iter::once(enfant));
+                    self.suite(un, m, props, r, vue)?;
+                    self.rogne(b, locale, n);
+                    continue;
+                }
+            }
             if groupe {
                 let mut sa_vue = vue;
                 if tag == "svg" {
@@ -1692,7 +1760,7 @@ pub fn lire(brut: &[u8], tolerance_mm: f64, polices: &mut Polices) -> Resultat<(
     if l.out.is_empty() {
         // rien ne se voit : mieux vaut tout montrer que refuser le fichier
         l.out = std::mem::take(&mut l.invisibles);
-        l.rapport.invisibles = 0;
+        (l.rapport.invisibles, l.rapport.rognes, l.rapport.depassent) = (0, 0, 0);
     }
     l.out.retain(|p| p.len() >= 2);
     Ok((l.out, l.rapport))
@@ -1805,6 +1873,26 @@ mod tests {
         // les blancs de part et d'autre du H : 3,2, étirés avec les lettres
         let (pose, etire) = (large(r#"textLength="200""#), large(r#"textLength="200" lengthAdjust="spacingAndGlyphs""#));
         assert!((pose - 196.8).abs() < 0.3 && (etire - 181.4).abs() < 0.3, "{pose} {etire}");
+    }
+
+    #[test]
+    fn decoupes() {
+        let d = |clip: &str, a: &str| {
+            let (p, r) = lit(&format!(
+                r#"<clipPath id="c" {clip}><rect width="50" height="50"/></clipPath><g clip-path="url(#c)" {a}><rect width="9" height="9"/><rect x="40" width="30" height="9"/><rect x="80" width="9" height="9"/></g>"#
+            ));
+            (p.len(), r.rognes, r.depassent)
+        };
+        assert_eq!(d("", ""), (2, 1, 1));
+        assert_eq!(d("", r#"transform="scale(3) rotate(20)""#).0, 2);
+        assert_eq!(d(r#"transform="scale(2)""#, ""), (3, 0, 0));
+        assert_eq!(d(r#"clipPathUnits="objectBoundingBox""#, ""), (3, 0, 0));
+        assert_eq!(d("", r#"style="clip-path:none""#), (3, 0, 0));
+        // tout est caché : mieux vaut tout montrer que refuser le fichier
+        assert_eq!(d(r#"transform="translate(900)""#, ""), (3, 0, 0));
+        // une découpe qui se découpe elle-même
+        let (p, _) = lit(r##"<clipPath id="c"><g clip-path="url(#c)"><rect width="9" height="9"/></g></clipPath><rect width="5" height="5" clip-path="url(#c)"/>"##);
+        assert_eq!(p.len(), 1);
     }
 
     #[test]
