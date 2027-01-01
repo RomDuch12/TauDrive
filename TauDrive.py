@@ -7892,6 +7892,34 @@ def autotest() -> int:
               max(_loins_dt[:3]) < 0.36 and _loins_dt[3] < 0.72,
               ' · '.join(f'{_d:.2f}' for _d in _loins_dt) + ' mm')
 
+        # Aux pointes (EX-320), un passage reste parallèle à son trait : il
+        # s'inclinait, et la bande se creusait ou débordait.
+        import math as _math_po
+        _pires_po, _portees_po = [], []
+        for _deg_po in (4, 12, 25, 33, 41, 60):
+            _a_po = _math_po.radians(_deg_po)
+            _traits_po = [(8.0, 0.0), (0.0, 0.0),
+                          (8 * _math_po.cos(_a_po), 8 * _math_po.sin(_a_po))]
+            _bande_po = _tp_en.thicken([_traits_po], 0.6, 0.05)
+            _pires_po.append(max(
+                # écart du passage à un multiple du pas, loin de la pointe
+                abs(_d / 0.05 - round(_d / 0.05)) * 0.05
+                for _p in _bande_po for _r, _s in zip(_p, _p[1:])
+                if _math_po.dist(_r, _s) > 2.0
+                for _d in (min(_tp_en._point_segment(
+                    _r[0] + (_s[0] - _r[0]) * _t,
+                    _r[1] + (_s[1] - _r[1]) * _t, _q, (0.0, 0.0))
+                    for _q in (_traits_po[0], _traits_po[2]))
+                    for _t in (0.2, 0.8))))
+            _portees_po.append(max(
+                _math_po.hypot(_x, _y) for _p in _bande_po for _x, _y in _p
+                if _x * _math_po.cos(_a_po / 2)
+                + _y * _math_po.sin(_a_po / 2) < 0))
+        check('épaissir : les passages restent parallèles aux pointes (EX-320)',
+              max(_pires_po) < 1e-6 and max(_portees_po) < 4.2 * 0.3,
+              f'écart au pas {max(_pires_po):.4f} mm · '
+              f'pointe à {max(_portees_po):.2f} mm au plus')
+
         # Plafond des passages (EX-261). Une épaisseur de 1 000 mm au pas
         # courant demandait vingt mille passages d'un cercle de 1,4 m, que
         # le rognage à la matière ne finissait pas : le fichier figeait

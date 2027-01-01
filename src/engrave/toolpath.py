@@ -1461,14 +1461,14 @@ def thicken(polylines: list[G.Polyline], width: float,
     d_un_cote: list[G.Polyline] = []
     for poly in sources:
         cotes, count, rogne = signes(poly)
-        poly = _bouts_nets(poly)
+        pointes = _pointes(poly) if len(poly) > 1 else []
         for i in range(1, count + 1):
             offset = i * step
             for sign in cotes:
-                shifted = _offset_polyline(poly, sign * offset)
-                if shifted:
+                if len(poly) > 1:
                     (d_un_cote if rogne else ajoutes).extend(
-                        _sans_boucles(poly, shifted, offset))
+                        _sans_boucles(*_passage(poly, sign * offset, pointes),
+                                      offset))
     if d_un_cote:
         ajoutes += _clip_side(d_un_cote, [p for p in sources if ferme(p)],
                               side)
@@ -1658,45 +1658,86 @@ MITER_LIMIT = 4.0
 DEMI_TOUR = 1e-4
 
 
-def _demi_tours(poly: G.Polyline) -> list[int]:
-    """Les rangs où un tracé, sans points doublés, revient sur ses pas."""
-    ferme = poly[0] == poly[-1]
+def _pointes(poly: G.Polyline) -> list[int]:
+    """Les rangs des sommets trop aigus pour l'onglet d'`_offset_polyline`."""
+    ferme = poly[0] == poly[-1] and len(poly) > 2
     pts = poly[:-1] if ferme else poly
     n = len(pts)
-    if n < 2:
-        return []
+    bord = range(n) if ferme else range(1, n - 1)
+    # 1 + cos <= 1 / MITER_LIMIT, sans diviser par les longueurs
+    seuil = 1.0 / MITER_LIMIT - 1.0
     if n > 48:
         import numpy as np
         p = np.array(pts, dtype=float)
         u = p - np.roll(p, 1, axis=0)
         v = np.roll(p, -1, axis=0) - p
-        dot = (u * v).sum(axis=1)
-        vus = np.nonzero((dot < 0) & (
-            np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])
-            <= -DEMI_TOUR * dot))[0].tolist()
-        return [i for i in vus if ferme or 0 < i < n - 1]
+        vus = (u * v).sum(axis=1) <= seuil * np.sqrt(
+            (u * u).sum(axis=1) * (v * v).sum(axis=1)) * (1 - 1e-9)
+        return [i for i in np.nonzero(vus)[0].tolist() if i in bord]
     out = []
-    for i in range(0 if ferme else 1, n if ferme else n - 1):
-        (ax, ay), (bx, by), (cx, cy) = pts[i - 1], pts[i], pts[(i + 1) % n]
-        ux, uy, vx, vy = bx - ax, by - ay, cx - bx, cy - by
-        dot = ux * vx + uy * vy
-        if dot < 0 and abs(ux * vy - uy * vx) <= -DEMI_TOUR * dot:
+    for i in bord:
+        (ax, ay), (x, y), (bx, by) = pts[i - 1], pts[i], pts[(i + 1) % n]
+        ux, uy, vx, vy = x - ax, y - ay, bx - x, by - y
+        if ux * vx + uy * vy <= seuil * math.sqrt(
+                (ux * ux + uy * uy) * (vx * vx + vy * vy)) * (1 - 1e-9):
             out.append(i)
     return out
 
 
-def _bouts_nets(poly: G.Polyline) -> G.Polyline:
-    """`poly`, chaque demi-tour doublé, pour que l'épaississement s'y arrête
-    net. L'onglet n'y a pas de sens : il jetait le sommet à quatre fois la
-    largeur, de travers."""
-    rangs = _demi_tours(poly)
-    if not rangs:
-        return poly
-    ferme = poly[0] == poly[-1]
-    out, vus = [], set(rangs)
-    for i, q in enumerate(poly[:-1] if ferme else poly):
-        out.extend((q, q) if i in vus else (q,))
-    return out + [out[0]] if ferme else out
+def _passage(poly: G.Polyline, offset: float, pointes: list[int]
+             ) -> tuple[G.Polyline, G.Polyline]:
+    """`poly` décalé de `offset` pour l'épaissir, et `poly` aux mêmes rangs.
+
+    Comme `_offset_polyline`, sauf aux pointes. Là, rabattre le sommet sur la
+    bissectrice incline tout le segment : la bande se resserre en approchant
+    du bout. Un passage reste ici **parallèle** à son trait jusqu'à la
+    limite d'onglet, où il est coupé d'équerre — deux points pour un sommet.
+    Du côté du creux, l'onglet va à son vrai croisement, si les segments y
+    vont. À un demi-tour, il s'arrête au droit du bout.
+    """
+    decale = _offset_polyline(poly, offset)
+    if not pointes:
+        return poly, decale
+    ferme = poly[0] == poly[-1] and len(poly) > 2
+    pts = poly[:-1] if ferme else poly
+    n = len(pts)
+    src, out = list(pts), decale[:n]
+    # de la fin vers le début : un sommet doublé ne décale pas les suivants
+    for i in reversed(pointes):
+        p = pts[i]
+        (ax, ay), (bx, by) = pts[i - 1], pts[(i + 1) % n]
+        x, y = p
+        u, v = _unit(x - ax, y - ay), _unit(bx - x, by - y)
+        if u is None or v is None:
+            continue
+        # la normale d'une direction (x, y) est (y, -x)
+        denom = 1.0 + u[0] * v[0] + u[1] * v[1]
+        if denom < DEMI_TOUR ** 2 / 2:
+            out[i:i + 1] = [(x + u[1] * offset, y - u[0] * offset),
+                            (x + v[1] * offset, y - v[0] * offset)]
+            src.insert(i, p)
+            continue
+        cosinus = math.sqrt(denom / 2)
+        sinus = math.sqrt(max(0.0, 1.0 - denom / 2))
+        mx, my = _unit(u[1] + v[1], -u[0] - v[0])
+        portee = abs(offset) / cosinus
+        dehors = (mx * (u[0] - v[0]) + my * (u[1] - v[1])) * offset > 0
+        if portee <= MITER_LIMIT * abs(offset) or not dehors and (
+                portee * sinus <= min(math.hypot(x - ax, y - ay),
+                                      math.hypot(bx - x, by - y))):
+            k = offset / cosinus
+            out[i] = (x + mx * k, y + my * k)
+        elif dehors:
+            t = abs(offset) * (MITER_LIMIT - cosinus) / sinus
+            out[i:i + 1] = [(x + u[1] * offset + u[0] * t,
+                             y - u[0] * offset + u[1] * t),
+                            (x + v[1] * offset - v[0] * t,
+                             y - v[0] * offset - v[1] * t)]
+            src.insert(i, p)
+    if ferme:
+        src.append(src[0])
+        out.append(out[0])
+    return src, out
 
 
 def _offset_polyline(poly: G.Polyline, offset: float) -> G.Polyline:

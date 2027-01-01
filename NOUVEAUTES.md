@@ -392,3 +392,12 @@ TauDrive lui-même ne change pas dans cette version.
 - Les autres tracés sortent exactement comme avant.
   **À vérifier** : un travail déjà enregistré qui épaissit un tel tracé se
   grave autrement, sans l'éventail. Comparez l'aperçu avant de relancer.
+
+### v1.291.0 — des pointes épaissies à la bonne largeur
+
+- **Un trait épaissi garde sa largeur jusqu'au bout de ses pointes.** Aux
+  angles de moins de 41° environ, les passages s'inclinaient : la bande
+  débordait, ou laissait un vide près de la pointe (EX-320).
+- La pointe s'avance aussi loin qu'avant ; très aiguë, elle finit d'équerre.
+  **À vérifier** : un travail enregistré qui épaissit des angles aigus se grave
+  un peu autrement. Comparez l'aperçu avant de relancer une série.
