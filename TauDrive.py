@@ -1286,6 +1286,24 @@ def autotest() -> int:
               and any('passes' in e for e in ecarts)
               and any('Satinage' in e for e in ecarts),
               f'{len(ecarts)} modification(s)')
+        # chaque réglage qui change la gravure est suivi
+        _muets_j = []
+        for _c_j in _dcj.fields(PRESET_RECIPES[1]):
+            if _c_j.name in ('name', 'treatment', 'folder', 'comment'):
+                continue
+            _v_j = getattr(PRESET_RECIPES[1], _c_j.name)
+            _n_j = (not _v_j if isinstance(_v_j, bool) else _v_j + 1
+                    if isinstance(_v_j, (int, float)) else 'autre')
+            _e_j = []
+            for _r_j in (PRESET_RECIPES[1], _dcj.replace(
+                    PRESET_RECIPES[1], **{_c_j.name: _n_j})):
+                _d_j = Document(name='j')
+                _d_j.add(Rect(recipe=_r_j))
+                _e_j.append(journal.snapshot(_d_j))
+            if len(journal.differences(*_e_j)) != 1:
+                _muets_j.append(_c_j.name)
+        check('journal : aucun réglage gravé ne change en silence (EX-337)',
+              not _muets_j, f'{_muets_j}')
         with tempfile.TemporaryDirectory() as tmp:
             journal.append(tmp, doc_j.name,
                            journal.render(etat1, [], rang=1, dossier='a',
@@ -8731,6 +8749,41 @@ def autotest() -> int:
               == {PRESET_RECIPES[2].name}
               and _lot.common_recipe(formes_lot) is not None,
               f'mêlée → {PRESET_RECIPES[2].name}')
+
+        # un champ mêlé, « — », n'a pas de cran suivant : la flèche
+        # imposait sa valeur cachée, -20,95 mm de décalage, à tout le lot
+        import dataclasses as _dc_lm
+        _pan_lm = _lot.LotPanel()
+        _mal_lm = []
+        for _nom_lm, _ch_lm, _v_lm in (
+                ('w_margin', 'frame_margin_mm', (1.0, 3.0)),
+                ('w_offset', 'frame_offset_mm', (0.0, 0.1)),
+                ('w_line', 'line_width_mm', (0.0, 0.5)),
+                ('w_rot', 'rotation_deg', (0.0, 90.0))):
+            for _sens_lm in (1, -1):
+                _f_lm = [Rect(width=5, height=5), Rect(x=9, width=5, height=5)]
+                for _s_lm, _x_lm in zip(_f_lm, _v_lm):
+                    setattr(_s_lm, _ch_lm, _x_lm)
+                _pan_lm.set_lot(_f_lm, doc_lot)
+                getattr(_pan_lm, _nom_lm).spin.stepBy(_sens_lm)
+                if tuple(getattr(s, _ch_lm) for s in _f_lm) != _v_lm:
+                    _mal_lm.append((_nom_lm, _sens_lm))
+                # commune et nulle : ni marge ni épaisseur sous zéro
+                for _s_lm in _f_lm:
+                    setattr(_s_lm, _ch_lm, 0.0)
+                _pan_lm.set_lot(_f_lm, doc_lot)
+                getattr(_pan_lm, _nom_lm).spin.stepBy(-1)
+                if (_nom_lm in ('w_margin', 'w_line')
+                        and getattr(_f_lm[0], _ch_lm) < 0):
+                    _mal_lm.append((_nom_lm, 'négatif'))
+        # et une process qui ne diffère que par sa hachure n'est pas commune
+        _f_lm = [Rect(recipe=PRESET_RECIPES[1]),
+                 Rect(recipe=_dc_lm.replace(PRESET_RECIPES[1],
+                                            hatch_angle_deg=33.0))]
+        check('lot : valeurs mêlées intactes, process commune vérifiée en '
+              'entier (EX-336)',
+              not _mal_lm and _lot.common_recipe(_f_lm) is None,
+              f'4 champs, 2 sens ; {_mal_lm}')
 
         window.lot.w_offset.setValue(0.25)
         window.lot.w_margin.setValue(3.0)

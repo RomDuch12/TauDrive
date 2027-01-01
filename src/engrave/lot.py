@@ -29,6 +29,8 @@ détruirait le travail sans que rien ne l'annonce.
 """
 from __future__ import annotations
 
+import dataclasses
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QLabel,
@@ -77,9 +79,23 @@ def common_recipe(shapes: list[Shape]) -> Recipe | None:
 
 
 def _signature(recipe: Recipe) -> tuple:
-    return (recipe.name, recipe.tool_number, recipe.power_percent,
-            recipe.frequency_khz, recipe.pulse_width_ns, recipe.speed_mm_min,
-            recipe.passes, recipe.hatch_mm)
+    # tout ce qui se grave : un angle de hachure ou une oscillation qui
+    # diffère n'est pas la même process. Le rangement n'en dit rien.
+    return tuple(getattr(recipe, c.name) for c in dataclasses.fields(recipe)
+                 if c.name not in ('folder', 'comment', 'treatment'))
+
+
+def _montre(widget: Spin, valeur, lo: float, absente: float) -> None:
+    """Affiche une valeur partagée, ou « — » si elle ne l'est pas.
+
+    La valeur absente n'est dans les bornes du champ que le temps où elle
+    sert : sinon une marge descendait sous zéro.
+    """
+    partagee = valeur is not None
+    widget.setSpecialValueText('' if partagee else MIXED)
+    widget.setRange(min(lo, valeur) if partagee else absente,
+                    widget.maximum())
+    widget.setValue(valeur if partagee else absente)
 
 
 def measure(shapes: list[Shape], document: Document) -> tuple[float, float]:
@@ -358,8 +374,7 @@ class LotPanel(QWidget):
         self.w_dy.setValue(max(self._h0, 0.001))
 
         angle = common(formes, 'rotation_deg')
-        self.w_rot.setSpecialValueText('' if angle is not None else MIXED)
-        self.w_rot.setValue(angle if angle is not None else self.w_rot.minimum())
+        _montre(self.w_rot, angle, -360.0, MIXED_ANGLE)
 
         self._fill_recipes()
         self._fill_frame()
@@ -402,14 +417,12 @@ class LotPanel(QWidget):
         index = self.w_frame.findData(cadre)
         self.w_frame.setCurrentIndex(index if index >= 0 else 0)
         self.w_frame.blockSignals(False)
-        for widget, champ in ((self.w_margin, 'frame_margin_mm'),
-                              (self.w_offset, 'frame_offset_mm'),
-                              (self.w_line, 'line_width_mm')):
-            valeur = common(self._shapes, champ)
+        for widget, champ, lo, absente in (
+                (self.w_margin, 'frame_margin_mm', 0.0, MIXED_MM),
+                (self.w_offset, 'frame_offset_mm', -20.0, MIXED_OFFSET),
+                (self.w_line, 'line_width_mm', 0.0, MIXED_MM)):
             widget.blockSignals(True)
-            widget.setSpecialValueText('' if valeur is not None else MIXED)
-            widget.setValue(valeur if valeur is not None
-                            else widget.minimum())
+            _montre(widget, common(self._shapes, champ), lo, absente)
             widget.blockSignals(False)
 
     def _fill_measures(self) -> None:
@@ -529,10 +542,15 @@ class LotPanel(QWidget):
         if (hasattr(widget, 'specialValueText') and widget.specialValueText()
                 and valeur == widget.minimum()):
             return                      # champ mêlé, non touché
+        if champ in ('frame_margin_mm', 'line_width_mm'):
+            valeur = max(0.0, valeur)   # tapée dans un champ mêlé
         for forme in self._shapes:
             setattr(forme, champ, valeur)
         if hasattr(widget, 'setSpecialValueText'):
-            widget.setSpecialValueText('')
+            widget.blockSignals(True)
+            _montre(widget, valeur, -20.0 if champ == 'frame_offset_mm'
+                    else 0.0, MIXED_MM)
+            widget.blockSignals(False)
         self.changed.emit()
 
     def _apply_recipe(self) -> None:

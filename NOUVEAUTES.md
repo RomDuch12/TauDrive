@@ -526,3 +526,16 @@ TauDrive lui-même ne change pas dans cette version.
   **À vérifier** : les documents existants se gravent à l'identique. Un nouveau
   traitement avec ce modèle grave un trait plus large, à valider sur chute. Un
   modèle déjà rangé sur le poste garde son ancien pas.
+
+### v1.306.0 — régler un lot n'efface plus ce qui diffère
+
+- Dans les propriétés d'un lot, une flèche du clavier sur un champ « — »
+  imposait une valeur absurde à toutes les formes (20,95 mm de retrait pour le
+  décalage). Le champ ne bouge plus tant qu'on n'y tape rien (EX-336).
+- Régler la puissance de formes qui ne différaient que par la hachure ou
+  l'oscillation effaçait ces différences. Seule la forme cliquée est réglée
+  maintenant, et le bandeau le dit (EX-336).
+- Le journal des exports suit aussi le croisement et la rotation des hachures,
+  le retrait, le remplissage, l'enchaînement et l'oscillation (EX-337).
+  **À vérifier** : un coupon dont les cases ne diffèrent que par l'angle de
+  hachure ou l'oscillation, s'il a été réglé d'un bloc avant cette version.

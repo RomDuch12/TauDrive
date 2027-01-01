@@ -41,10 +41,28 @@ TRACKED: tuple[tuple[str, str, str], ...] = (
     ('hatch_mm', 'hachure', '{:g} mm'),
     ('hatch_angle_deg', 'angle hachure', '{:g} deg'),
     ('hatch_outline', 'contour', '{}'),
+    ('hatch_angle_step_deg', 'rotation/passe', '{:g} deg'),
+    ('hatch_cross', 'hachure croisee', '{}'),
+    ('hatch_inset_mm', 'retrait hachure', '{:g} mm'),
+    ('fill_style', 'remplissage', '{}'),
+    ('link_paths', 'traces enchaines', '{}'),
+    ('wobble', 'oscillation', '{}'),
+    ('wobble_amp_mm', 'amplitude', '{:g} mm'),
+    ('wobble_pitch_mm', 'pas oscillation', '{:g} mm'),
     ('depth_mode', 'mode profondeur', '{}'),
     ('depth_step_mm', 'profondeur/passe', '{:g} mm'),
     ('depth_total_mm', 'profondeur totale', '{:g} mm'),
 )
+
+
+#: Réglages tus dans la liste quand ils ne font rien : la ligne d'une
+#: process simple reste courte. Un changement, lui, est toujours écrit.
+NEUTRES = {'hatch_angle_step_deg': 0, 'hatch_cross': False,
+           'hatch_inset_mm': 0, 'fill_style': 'hatch', 'link_paths': False,
+           'wobble': 'none', 'wobble_amp_mm': 0, 'wobble_pitch_mm': 0}
+
+_MOTS = {'hatch': 'hachures', 'rings': 'anneaux', 'none': 'aucune',
+         'circle': 'cercle', 'eight': 'huit'}
 
 
 def path_for(base: str | pathlib.Path, job: str) -> pathlib.Path:
@@ -60,6 +78,10 @@ def _format(field: str, value, gabarit: str) -> str:
             return str(value)
     if field == 'hatch_outline':
         return 'grave' if value else 'non grave'
+    if field in ('hatch_cross', 'link_paths'):
+        return 'oui' if value else 'non'
+    if field in ('fill_style', 'wobble'):
+        return _MOTS.get(value, str(value))
     try:
         return gabarit.format(value)
     except (TypeError, ValueError):
@@ -146,7 +168,8 @@ def render(etat: dict, ecarts: list[str], *, rang: int, dossier: str,
         detail = ', '.join(
             f'{libelle} {_format(champ, valeurs.get(champ), gabarit)}'
             for champ, libelle, gabarit in TRACKED
-            if valeurs.get(champ) is not None)
+            if valeurs.get(champ) is not None
+            and (champ not in NEUTRES or valeurs[champ] != NEUTRES[champ]))
         lignes.append(f'    - {nom} : {detail}')
     if ecarts:
         lignes.append('  MODIFICATIONS depuis l\'export precedent :')

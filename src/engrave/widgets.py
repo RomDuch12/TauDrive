@@ -123,6 +123,14 @@ class _Decimal(_NoWheelMixin, QDoubleSpinBox):
     #: Décimales montrées. Réglé par `Spin`, champ par champ.
     shown = SHOWN
 
+    def stepBy(self, pas: int) -> None:
+        """Un champ sans valeur — « — », voir `setSpecialValueText` — n'a
+        pas de cran suivant : la flèche partait de la valeur cachée, et
+        imposait 20,95 mm de retrait à tout un lot."""
+        if self.specialValueText() and self.value() == self.minimum():
+            return
+        super().stepBy(pas)
+
     def textFromValue(self, value: float) -> str:
         """Autant de décimales que la valeur en demande, pas une de plus.
 

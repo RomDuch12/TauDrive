@@ -1080,9 +1080,8 @@ class RecipeEditor(QWidget):
             note.setWordWrap(True)
             box.addWidget(note)
             return
-        process = len({(f.recipe.name, f.recipe.tool_number,
-                        f.recipe.power_percent, f.recipe.speed_mm_min)
-                       for f in self._lot})
+        from .lot import _signature
+        process = len({_signature(f.recipe) for f in self._lot})
         nom = self._shape.display_name() if self._shape else 'la forme'
         note = QLabel(
             f'{theme.span("warn")}{n} formes, {process} process '
