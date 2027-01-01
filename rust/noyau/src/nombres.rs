@@ -33,7 +33,7 @@ pub fn flottant(texte: &str) -> Option<f64> {
 /// `[-+]?(\d*\.\d+|\d+\.?)([eE][-+]?\d+)?`, le reste est sauté.
 pub fn nombres(texte: &str) -> Vec<f64> {
     let (mut sortie, mut i) = (Vec::new(), 0);
-    while let Some((v, fin)) = nombre(texte, i) {
+    while let Some((v, _, fin)) = nombre(texte, i) {
         sortie.push(v);
         i = fin;
     }
@@ -56,14 +56,34 @@ pub fn nombres_arc(texte: &str) -> Vec<f64> {
                 continue;
             }
         }
-        let Some((v, fin)) = nombre(texte, i) else { return sortie };
+        let Some((v, _, fin)) = nombre(texte, i) else { return sortie };
         sortie.push(v);
         i = fin;
     }
 }
 
-/// Le premier nombre à partir de l'octet `i`, et l'octet qui le suit.
-fn nombre(texte: &str, mut i: usize) -> Option<(f64, usize)> {
+/// Les nombres d'une liste, chacun avec l'unité qui le suit aussitôt.
+pub fn mesures(texte: &str) -> Vec<(f64, &str)> {
+    let (mut sortie, mut i) = (Vec::new(), 0);
+    while let Some((v, _, fin)) = nombre(texte, i) {
+        i = fin + unite(&texte[fin..]);
+        sortie.push((v, &texte[fin..i]));
+    }
+    sortie
+}
+
+/// Un nombre et son unité, sans rien d'autre autour.
+pub fn mesure_seule(texte: &str) -> Option<(f64, &str)> {
+    let (v, debut, fin) = nombre(texte, 0)?;
+    (debut == 0 && fin + unite(&texte[fin..]) == texte.len()).then(|| (v, &texte[fin..]))
+}
+
+fn unite(t: &str) -> usize {
+    if t.starts_with('%') { 1 } else { t.bytes().take_while(u8::is_ascii_alphabetic).count() }
+}
+
+/// Le premier nombre à partir de l'octet `i`, où il commence et où il finit.
+fn nombre(texte: &str, mut i: usize) -> Option<(f64, usize, usize)> {
     let t = texte.as_bytes();
     let chiffres = |mut i: usize| {
         while i < t.len() && t[i].is_ascii_digit() {
@@ -100,7 +120,7 @@ fn nombre(texte: &str, mut i: usize) -> Option<(f64, usize)> {
             }
         }
         if let Ok(v) = texte[debut..fin].parse() {
-            return Some((v, fin));
+            return Some((v, debut, fin));
         }
         i = fin;
     }

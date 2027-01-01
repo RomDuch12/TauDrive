@@ -5595,6 +5595,37 @@ def autotest() -> int:
               and _ico[1:] == (14.0, 1, 1) and _seule[2:] == (1, 0),
               f'gras {_gras[1]:.2f}, maigre {_fin_i[1]:.2f}')
 
+        # cotes, transformations CSS et textes réglés (EX-317)
+        def _boite_svg(corps):
+            pts = [p for c in _lire_svg(corps)[0] for p in c]
+            return tuple(round(v, 3) for v in (
+                min(p[0] for p in pts), -max(p[1] for p in pts),
+                max(p[0] for p in pts), -min(p[1] for p in pts)))
+        _rc = '<rect x="20" y="20" width="60" height="30" {}/>'
+        _tour = ('style="transform:rotate(90deg);transform-box:fill-box;'
+                 'transform-origin:center"')
+        check('SVG : transform en CSS, autour de son origine (EX-317)',
+              _boite_svg(_rc.format(_tour)) == (35, 5, 65, 65)
+              and _boite_svg(f'<g {_tour}>{_rc.format("")}</g>')
+              == (35, 5, 65, 65)
+              and _boite_svg(_rc.format('style="transform:scale(2)"'))
+              == (40, 40, 160, 100))
+        _sv = ('<svg x="50" width="100" height="50" viewBox="0 0 10 10" '
+               'preserveAspectRatio="{}"><rect width="100%" height="10"/>'
+               '</svg>')
+        check('SVG : pourcentages et preserveAspectRatio (EX-317)',
+              _boite_svg(_sv.format('none')) == (50, 0, 150, 50)
+              and _boite_svg(_sv.format('xMaxYMin')) == (100, 0, 150, 50)
+              and _boite_svg(_sv.format('')) == (75, 0, 125, 50))
+        _tx = '<text font-family="Arial" font-size="20" {}>HH</text>'
+        _b0, _b1, _b2, _b3 = (_boite_svg(_tx.format(a)) for a in (
+            '', 'textLength="100"', 'x="1cm"', 'rotate="90"'))
+        check('SVG : longueur imposee, cotes en cm, lettres tournees (EX-317)',
+              # le H laisse 1,6 de blanc à sa droite
+              abs(_b1[2] - 98.4) < 0.3 and abs(_b2[0] - _b0[0] - 96 / 2.54) < 0.01
+              and _b3[3] > 10,
+              f'{_b1[2]:.1f} de large pour 100')
+
         # un sélecteur fautif ne vise rien, et n'arrête pas la lecture
         check('SVG : un selecteur CSS fautif n arrete pas la lecture (EX-316)',
               len(_lire_svg('<style>#a > > rect{display:none}</style>'

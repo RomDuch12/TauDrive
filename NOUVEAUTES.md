@@ -359,3 +359,18 @@ TauDrive lui-même ne change pas dans cette version.
 - Le texte écrit dans TauDrive ne change pas.
   **À vérifier** : un texte SVG réimporté est un peu plus étroit qu'avant ;
   comparez-le à votre logiciel de dessin sur une pièce connue.
+
+### v1.288.0 — les SVG se lisent comme dans un navigateur
+
+- **Une forme tournée, déplacée ou agrandie par une feuille de style** se pose
+  au bon endroit : la propriété CSS `transform` était ignorée (EX-317).
+- Une forme aux cotes en pourcentage ou en `em` ne disparaît plus ; un texte
+  placé en millimètres ne se colle plus au bord.
+- Sont suivis aussi : la longueur imposée d'un texte, l'espace entre les mots,
+  les exposants, les majuscules forcées, les lettres tournées.
+- Un dessin de draw.io montre son texte de remplacement, et un `switch` ne
+  grave plus tous ses choix l'un sur l'autre.
+- TauConvert suit.
+  **À vérifier** : un SVG dont la page n'a pas les proportions de son dessin
+  change d'échelle — il tient entier dans la page, comme à l'écran. Contrôlez
+  la cote affichée à l'import.

@@ -430,6 +430,191 @@ def _cote(valeur, defaut: float) -> float:
         return defaut
 
 
+#: Une cote de liste, avec son unité.
+_COTES = re.compile(_NUM.pattern + r'(?:%|[a-zA-Z]+)?')
+
+#: Les cotes qu'une feuille de style peut donner — et de quel côté de la
+#: fenêtre leurs pourcentages se comptent.
+_GEOMETRIE = {'x': 0, 'width': 0, 'cx': 0, 'rx': 0, 'x1': 0, 'x2': 0,
+              'y': 1, 'height': 1, 'cy': 1, 'ry': 1, 'y1': 1, 'y2': 1, 'r': 2}
+_DU_STYLE = re.compile(r'(?:^|;)\s*(x|y|width|height|cx|cy|r|rx|ry|d)\s*:')
+
+
+def _part(vue: tuple, axe: int) -> float:
+    """Ce que valent cent pour cent : largeur, hauteur, ou diagonale."""
+    return vue[axe] if axe < 2 else math.hypot(*vue) / math.sqrt(2)
+
+
+def _mesure(valeur, taille: float, part: float) -> float | None:
+    """Une longueur CSS en unités du document, ou `None` si illisible.
+
+    `taille` : le corps de la police, pour `em` ; `part` : ce que valent
+    cent pour cent."""
+    texte = str(valeur or '').strip().lower()
+    m = _COTES.fullmatch(texte)
+    if m is None:
+        return None
+    chiffres = texte.rstrip('%abcdefghijklmnopqrstuvwxyz')
+    n, unite = float(_NUM.match(texte).group()), texte[len(chiffres):]
+    if unite == '%':
+        return n * part / 100.0
+    facteur = {'': 1.0, 'em': taille, 'ex': taille / 2, 'rem': 16.0,
+               **_PX}.get(unite)
+    return None if facteur is None else n * facteur
+
+
+def _declarations(element) -> dict:
+    """Les déclarations de l'attribut `style`, la dernière l'emporte."""
+    out: dict = {}
+    for d in (element.get('style') or '').split(';'):
+        cle, deux, valeur = d.partition(':')
+        if deux:
+            out[cle.strip().lower()] = valeur.replace('!important',
+                                                      '').strip()
+    return out
+
+
+def _cotes(element, taille: float, vue: tuple) -> dict:
+    """Les attributs d'une forme, ses cotes en unités du document.
+
+    Une cote s'écrit aussi en pourcentage de la fenêtre, en `em`, ou dans
+    la feuille de style, qui l'emporte."""
+    attrib = element.attrib
+    if _DU_STYLE.search(attrib.get('style') or ''):
+        style = _declarations(element)
+        attrib = dict(attrib)
+        for nom in _GEOMETRIE:
+            v = style.get(nom)
+            # en CSS, un nombre nu n'est pas une longueur
+            if v and nom[-1] not in '12' and (
+                    v[-1] in '%abcdefghijklmnopqrstuvwxyz'
+                    or not (_numbers(v) or [1])[0]):
+                attrib[nom] = v
+        trace = re.fullmatch(r'path\(\s*(["\'])(.*)\1\s*\)',
+                             style.get('d', ''), re.DOTALL)
+        if trace:
+            attrib['d'] = trace.group(2)
+    out = None
+    for nom, axe in _GEOMETRIE.items():
+        v = attrib.get(nom)
+        if v and v[-1] in '%mxMX':
+            n = _mesure(v, taille, _part(vue, axe))
+            if n is not None:
+                out = dict(attrib) if out is None else out
+                out[nom] = repr(n)
+    return attrib if out is None else out
+
+
+_FONCTION = re.compile(r'([a-zA-Z]+)\s*\(([^)]*)\)')
+_ANGLES = {'deg': 1.0, 'grad': 0.9, 'rad': 180.0 / math.pi, 'turn': 360.0}
+
+
+def _transformation_css(texte: str, taille: float, boite: tuple):
+    """La propriété CSS `transform`, en une matrice. `boite` : largeur et
+    hauteur de référence des pourcentages."""
+    m = IDENTITY
+    for nom, args in _FONCTION.findall(texte):
+        mots = args.replace(',', ' ').split()
+        nom = nom.lower()
+        axe = 1 if nom.endswith('y') else 0
+        if nom in ('translate', 'translatex', 'translatey', 'translate3d'):
+            v = [_mesure(a, taille, boite[axe if i == 0 else 1]) or 0.0
+                 for i, a in enumerate(mots[:2])] + [0.0, 0.0]
+            t = (1.0, 0.0, 0.0, 1.0, *((0.0, v[0]) if axe else v[:2]))
+        elif nom.startswith(('rotate', 'skew')):
+            v = [(_numbers(a) or [0.0])[0] * next(
+                (k for u, k in _ANGLES.items() if a.lower().endswith(u)
+                 and not (u == 'rad' and a.lower().endswith('grad'))), 1.0)
+                for a in mots[:2]] + [0.0, 0.0]
+            if nom in ('rotate', 'rotatez'):
+                a = math.radians(v[0])
+                t = (math.cos(a), math.sin(a), -math.sin(a), math.cos(a),
+                     0.0, 0.0)
+            elif nom.startswith('skew'):
+                a, b = (0.0, v[0]) if axe else (v[0], 0.0 if nom == 'skewx'
+                                                else v[1])
+                t = (1.0, math.tan(math.radians(b)),
+                     math.tan(math.radians(a)), 1.0, 0.0, 0.0)
+            else:
+                continue
+        elif nom in ('scale', 'scalex', 'scaley', 'scale3d'):
+            v = [(_numbers(a) or [1.0])[0] / (100.0 if a.endswith('%')
+                                              else 1.0) for a in mots[:2]]
+            v = v or [1.0]
+            t = ((1.0, 0.0, 0.0, v[0], 0.0, 0.0) if axe else
+                 (v[0], 0.0, 0.0, 1.0 if nom == 'scalex' else v[-1],
+                  0.0, 0.0))
+        elif nom == 'matrix' and len(_numbers(args)) >= 6:
+            t = tuple(_numbers(args)[:6])
+        else:
+            continue
+        m = mat_mul(t, m)
+    return m
+
+
+def _origine(texte: str, taille: float, boite: tuple) -> tuple:
+    """`transform-origin`, en unités du document. `boite` : `(x, y, l, h)`."""
+    mots = texte.lower().replace(',', ' ').split()[:2]
+    if not mots:
+        return 0.0, 0.0
+    if len(mots) == 1:
+        mots.append('center')
+    if mots[0] in ('top', 'bottom') or mots[1] in ('left', 'right'):
+        mots.reverse()
+    noms = {'left': 0.0, 'top': 0.0, 'center': 0.5, 'right': 1.0,
+            'bottom': 1.0}
+    return tuple(boite[i] + (noms[m] * boite[2 + i] if m in noms else
+                             _mesure(m, taille, boite[2 + i]) or 0.0)
+                 for i, m in enumerate(mots))
+
+
+def _transformation(element, taille: float, vue: tuple, contenu=None):
+    """La matrice d'un élément : son attribut `transform`, ou la propriété
+    CSS du même nom, qui l'emporte, autour de `transform-origin`.
+
+    `contenu()` rend les tracés de l'élément, pour une origine comptée
+    dans sa propre boîte (`transform-box:fill-box`)."""
+    attribut = element.get('transform', '')
+    origine = element.get('transform-origin', '')
+    style = element.get('style') or ''
+    declare: dict = {}
+    if 'transform' in style:
+        declare = _declarations(element)
+        origine = declare.get('transform-origin', origine)
+    css = declare.get('transform', '')
+    if not (css or attribut):
+        return IDENTITY
+    boite = (0.0, 0.0, *vue)
+    genre = declare.get('transform-box', element.get('transform-box', ''))
+    if genre in ('fill-box', 'content-box', 'stroke-box') and contenu:
+        points = [p for c in contenu() for p in c]
+        if points:
+            xs, ys = [p[0] for p in points], [p[1] for p in points]
+            boite = (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+    m = (_transformation_css(css, taille, boite[2:]) if css
+         else parse_transform(attribut))
+    if origine or boite[:2] != (0.0, 0.0):
+        x, y = (_origine(origine, taille, boite) if origine else boite[:2])
+        m = mat_mul(mat_mul((1.0, 0.0, 0.0, 1.0, -x, -y), m),
+                    (1.0, 0.0, 0.0, 1.0, x, y))
+    return m
+
+
+def _loge(l: float, h: float, boite, rapport: str) -> tuple:
+    """La matrice qui loge une `viewBox` dans un cadre `l` × `h`, selon
+    `preserveAspectRatio` : centrée et entière, à défaut."""
+    mots = rapport.split()
+    cale = mots[0] if mots else 'xMidYMid'
+    kx, ky = l / boite[2], h / boite[3]
+    if cale == 'none':
+        return (kx, 0.0, 0.0, ky, -boite[0] * kx, -boite[1] * ky)
+    k = (max if 'slice' in mots else min)(kx, ky)
+    px = 0.0 if 'xMin' in cale else 1.0 if 'xMax' in cale else 0.5
+    py = 0.0 if 'YMin' in cale else 1.0 if 'YMax' in cale else 0.5
+    return (k, 0.0, 0.0, k, (l - boite[2] * k) * px - boite[0] * k,
+            (h - boite[3] * k) * py - boite[1] * k)
+
+
 def shape_polylines(tag: str, attrib: dict,
                     tolerance: float) -> list[G.Polyline]:
     """Les polylignes d'une primitive SVG, dans les unités du document."""
@@ -458,7 +643,9 @@ def shape_polylines(tag: str, attrib: dict,
         if tag == 'circle':
             rx = ry = n('r')
         else:
-            rx, ry = n('rx'), n('ry')
+            # un rayon tu prend la valeur de l'autre
+            rx, ry = n('rx', -1), n('ry', -1)
+            rx, ry = (rx if rx >= 0 else ry), (ry if ry >= 0 else rx)
         if rx <= 0 or ry <= 0:
             return []
         pas = arc_steps(max(rx, ry), 2 * math.pi, tolerance)
@@ -574,10 +761,12 @@ def _tag(element) -> str:
 _HERITEES = ('font-size', 'font-family', 'text-anchor', 'visibility',
              'letter-spacing', 'font-weight', 'font-style', 'fill',
              'stroke', 'fill-opacity', 'stroke-opacity', 'white-space',
-             'dominant-baseline', 'font-kerning', 'efface')
+             'dominant-baseline', 'font-kerning', 'word-spacing',
+             'text-transform', 'efface')
 
 #: Propriétés de présentation lues sur un élément.
-_PRESENTATION = _HERITEES[:-1] + ('display', 'opacity', 'font')
+_PRESENTATION = _HERITEES[:-1] + ('display', 'opacity', 'font',
+                                  'baseline-shift')
 
 #: `xml:space`, l'ancêtre de `white-space`.
 _XML_SPACE = '{http://www.w3.org/XML/1998/namespace}space'
@@ -635,7 +824,8 @@ def _props(element, parent: dict | None = None) -> dict:
                                 else 'normal')
     for cle in _PRESENTATION:
         valeur = element.get(cle)
-        if valeur is not None and cle != 'font':
+        # `text-transform` n'existe qu'en CSS
+        if valeur is not None and cle not in ('font', 'text-transform'):
             pose(cle, valeur)
     for declaration in (element.get('style') or '').split(';'):
         if ':' in declaration:
@@ -900,7 +1090,8 @@ class _Voie:
 
 def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
                     props: dict | None = None,
-                    reemplois: _Reemplois | None = None) -> list[G.Polyline]:
+                    reemplois: _Reemplois | None = None,
+                    vue: tuple = (0.0, 0.0)) -> list[G.Polyline]:
     """Contours d'un `<text>`, dans le repère local de l'élément.
 
     Le texte se lit caractère par caractère, comme le veut la norme : `x`,
@@ -920,6 +1111,9 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
     lettres: list[tuple[str, int]] = []          # (caractère, style)
     styles: list[dict] = []
     places: dict = {'x': {}, 'y': {}, 'dx': {}, 'dy': {}}
+    tourne: dict[int, float] = {}                # angle propre, par caractère
+    tendues: list[tuple] = []                    # (début, fin, longueur, étiré)
+    hausses: list[float] = []                    # `baseline-shift`, par style
     voies: list[_Voie | None] = []               # le tracé suivi, par style
 
     def texte(brut: str, style: int) -> None:
@@ -929,7 +1123,17 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
                 if not garde and (not lettres or lettres[-1][0] == ' '):
                     continue                     # les blancs se résument
                 c = ' '
-            lettres.append((c, style))
+            for d in casse(c, style):
+                lettres.append((d, style))
+
+    def casse(c: str, style: int) -> str:
+        voulue = styles[style].get('text-transform', '').strip().lower()
+        if voulue == 'uppercase' or (
+                voulue == 'capitalize'
+                and not (lettres and (lettres[-1][0].isalnum()
+                                      or lettres[-1][0] in '\'’'))):
+            return c.upper()
+        return c.lower() if voulue == 'lowercase' else c
 
     def voie_de(element, parent: dict) -> _Voie | None:
         cible = (reemplois.cible(element)[0] if reemplois is not None
@@ -937,36 +1141,54 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
         if cible is None:
             return None
         # aplati fin : c'est lui qui donne l'angle de chaque lettre
-        traces = shape_polylines(_tag(cible), cible.attrib, tolerance / 10)
-        pose = parse_transform(cible.get('transform', ''))
+        corps = _font_size(_props(element, parent).get('font-size'))
+        traces = shape_polylines(_tag(cible), _cotes(cible, corps, vue),
+                                 tolerance / 10)
+        pose = _transformation(cible, corps, vue, lambda: traces)
         voie = _Voie([[mat_apply(pose, x, y) for x, y in t] for t in traces],
-                     element, cible,
-                     _font_size(_props(element, parent).get('font-size')))
+                     element, cible, corps)
         return voie if voie.segments else None
 
     def descend(element, parent: dict | None,
-                voie: _Voie | None = None) -> None:
+                voie: _Voie | None = None, hausse: float = 0.0) -> None:
         p = _props(element, parent)
         if _hidden(p):
             return
+        corps = _font_size(p.get('font-size'))
+        decale = p.get('baseline-shift', '').strip().lower()
+        hausse += (corps * 0.56 * (1 if decale == 'super' else -1)
+                   if decale in ('super', 'sub') else
+                   _mesure(decale, corps, corps) or 0.0)
         styles.append(p)
         voies.append(voie)
+        hausses.append(hausse)
         style, debut = len(styles) - 1, len(lettres)
         texte(element.text, style)
         for e in element:
             if _tag(e) in ('tspan', 'a'):
-                descend(e, p, voie)
+                descend(e, p, voie, hausse)
             elif _tag(e) == 'textPath':
                 suivie = voie_de(e, p)
                 if suivie is None:
                     rapport['textes'] += 1       # tracé introuvable : dit
                 else:
-                    descend(e, p, suivie)
+                    descend(e, p, suivie, hausse)
             texte(e.tail, style)
         for nom, valeurs in places.items():
-            for i, v in enumerate(_numbers(element.get(nom, ''))):
+            part = _part(vue, nom[-1] == 'y')
+            for i, v in enumerate(_COTES.findall(element.get(nom, ''))):
                 if debut + i < len(lettres):
-                    valeurs.setdefault(debut + i, v)
+                    valeurs.setdefault(debut + i,
+                                       _mesure(v, corps, part) or 0.0)
+        angles = _numbers(element.get('rotate', ''))
+        if any(angles):
+            # le dernier angle vaut pour toutes les lettres qui restent
+            for i in range(debut, len(lettres)):
+                tourne.setdefault(i, angles[min(i - debut, len(angles) - 1)])
+        voulue = _mesure(element.get('textLength'), corps, _part(vue, 0))
+        if voulue and voulue > 0 and len(lettres) > debut and voie is None:
+            tendues.append((debut, len(lettres), voulue, element.get(
+                'lengthAdjust') == 'spacingAndGlyphs'))
 
     descend(enfant, props)
     if lettres and lettres[-1][0] == ' ' and not styles[
@@ -978,7 +1200,8 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
     faits: dict = {}
 
     def style_de(n: int) -> tuple:
-        """`(police, hauteur de capitale, entre-lettres, base, crénée)`."""
+        """`(police, hauteur de capitale, entre-lettres, base, crénée,
+        entre-mots)`."""
         if n not in faits:
             p = styles[n]
             taille = _font_size(p.get('font-size'), 16.0)
@@ -989,19 +1212,23 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
             # capitale. Sans la conversion, le texte sortait 40 % trop grand.
             faits[n] = (police, taille * textvec.em_ratio(police), ecart,
                         taille * _BASES.get(p.get('dominant-baseline', ''),
-                                            0.0),
-                        p.get('font-kerning', '').strip().lower() != 'none')
+                                            0.0) - hausses[n],
+                        p.get('font-kerning', '').strip().lower() != 'none',
+                        _mesure(p.get('word-spacing'), taille, taille) or 0.0)
         return faits[n]
 
-    # blocs : [ancre, début, fin, [(texte, x, y, capitale, police, voie,
-    # avance, crénée)]] ; le long d'un tracé, x est une distance et y un écart
+    # blocs : [ancre, début, fin, [[rang, texte, x, y, capitale, police, voie,
+    # avance, crénée, étirement]]] ; le long d'un tracé, x est une distance et
+    # y un écart
     blocs: list[list] = []
     cx = cy = 0.0
     suivie = None
+    # une longueur imposée se répartit lettre par lettre
+    seules = bool(tendues)
     i = 0
     while i < len(lettres):
         n = lettres[i][1]
-        police, capitale, ecart, base, serre = style_de(n)
+        police, capitale, ecart, base, serre, mots = style_de(n)
         pose = [places[k].get(i) for k in ('x', 'y', 'dx', 'dy')]
         voie, quitte = voies[n], suivie
         suivie = voie
@@ -1022,7 +1249,8 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
         cx, cy = cx + (pose[2] or 0.0), cy + (pose[3] or 0.0)
         j = i + 1
         while (j < len(lettres) and lettres[j][1] == n and not ecart
-               and voie is None
+               and voie is None and not mots and not seules
+               and not tourne
                and not any(j in v for v in places.values())):
             j += 1
         mot = ''.join(c for c, _ in lettres[i:j])
@@ -1033,19 +1261,47 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
             # la paire se lit aussi d'un `tspan` au suivant
             avance += textvec.kerning(mot[-1], lettres[j][0], capitale,
                                       police)
-        if mot.strip():
-            blocs[-1][3].append((mot, cx, cy + base, capitale, police, voie,
-                                 avance, serre))
+        avance += mots * mot.count(' ')
+        blocs[-1][3].append([i, mot, cx, cy + base, capitale, police, voie,
+                             avance, serre, 1.0])
         cx += avance + ecart
         blocs[-1][2] = cx
         i = j
+
+    for debut, fin, voulue, etire in tendues:
+        for bloc in blocs:
+            la = [s for s in bloc[3] if debut <= s[0] < fin]
+            if len(la) != fin - debut:
+                continue                         # coupée par une position
+            a = la[0][2]
+            reste = voulue - (la[-1][2] + la[-1][7] - a
+                              + style_de(lettres[fin - 1][1])[2])
+            k = voulue / (voulue - reste) if voulue - reste > 0 else 1.0
+            pas = reste / (len(la) - 1) if len(la) > 1 else 0.0
+            for i, s in enumerate(la):
+                if etire:
+                    s[2], s[7], s[9] = a + (s[2] - a) * k, s[7] * k, s[9] * k
+                else:
+                    s[2] += pas * i
+            # ce qui suit recule d'autant — d'un pas de plus si l'on espace,
+            # la norme ayant compté chaque lettre
+            suite = reste if etire else pas * len(la)
+            for s in bloc[3]:
+                s[2] += suite * (s[0] >= fin)
+            bloc[2] += (reste if etire else pas * (len(la) - 1)) if (
+                la[-1] is bloc[3][-1]) else suite
 
     out: list[G.Polyline] = []
     for ancre, debut, fin, suites in blocs:
         decale = {'middle': (debut - fin) / 2, 'end': debut - fin}.get(
             ancre, 0.0)
-        for mot, x, y, capitale, police, voie, avance, serre in suites:
+        for (rang, mot, x, y, capitale, police, voie, avance, serre,
+             large) in suites:
+            if not mot.strip():
+                continue
             pose = None
+            angle = math.radians(tourne.get(rang, 0.0))
+            co, si = math.cos(angle), math.sin(angle)
             if voie is not None:
                 # chaque lettre se pose par son milieu, et tourne avec le
                 # tracé ; celle dont le milieu tombe à côté ne se voit pas
@@ -1061,16 +1317,13 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
                                  oy + (px - avance / 2) * s + (y - py) * c)
                                 for px, py in poly])
                     continue
+                if angle or large != 1.0:
+                    out.append([(x + decale + px * large * co + py * si,
+                                 y + px * large * si - py * co)
+                                for px, py in poly])
+                    continue
                 out.append([(px + x + decale, y - py) for px, py in poly])
     return out
-
-
-def _cote_de(element, nom: str) -> float:
-    """L'attribut `nom`, nombre nu ou avec son unité ; 0 à défaut."""
-    try:
-        return float(element.get(nom, 0.0))
-    except ValueError:
-        return _cote(element.get(nom), 0.0)
 
 
 class _Reemplois:
@@ -1092,8 +1345,13 @@ class _Reemplois:
         #: faux si l'on ne sait pas ce qui se voit : tout est gardé
         self.trie = True
         self.invisibles: list = []
+        #: boîtes d'éléments en cours de calcul, l'une dans l'autre
+        self.boites = 0
+        #: la fenêtre : ce que valent cent pour cent
         boite = _numbers(racine.get('viewBox', ''))
-        self.vue = tuple(boite[2:4]) if len(boite) >= 4 else (0.0, 0.0)
+        self.vue = (tuple(boite[2:4]) if len(boite) >= 4 else tuple(
+            _length_mm(racine.get(n, '')) / PX_TO_MM
+            for n in ('width', 'height')))
 
     def cible(self, element):
         """L'élément appelé et son nom, ou `(None, '')`."""
@@ -1108,30 +1366,54 @@ class _Reemplois:
         self.reste -= 1
         return trouve, nom
 
-    def cadre(self, element, symbole) -> tuple:
-        """La matrice qui loge la `viewBox` d'un symbole dans son `use`,
-        centrée, sans la déformer."""
+    @staticmethod
+    def cadre(element, symbole, taille: float, vue: tuple) -> tuple:
+        """La matrice qui loge la `viewBox` d'un symbole dans son `use`, et
+        la fenêtre que voit son contenu."""
+        cotes, qui = [], _cotes(element, taille, vue)
+        sien = _cotes(symbole, taille, vue)
+        for i, nom in enumerate(('width', 'height')):
+            n = _mesure(qui.get(nom) or sien.get(nom), taille, vue[i])
+            cotes.append(vue[i] if n is None else n)
         boite = _numbers(symbole.get('viewBox', ''))
         if len(boite) < 4 or boite[2] <= 0 or boite[3] <= 0:
-            return IDENTITY
-        cotes = []
-        for nom, vue in zip(('width', 'height'), self.vue):
-            brut = element.get(nom) or symbole.get(nom) or ''
-            try:
-                cotes.append(float(brut))
-            except ValueError:
-                cotes.append(_cote(brut, vue))
+            return IDENTITY, tuple(cotes)
         if cotes[0] <= 0 or cotes[1] <= 0:
-            return IDENTITY
-        k = min(cotes[0] / boite[2], cotes[1] / boite[3])
-        return (k, 0.0, 0.0, k,
-                (cotes[0] - boite[2] * k) / 2 - boite[0] * k,
-                (cotes[1] - boite[3] * k) / 2 - boite[1] * k)
+            return IDENTITY, tuple(boite[2:4])
+        return (_loge(*cotes, boite, symbole.get('preserveAspectRatio', '')),
+                tuple(boite[2:4]))
+
+
+def _pose_de(element, taille: float, vue: tuple) -> tuple:
+    """La place d'un `use` ou d'un `svg` posé dans un autre."""
+    cotes = _cotes(element, taille, vue)
+    return (1.0, 0.0, 0.0, 1.0,
+            _mesure(cotes.get('x'), taille, vue[0]) or 0.0,
+            _mesure(cotes.get('y'), taille, vue[1]) or 0.0)
+
+
+def _choisi(switch) -> list:
+    """L'enfant qu'un `switch` montre : le premier dont les conditions sont
+    remplies. Un `foreignObject` — du HTML, chez draw.io — ne se lit pas :
+    c'est le suivant, prévu pour ce cas, qui sert."""
+    enfants = [e for e in switch
+               if _tag(e) and _tag(e) not in _SKIP + ('foreignObject',)]
+    for e in enfants:
+        langues = e.get('systemLanguage')
+        if not e.get('requiredExtensions') and (
+                langues is None or any(
+                    m.strip().lower().startswith('fr')
+                    for m in langues.split(','))):
+            return [e]
+    return enfants[:1]
 
 
 def _walk(element, matrice, tolerance: float, out: list, rapport: dict,
           ask=None, props: dict | None = None,
-          reemplois: _Reemplois | None = None) -> None:
+          reemplois: _Reemplois | None = None,
+          vue: tuple | None = None) -> None:
+    if vue is None:
+        vue = reemplois.vue if reemplois is not None else (0.0, 0.0)
     for enfant in element:
         tag = _tag(enfant)
         if tag in _SKIP:
@@ -1142,17 +1424,36 @@ def _walk(element, matrice, tolerance: float, out: list, rapport: dict,
         if mes_props.get('display', '').strip().lower() == 'none':
             rapport['masques'] = rapport.get('masques', 0) + 1
             continue
-        locale = mat_mul(parse_transform(enfant.get('transform', '')),
+        corps = _font_size(mes_props.get('font-size'))
+
+        def contenu(enfant=enfant, tag=tag, corps=corps, props=mes_props):
+            if tag not in _GROUPS:
+                return shape_polylines(tag, _cotes(enfant, corps, vue),
+                                       tolerance)
+            dedans: list = []
+            if reemplois is None or reemplois.boites >= 3:
+                return dedans                    # boîtes dans des boîtes
+            reemplois.boites += 1
+            n = len(reemplois.invisibles)
+            _walk(_choisi(enfant) if tag == 'switch' else enfant, IDENTITY,
+                  tolerance, dedans, dict(rapport, police_substituee={}),
+                  None, props, reemplois, vue)
+            reemplois.boites -= 1
+            dedans += reemplois.invisibles[n:]
+            del reemplois.invisibles[n:]
+            return dedans
+
+        locale = mat_mul(_transformation(enfant, corps, vue, contenu),
                          matrice)
         if tag in _GROUPS:
             if tag == 'svg' and reemplois is not None:
                 # un dessin posé dans un autre a sa place et sa `viewBox`
-                locale = mat_mul(mat_mul(
-                    reemplois.cadre(enfant, enfant),
-                    (1.0, 0.0, 0.0, 1.0,
-                     _cote_de(enfant, 'x'), _cote_de(enfant, 'y'))), locale)
-            _walk(enfant, locale, tolerance, out, rapport, ask, mes_props,
-                  reemplois)
+                cadre, sa_vue = reemplois.cadre(enfant, enfant, corps, vue)
+                locale = mat_mul(mat_mul(cadre, _pose_de(enfant, corps, vue)),
+                                 locale)
+            _walk(_choisi(enfant) if tag == 'switch' else enfant, locale,
+                  tolerance, out, rapport, ask, mes_props, reemplois,
+                  sa_vue if tag == 'svg' and reemplois is not None else vue)
             continue
         sortie = out
         if (reemplois is not None and reemplois.trie and tag != 'use'
@@ -1163,7 +1464,7 @@ def _walk(element, matrice, tolerance: float, out: list, rapport: dict,
             continue
         if tag == 'text':
             contours = _text_polylines(enfant, tolerance, ask, rapport,
-                                       props, reemplois)
+                                       props, reemplois, vue)
             if not contours:
                 rapport['textes'] += 1
             else:
@@ -1185,21 +1486,21 @@ def _walk(element, matrice, tolerance: float, out: list, rapport: dict,
                 # lui-même : signalé plutôt que tu
                 rapport['usages'] += 1
                 continue
-            locale = mat_mul((1.0, 0.0, 0.0, 1.0,
-                              _cote_de(enfant, 'x'), _cote_de(enfant, 'y')),
-                             locale)
+            locale = mat_mul(_pose_de(enfant, corps, vue), locale)
+            sa_vue = vue
             if _tag(cible) == 'symbol':
-                locale = mat_mul(reemplois.cadre(enfant, cible), locale)
+                cadre, sa_vue = reemplois.cadre(enfant, cible, corps, vue)
+                locale = mat_mul(cadre, locale)
                 mes_props = _props(cible, mes_props)
                 suite = cible
             else:
                 suite = (cible,)
             reemplois.en_cours.append(nom)
             _walk(suite, locale, tolerance, out, rapport, ask, mes_props,
-                  reemplois)
+                  reemplois, sa_vue)
             reemplois.en_cours.pop()
             continue
-        formes = shape_polylines(tag, enfant.attrib, tolerance)
+        formes = shape_polylines(tag, _cotes(enfant, corps, vue), tolerance)
         rapport['invisibles'] += bool(formes) and sortie is not out
         for poly in formes:
             sortie.append([mat_apply(locale, x, y) for x, y in poly])
@@ -1253,25 +1554,28 @@ def _vieux_pixels(racine, echelle: float) -> str:
 def _document_scale(racine) -> tuple[float, str]:
     """Combien de millimètres vaut une unité utilisateur.
 
-    Trois cas, du plus fiable au moins :
-
-    1. `width` en unité physique **et** `viewBox` — le rapport des deux
-       donne l'échelle exacte, et c'est ce qu'écrivent Inkscape et
-       Illustrator ;
-    2. `viewBox` seule, ou `width` en pixels — l'unité est le pixel CSS,
-       1/96 de pouce ;
-    3. rien du tout — pixel également, faute de mieux.
+    1. `width` ou `height` **et** `viewBox` — leur rapport donne
+       l'échelle exacte, et c'est ce qu'écrivent Inkscape et Illustrator ;
+       une cote nue est en pixels CSS, 1/96 de pouce ;
+    2. sinon, l'unité est le pixel CSS, faute de mieux.
     """
     boite = _numbers(racine.get('viewBox', ''))
     largeur_mm = _length_mm(racine.get('width', ''))
     hauteur_mm = _length_mm(racine.get('height', ''))
 
-    if len(boite) >= 4 and boite[2] > 0 and largeur_mm > 0:
-        brut = str(racine.get('width', '')).strip().lower()
-        if not brut.endswith('px') and not brut.rstrip('0123456789. ') == '':
-            return (largeur_mm / boite[2],
-                    f'{largeur_mm:g} mm pour {boite[2]:g} unités')
-    if len(boite) >= 4 and boite[2] > 0 and hauteur_mm > 0 and boite[3] > 0:
-        return (hauteur_mm / boite[3],
-                f'{hauteur_mm:g} mm pour {boite[3]:g} unités')
+    choix = [(mm / n, f'{mm:g} mm pour {n:g} unités')
+             for mm, n in zip((largeur_mm, hauteur_mm), boite[2:4])
+             if mm > 0 and n > 0]
+    if choix:
+        # des proportions qui ne suivent pas la `viewBox` : le dessin tient
+        # entier dans la page, comme à l'écran ; déformé, il suit la largeur
+        cale = racine.get('preserveAspectRatio', '').split()
+        if len(choix) < 2 or 'none' in cale:
+            return choix[0]
+        if abs(choix[0][0] - choix[1][0]) < 1e-3 * choix[0][0]:
+            # d'accord à l'arrondi près : la cote qui porte une unité
+            brut = str(racine.get('width', '')).strip().lower()
+            return choix[brut.endswith('px')
+                         or brut.rstrip('0123456789. ') == '']
+        return (max if 'slice' in cale else min)(choix)
     return (PX_TO_MM, 'unités en pixels CSS (1/96 de pouce)')

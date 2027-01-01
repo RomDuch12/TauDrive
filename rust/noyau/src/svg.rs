@@ -2,7 +2,7 @@
 //! dans `width`/`viewBox`, l'arc se donne par son point d'arrivée.
 
 use crate::geom::{cubique, Point, Polyligne};
-use crate::nombres::{nombres, nombres_arc};
+use crate::nombres::{mesure_seule, mesures, nombres, nombres_arc};
 use crate::polices::{eleve, Polices};
 use crate::trace::{applique, compose, Matrice, IDENTITE};
 use crate::{Erreur, Resultat};
@@ -284,7 +284,261 @@ fn cote(v: Option<&str>, defaut: f64) -> f64 {
     crate::nombres::flottant(&t[..t.len() - 2]).map_or(defaut, |n| n * facteur)
 }
 
-fn primitive(tag: &str, e: Node, tolerance: f64) -> Vec<Polyligne> {
+/// Largeur et hauteur de la fenêtre : ce que valent cent pour cent.
+type Vue = (f64, f64);
+
+/// Les cotes d'une forme, et l'axe où se comptent leurs pourcentages.
+const GEOMETRIE: [(&str, u8); 13] = [
+    ("x", 0),
+    ("width", 0),
+    ("cx", 0),
+    ("rx", 0),
+    ("x1", 0),
+    ("x2", 0),
+    ("y", 1),
+    ("height", 1),
+    ("cy", 1),
+    ("ry", 1),
+    ("y1", 1),
+    ("y2", 1),
+    ("r", 2),
+];
+
+fn part(vue: Vue, axe: u8) -> f64 {
+    match axe {
+        0 => vue.0,
+        1 => vue.1,
+        _ => vue.0.hypot(vue.1) / 2f64.sqrt(),
+    }
+}
+
+/// Une longueur CSS en unités du document, ou rien si elle est illisible.
+/// `taille` : le corps, pour `em` ; `part` : ce que valent cent pour cent.
+fn mesure(v: &str, taille: f64, part: f64) -> Option<f64> {
+    let t = v.trim().to_lowercase();
+    let (n, unite) = mesure_seule(&t)?;
+    en_unites(n, unite, taille, part)
+}
+
+fn en_unites(n: f64, unite: &str, taille: f64, part: f64) -> Option<f64> {
+    Some(match unite {
+        "%" => n * part / 100.0,
+        "" | "px" => n,
+        "em" => n * taille,
+        "ex" => n * (taille / 2.0),
+        "rem" | "pc" => n * 16.0,
+        "pt" => n * (96.0 / 72.0),
+        "mm" => n * (96.0 / 25.4),
+        "cm" => n * (96.0 / 2.54),
+        "in" => n * 96.0,
+        _ => return None,
+    })
+}
+
+/// Les déclarations d'un style, la dernière l'emporte.
+fn declarations(style: &str) -> HashMap<String, String> {
+    let paires = style.split(';').filter_map(|d| d.split_once(':'));
+    paires.map(|(c, v)| (c.trim().to_lowercase(), v.replace("!important", "").trim().to_string())).collect()
+}
+
+/// Les attributs d'une forme, ses cotes en unités du document : elles
+/// s'écrivent aussi en pourcentage, en `em`, ou dans la feuille de style,
+/// qui l'emporte.
+struct Cotes<'a, 'i> {
+    e: Node<'a, 'i>,
+    autres: HashMap<&'static str, String>,
+}
+
+impl<'a, 'i> Cotes<'a, 'i> {
+    fn de(e: Node<'a, 'i>, style: &str, taille: f64, vue: Vue) -> Self {
+        let mut autres: HashMap<&'static str, String> = HashMap::new();
+        let connue = |c: &str| c == "d" || GEOMETRIE.iter().any(|g| g.0 == c && !c.ends_with(['1', '2']));
+        if style.split(';').any(|d| d.split_once(':').is_some_and(|(c, _)| connue(c.trim()))) {
+            let decl = declarations(style);
+            for (nom, _) in GEOMETRIE.iter().filter(|g| !g.0.ends_with(['1', '2'])) {
+                let Some(v) = decl.get(*nom).filter(|v| !v.is_empty()) else { continue };
+                // en CSS, un nombre nu n'est pas une longueur
+                if v.ends_with(|c: char| c == '%' || c.is_ascii_lowercase()) || nombres(v).first().is_some_and(|n| *n == 0.0) {
+                    autres.insert(nom, v.clone());
+                }
+            }
+            let trace = decl.get("d").and_then(|d| {
+                let d = d.strip_prefix("path(")?.strip_suffix(')')?.trim();
+                let q = d.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+                d[1..].strip_suffix(q)
+            });
+            if let Some(d) = trace {
+                autres.insert("d", d.to_string());
+            }
+        }
+        for (nom, axe) in GEOMETRIE {
+            let v = autres.get(nom).map(String::as_str).or_else(|| e.attribute(nom)).unwrap_or("");
+            if v.ends_with(['%', 'm', 'x', 'M', 'X']) {
+                if let Some(n) = mesure(v, taille, part(vue, axe)) {
+                    autres.insert(nom, crate::nombres::repr(n));
+                }
+            }
+        }
+        Cotes { e, autres }
+    }
+
+    fn attribute(&self, nom: &str) -> Option<&str> {
+        self.autres.get(nom).map(String::as_str).or_else(|| self.e.attribute(nom))
+    }
+
+    /// La place d'un `use` ou d'un `svg` posé dans un autre.
+    fn pose(&self, taille: f64, vue: Vue) -> Matrice {
+        let c = |nom, part| self.attribute(nom).and_then(|v| mesure(v, taille, part)).unwrap_or(0.0);
+        [1.0, 0.0, 0.0, 1.0, c("x", vue.0), c("y", vue.1)]
+    }
+}
+
+/// La propriété CSS `transform`. `boite` : largeur et hauteur de référence
+/// des pourcentages.
+fn transformation_css(texte: &str, taille: f64, boite: Vue) -> Matrice {
+    let mut m = IDENTITE;
+    let mut reste = texte;
+    while let Some(ouvre) = reste.find('(') {
+        let avant = reste[..ouvre].trim_end();
+        let nom = avant[avant.trim_end_matches(|c: char| c.is_ascii_alphabetic()).len()..].to_ascii_lowercase();
+        if nom.is_empty() {
+            reste = &reste[ouvre + 1..];
+            continue;
+        }
+        let Some(ferme) = reste[ouvre..].find(')') else { break };
+        let args = reste[ouvre + 1..ouvre + ferme].replace(',', " ");
+        reste = &reste[ouvre + ferme + 1..];
+        let mots: Vec<&str> = args.split_whitespace().take(2).collect();
+        let en_y = nom.ends_with('y');
+        let premier = |a: &str, defaut: f64| nombres(a).first().copied().unwrap_or(defaut);
+        let angle = |i: usize| {
+            mots.get(i).map_or(0.0, |a| {
+                let bas = a.to_lowercase();
+                let k = [("deg", 1.0), ("grad", 0.9), ("rad", 180.0 / PI), ("turn", 360.0)];
+                premier(a, 0.0) * k.iter().find(|u| bas.ends_with(u.0)).map_or(1.0, |u| u.1)
+            })
+        };
+        let t = match nom.as_str() {
+            "translate" | "translatex" | "translatey" | "translate3d" => {
+                let d = |i: usize, part| mots.get(i).and_then(|a| mesure(a, taille, part)).unwrap_or(0.0);
+                let (x, y) = if en_y { (0.0, d(0, boite.1)) } else { (d(0, boite.0), d(1, boite.1)) };
+                [1.0, 0.0, 0.0, 1.0, x, y]
+            }
+            "rotate" | "rotatez" => {
+                let (s, c) = angle(0).to_radians().sin_cos();
+                [c, s, -s, c, 0.0, 0.0]
+            }
+            "skewx" => [1.0, 0.0, angle(0).to_radians().tan(), 1.0, 0.0, 0.0],
+            "skewy" => [1.0, angle(0).to_radians().tan(), 0.0, 1.0, 0.0, 0.0],
+            "skew" => [1.0, angle(1).to_radians().tan(), angle(0).to_radians().tan(), 1.0, 0.0, 0.0],
+            "scale" | "scalex" | "scaley" | "scale3d" => {
+                let k = |a: &&str| premier(a, 1.0) / if a.ends_with('%') { 100.0 } else { 1.0 };
+                let (x, y) = (mots.first().map_or(1.0, k), mots.last().map_or(1.0, k));
+                match nom.as_str() {
+                    "scalex" => [x, 0.0, 0.0, 1.0, 0.0, 0.0],
+                    "scaley" => [1.0, 0.0, 0.0, x, 0.0, 0.0],
+                    _ => [x, 0.0, 0.0, y, 0.0, 0.0],
+                }
+            }
+            "matrix" => match nombres(&args)[..] {
+                [a, b, c, d, e, f, ..] => [a, b, c, d, e, f],
+                _ => continue,
+            },
+            _ => continue,
+        };
+        m = compose(t, m);
+    }
+    m
+}
+
+/// `transform-origin`, en unités du document. `boite` : `[x, y, l, h]`.
+fn origine(texte: &str, taille: f64, boite: [f64; 4]) -> Point {
+    let bas = texte.to_lowercase().replace(',', " ");
+    let mut mots: Vec<&str> = bas.split_whitespace().take(2).collect();
+    if mots.is_empty() {
+        return (0.0, 0.0);
+    }
+    if mots.len() == 1 {
+        mots.push("center");
+    }
+    if matches!(mots[0], "top" | "bottom") || matches!(mots[1], "left" | "right") {
+        mots.reverse();
+    }
+    let ici = |i: usize| {
+        let cote = boite[2 + i];
+        boite[i]
+            + match mots[i] {
+                "left" | "top" => 0.0,
+                "center" => 0.5 * cote,
+                "right" | "bottom" => cote,
+                v => mesure(v, taille, cote).unwrap_or(0.0),
+            }
+    };
+    (ici(0), ici(1))
+}
+
+/// La matrice d'un élément : son attribut `transform`, ou la propriété CSS
+/// du même nom, qui l'emporte, autour de `transform-origin`. `contenu` rend
+/// ses tracés, pour une origine comptée dans sa propre boîte.
+fn matrice(
+    e: Node,
+    style: &str,
+    taille: f64,
+    vue: Vue,
+    contenu: &mut dyn FnMut() -> Resultat<Vec<Polyligne>>,
+) -> Resultat<Matrice> {
+    let attribut = e.attribute("transform").unwrap_or("");
+    let decl = if style.contains("transform") { declarations(style) } else { HashMap::new() };
+    let choisi = |nom: &str| decl.get(nom).map(String::as_str).or_else(|| e.attribute(nom)).unwrap_or("").to_string();
+    let css = decl.get("transform").map_or("", |s| s);
+    if css.is_empty() && attribut.is_empty() {
+        return Ok(IDENTITE);
+    }
+    let mut boite = [0.0, 0.0, vue.0, vue.1];
+    if matches!(choisi("transform-box").as_str(), "fill-box" | "content-box" | "stroke-box") {
+        if let Some(b) = crate::geom::bornes(&contenu()?) {
+            boite = [b.0, b.1, b.2 - b.0, b.3 - b.1];
+        }
+    }
+    let m = if css.is_empty() { transformation(attribut) } else { transformation_css(css, taille, (boite[2], boite[3])) };
+    let ou = choisi("transform-origin");
+    if ou.is_empty() && boite[0] == 0.0 && boite[1] == 0.0 {
+        return Ok(m);
+    }
+    let (x, y) = if ou.is_empty() { (boite[0], boite[1]) } else { origine(&ou, taille, boite) };
+    Ok(compose(compose([1.0, 0.0, 0.0, 1.0, -x, -y], m), [1.0, 0.0, 0.0, 1.0, x, y]))
+}
+
+/// La matrice qui loge une `viewBox` dans un cadre `l` × `h`, selon
+/// `preserveAspectRatio` : centrée et entière, à défaut.
+fn loge(l: f64, h: f64, b: &[f64], rapport: &str) -> Matrice {
+    let mots: Vec<&str> = rapport.split_whitespace().collect();
+    let cale = mots.first().copied().unwrap_or("xMidYMid");
+    let (kx, ky) = (l / b[2], h / b[3]);
+    if cale == "none" {
+        return [kx, 0.0, 0.0, ky, -b[0] * kx, -b[1] * ky];
+    }
+    let k = if mots.contains(&"slice") { kx.max(ky) } else { kx.min(ky) };
+    let ou = |min: &str, max: &str| if cale.contains(min) { 0.0 } else if cale.contains(max) { 1.0 } else { 0.5 };
+    let (px, py) = (ou("xMin", "xMax"), ou("YMin", "YMax"));
+    [k, 0.0, 0.0, k, (l - b[2] * k) * px - b[0] * k, (h - b[3] * k) * py - b[1] * k]
+}
+
+/// L'enfant qu'un `switch` montre : le premier dont les conditions sont
+/// remplies. Un `foreignObject` — du HTML, chez draw.io — ne se lit pas :
+/// c'est le suivant, prévu pour ce cas, qui sert.
+fn choisi<'a, 'i>(switch: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
+    let convient = |e: &Node| {
+        e.attribute("requiredExtensions").is_none_or(str::is_empty)
+            && e.attribute("systemLanguage").is_none_or(|l| l.split(',').any(|m| m.trim().to_lowercase().starts_with("fr")))
+    };
+    let enfants = || {
+        switch.children().filter(|e| e.is_element() && !ecarte(e.tag_name().name()) && e.tag_name().name() != "foreignObject")
+    };
+    enfants().find(convient).or_else(|| enfants().next())
+}
+
+fn primitive(tag: &str, e: &Cotes, tolerance: f64) -> Vec<Polyligne> {
     let ou = |nom: &str, defaut: f64| cote(e.attribute(nom), defaut);
     let n = |nom: &str| ou(nom, 0.0);
     match tag {
@@ -303,7 +557,9 @@ fn primitive(tag: &str, e: Node, tolerance: f64) -> Vec<Polyligne> {
             vec![rect_arrondi(x, y, w, h, rx, ry, tolerance)]
         }
         "circle" | "ellipse" => {
-            let (rx, ry) = if tag == "circle" { (n("r"), n("r")) } else { (n("rx"), n("ry")) };
+            let (rx, ry) = if tag == "circle" { (n("r"), n("r")) } else { (ou("rx", -1.0), ou("ry", -1.0)) };
+            // un rayon tu prend la valeur de l'autre
+            let (rx, ry) = (if rx >= 0.0 { rx } else { ry }, if ry >= 0.0 { ry } else { rx });
             if rx <= 0.0 || ry <= 0.0 {
                 return Vec::new();
             }
@@ -359,12 +615,14 @@ struct Props {
     p: HashMap<&'static str, String>,
 }
 
-const HERITEES: [&str; 14] = [
+const HERITEES: [&str; 16] = [
     "font-family",
     "text-anchor",
     "visibility",
     "letter-spacing",
     "font-kerning",
+    "word-spacing",
+    "text-transform",
     "font-weight",
     "font-style",
     "fill",
@@ -376,7 +634,7 @@ const HERITEES: [&str; 14] = [
     "efface",
 ];
 /// Celles qu'un enfant ne reçoit pas.
-const PROPRES: [&str; 4] = ["font-size", "display", "opacity", "font"];
+const PROPRES: [&str; 5] = ["font-size", "display", "opacity", "font", "baseline-shift"];
 
 fn propriete(nom: &str) -> Option<&'static str> {
     HERITEES.iter().chain(&PROPRES).find(|c| **c == nom && nom != "efface").copied()
@@ -442,7 +700,8 @@ impl Props {
         if let Some(v) = e.attribute(("http://www.w3.org/XML/1998/namespace", "space")).filter(|v| !v.is_empty()) {
             pose("white-space", if v == "preserve" { "pre" } else { "normal" });
         }
-        for a in e.attributes().filter(|a| a.namespace().is_none() && a.name() != "font") {
+        // `text-transform` n'existe qu'en CSS
+        for a in e.attributes().filter(|a| a.namespace().is_none() && !matches!(a.name(), "font" | "text-transform")) {
             if let Some(cle) = propriete(a.name()) {
                 pose(cle, a.value());
             }
@@ -787,6 +1046,7 @@ struct Autour<'s, 'a, 'i> {
     styles: &'s Styles,
     reemplois: &'s mut Reemplois<'a, 'i>,
     tolerance: f64,
+    vue: Vue,
 }
 
 /// Le texte d'un élément, caractère par caractère, avec les places données.
@@ -797,6 +1057,12 @@ struct Ecrit {
     voies: Vec<Voie>,
     /// Par style, le rang du tracé suivi.
     suivies: Vec<Option<usize>>,
+    /// Par style, `baseline-shift` cumulé.
+    hausses: Vec<f64>,
+    /// Angle propre, par rang de caractère.
+    tourne: HashMap<usize, f64>,
+    /// `textLength` : début, fin, longueur voulue, lettres étirées.
+    tendues: Vec<(usize, usize, f64, bool)>,
     /// `x`, `y`, `dx`, `dy`, par rang de caractère.
     places: [HashMap<usize, f64>; 4],
 }
@@ -809,19 +1075,28 @@ impl Ecrit {
             if blanc && !garde && self.lettres.last().is_none_or(|l| l.0 == ' ') {
                 continue; // les blancs se résument
             }
-            self.lettres.push((if blanc { ' ' } else { c }, style));
+            let c = if blanc { ' ' } else { c };
+            match self.styles[style].get("text-transform").trim().to_lowercase().as_str() {
+                "uppercase" => self.lettres.extend(c.to_uppercase().map(|c| (c, style))),
+                "lowercase" => self.lettres.extend(c.to_lowercase().map(|c| (c, style))),
+                "capitalize" if !self.lettres.last().is_some_and(|l| l.0.is_alphanumeric() || matches!(l.0, '\'' | '’')) => {
+                    self.lettres.extend(c.to_uppercase().map(|c| (c, style)));
+                }
+                _ => self.lettres.push((c, style)),
+            }
         }
     }
 
     fn voie<'a, 'i>(&mut self, e: Node<'a, 'i>, parent: &Props, a: &mut Autour<'_, 'a, 'i>) -> Option<usize> {
         let (cible, _) = a.reemplois.cible(e)?;
         // aplati fin : c'est lui qui donne l'angle de chaque lettre
-        let pose = transformation(cible.attribute("transform").unwrap_or(""));
-        let traces: Vec<Polyligne> = primitive(cible.tag_name().name(), cible, a.tolerance / 10.0)
-            .into_iter()
-            .map(|t| t.into_iter().map(|q| applique(pose, q)).collect())
-            .collect();
-        self.voies.push(Voie::new(&traces, e, cible, Props::de(e, Some(parent), a.styles).taille)?);
+        let (corps, style) = (Props::de(e, Some(parent), a.styles).taille, a.styles.de(cible));
+        let cotes = Cotes::de(cible, style, corps, a.vue);
+        let traces = primitive(cible.tag_name().name(), &cotes, a.tolerance / 10.0);
+        let pose = matrice(cible, style, corps, a.vue, &mut || Ok(traces.clone())).ok()?;
+        let traces: Vec<Polyligne> =
+            traces.into_iter().map(|t| t.into_iter().map(|q| applique(pose, q)).collect()).collect();
+        self.voies.push(Voie::new(&traces, e, cible, corps)?);
         Some(self.voies.len() - 1)
     }
 
@@ -830,6 +1105,7 @@ impl Ecrit {
         e: Node<'a, 'i>,
         parent: Option<&Props>,
         voie: Option<usize>,
+        mut hausse: f64,
         a: &mut Autour<'_, 'a, 'i>,
         r: &mut RapportSvg,
     ) {
@@ -837,27 +1113,48 @@ impl Ecrit {
         if p.cache() {
             return;
         }
+        let corps = p.taille;
+        hausse += match p.get("baseline-shift").trim().to_lowercase().as_str() {
+            "super" => corps * 0.56,
+            "sub" => -(corps * 0.56),
+            v => mesure(v, corps, corps).unwrap_or(0.0),
+        };
         self.styles.push(p.clone());
         self.suivies.push(voie);
+        self.hausses.push(hausse);
         let (style, debut) = (self.styles.len() - 1, self.lettres.len());
         self.texte(&tete(e), style);
         for t in e.children().filter(Node::is_element) {
             match t.tag_name().name() {
-                "tspan" | "a" => self.descend(t, Some(&p), voie, a, r),
+                "tspan" | "a" => self.descend(t, Some(&p), voie, hausse, a, r),
                 "textPath" => match self.voie(t, &p, a) {
                     None => r.textes += 1, // tracé introuvable : dit
-                    suivie => self.descend(t, Some(&p), suivie, a, r),
+                    suivie => self.descend(t, Some(&p), suivie, hausse, a, r),
                 },
                 _ => {}
             }
             self.texte(&queue(t), style);
         }
         for (place, nom) in self.places.iter_mut().zip(["x", "y", "dx", "dy"]) {
-            for (i, v) in nombres(e.attribute(nom).unwrap_or("")).into_iter().enumerate() {
+            let part = part(a.vue, u8::from(nom.ends_with('y')));
+            for (i, (v, unite)) in mesures(e.attribute(nom).unwrap_or("")).into_iter().enumerate() {
                 if debut + i < self.lettres.len() {
+                    let v = en_unites(v, &unite.to_ascii_lowercase(), corps, part).unwrap_or(0.0);
                     place.entry(debut + i).or_insert(v);
                 }
             }
+        }
+        let angles = nombres(e.attribute("rotate").unwrap_or(""));
+        if angles.iter().any(|a| *a != 0.0) {
+            // le dernier angle vaut pour toutes les lettres qui restent
+            for i in debut..self.lettres.len() {
+                self.tourne.entry(i).or_insert(angles[(i - debut).min(angles.len() - 1)]);
+            }
+        }
+        let voulue = mesure(e.attribute("textLength").unwrap_or(""), corps, a.vue.0).filter(|v| *v > 0.0);
+        if let Some(v) = voulue.filter(|_| voie.is_none() && self.lettres.len() > debut) {
+            let etire = e.attribute("lengthAdjust") == Some("spacingAndGlyphs");
+            self.tendues.push((debut, self.lettres.len(), v, etire));
         }
     }
 }
@@ -869,13 +1166,18 @@ struct Bloc {
     suites: Vec<Suite>,
 }
 
-/// La police, la hauteur de capitale, l'entre-lettres et la base d'un style.
-type Style = (String, f64, f64, f64, bool);
+/// La police, la hauteur de capitale, l'entre-lettres, la base d'un style,
+/// s'il est crénée, l'entre-mots.
+type Style = (String, f64, f64, f64, bool, f64);
 
 struct Suite {
     /// Le tracé suivi : `x` est alors une distance, `y` un écart.
     voie: Option<usize>,
+    /// Rang de son premier caractère.
+    rang: usize,
     avance: f64,
+    /// Étirement des lettres.
+    large: f64,
     texte: String,
     x: f64,
     y: f64,
@@ -891,7 +1193,9 @@ struct Reemplois<'a, 'i> {
     par_id: HashMap<&'a str, Node<'a, 'i>>,
     en_cours: Vec<&'a str>,
     reste: usize,
-    vue: (f64, f64),
+    vue: Vue,
+    /// Boîtes d'éléments en cours de calcul, l'une dans l'autre.
+    boites: usize,
 }
 
 impl<'a, 'i> Reemplois<'a, 'i> {
@@ -903,8 +1207,9 @@ impl<'a, 'i> Reemplois<'a, 'i> {
             }
         }
         let b = nombres(racine.attribute("viewBox").unwrap_or(""));
-        let vue = if b.len() >= 4 { (b[2], b[3]) } else { (0.0, 0.0) };
-        Reemplois { par_id, en_cours: Vec::new(), reste: 100_000, vue }
+        let px = |nom: &str| longueur_mm(racine.attribute(nom).unwrap_or("")) / PX_MM;
+        let vue = if b.len() >= 4 { (b[2], b[3]) } else { (px("width"), px("height")) };
+        Reemplois { par_id, en_cours: Vec::new(), reste: 100_000, vue, boites: 0 }
     }
 
     fn cible(&mut self, e: Node<'a, 'i>) -> Option<(Node<'a, 'i>, &'a str)> {
@@ -919,25 +1224,26 @@ impl<'a, 'i> Reemplois<'a, 'i> {
         self.reste -= 1;
         Some((*trouve, nom))
     }
+}
 
-    /// Loge la `viewBox` d'un symbole dans son `use`, centrée, sans la
-    /// déformer.
-    fn cadre(&self, e: Node, symbole: Node) -> Matrice {
-        let b = nombres(symbole.attribute("viewBox").unwrap_or(""));
-        if b.len() < 4 || b[2] <= 0.0 || b[3] <= 0.0 {
-            return IDENTITE;
-        }
-        let lit = |nom: &str, vue: f64| {
-            let non_vide = |n: Node| n.attribute(nom).filter(|v| !v.is_empty()).map(str::to_string);
-            cote(non_vide(e).or_else(|| non_vide(symbole)).as_deref(), vue)
-        };
-        let (l, h) = (lit("width", self.vue.0), lit("height", self.vue.1));
-        if l <= 0.0 || h <= 0.0 {
-            return IDENTITE;
-        }
-        let k = (l / b[2]).min(h / b[3]);
-        [k, 0.0, 0.0, k, (l - b[2] * k) / 2.0 - b[0] * k, (h - b[3] * k) / 2.0 - b[1] * k]
+/// Loge la `viewBox` d'un symbole dans son `use`, et dit la fenêtre que voit
+/// son contenu.
+fn cadre(pose: &Cotes, symbole: &Cotes, taille: f64, vue: Vue) -> (Matrice, Vue) {
+    let lit = |nom: &str, part: f64| {
+        let v = pose.attribute(nom).filter(|v| !v.is_empty()).or_else(|| symbole.attribute(nom));
+        v.and_then(|v| mesure(v, taille, part)).unwrap_or(part)
+    };
+    let (l, h) = (lit("width", vue.0), lit("height", vue.1));
+    let b = nombres(symbole.attribute("viewBox").unwrap_or(""));
+    if b.len() < 4 || b[2] <= 0.0 || b[3] <= 0.0 {
+        return (IDENTITE, (l, h));
     }
+    let m = if l <= 0.0 || h <= 0.0 {
+        IDENTITE
+    } else {
+        loge(l, h, &b, symbole.attribute("preserveAspectRatio").unwrap_or(""))
+    };
+    (m, (b[2], b[3]))
 }
 
 /// Éléments dont le contenu ne se grave pas, et qu'on ne descend pas.
@@ -1009,7 +1315,8 @@ impl Lecteur<'_> {
         // `font-size` est un cadratin ; le contour attend une capitale
         let capitale = p.taille * self.polices.rapport_cadratin(&police)?;
         let serre = !p.get("font-kerning").trim().eq_ignore_ascii_case("none");
-        Ok((police, capitale, ecart, p.taille * base, serre))
+        let mots = mesure(p.get("word-spacing"), p.taille, p.taille).unwrap_or(0.0);
+        Ok((police, capitale, ecart, p.taille * base, serre, mots))
     }
 
     fn texte<'a, 'i>(
@@ -1017,10 +1324,11 @@ impl Lecteur<'_> {
         e: Node<'a, 'i>,
         parent: Option<&Props>,
         r: &mut Reemplois<'a, 'i>,
+        vue: Vue,
     ) -> Resultat<Vec<Polyligne>> {
         let mut t = Ecrit::default();
-        let mut autour = Autour { styles: &self.styles, reemplois: r, tolerance: self.tolerance };
-        t.descend(e, parent, None, &mut autour, &mut self.rapport);
+        let mut autour = Autour { styles: &self.styles, reemplois: r, tolerance: self.tolerance, vue };
+        t.descend(e, parent, None, 0.0, &mut autour, &mut self.rapport);
         if t.lettres.last().is_some_and(|l| l.0 == ' ' && !t.styles[l.1].garde_blancs()) {
             t.lettres.pop();
         }
@@ -1037,7 +1345,7 @@ impl Lecteur<'_> {
             if let std::collections::hash_map::Entry::Vacant(v) = faits.entry(n) {
                 v.insert(self.style(&t.styles[n])?);
             }
-            let (police, capitale, ecart, base, serre) = &faits[&n];
+            let (police, capitale, ecart, base, serre, mots) = &faits[&n];
             let [mut x, mut y, dx, dy] = [0, 1, 2, 3].map(|k: usize| t.places[k].get(&i).copied());
             let (voie, quitte) = (t.suivies[n], suivie);
             suivie = voie;
@@ -1065,6 +1373,9 @@ impl Lecteur<'_> {
                 && t.lettres[j].1 == n
                 && *ecart == 0.0
                 && voie.is_none()
+                && *mots == 0.0
+                && t.tendues.is_empty()
+                && t.tourne.is_empty()
                 && !t.places.iter().any(|p| p.contains_key(&j))
             {
                 j += 1;
@@ -1081,23 +1392,52 @@ impl Lecteur<'_> {
                     avance += self.polices.crenage(t.lettres[j - 1].0, c, *capitale, police)?;
                 }
             }
+            avance += mots * mot.matches(' ').count() as f64;
             if let Some(b) = blocs.last_mut() {
-                if !mot.trim().is_empty() {
-                    b.suites.push(Suite {
-                        voie,
-                        avance,
-                        texte: mot,
-                        x: cx,
-                        y: cy + base,
-                        capitale: *capitale,
-                        police: police.clone(),
-                        serre: *serre,
-                    });
-                }
+                b.suites.push(Suite {
+                    voie,
+                    rang: i,
+                    avance,
+                    large: 1.0,
+                    texte: mot,
+                    x: cx,
+                    y: cy + (base - t.hausses[n]),
+                    capitale: *capitale,
+                    police: police.clone(),
+                    serre: *serre,
+                });
                 cx += avance + ecart;
                 b.fin = cx;
             }
             i = j;
+        }
+        for &(debut, fin, voulue, etire) in &t.tendues {
+            for b in &mut blocs {
+                let Some(p) = b.suites.iter().position(|s| (debut..fin).contains(&s.rang)) else { continue };
+                let q = p + fin - debut;
+                if q > b.suites.len() || b.suites[q - 1].rang != fin - 1 {
+                    continue; // coupée par une position
+                }
+                let a = b.suites[p].x;
+                let ecart = faits[&t.lettres[fin - 1].1].2;
+                let la = &b.suites[q - 1];
+                let reste = voulue - (la.x + la.avance - a + ecart);
+                let k = if voulue - reste > 0.0 { voulue / (voulue - reste) } else { 1.0 };
+                let n = q - p;
+                let pas = if n > 1 { reste / (n - 1) as f64 } else { 0.0 };
+                for (i, s) in b.suites[p..q].iter_mut().enumerate() {
+                    if etire {
+                        (s.x, s.avance, s.large) = (a + (s.x - a) * k, s.avance * k, s.large * k);
+                    } else {
+                        s.x += pas * i as f64;
+                    }
+                }
+                // ce qui suit recule d'autant — d'un pas de plus si l'on
+                // espace, la norme ayant compté chaque lettre
+                let suite = if etire { reste } else { pas * n as f64 };
+                b.fin += if q < b.suites.len() || etire { suite } else { pas * (n - 1) as f64 };
+                b.suites[q..].iter_mut().for_each(|s| s.x += suite);
+            }
         }
         let mut out = Vec::new();
         for b in blocs {
@@ -1106,7 +1446,8 @@ impl Lecteur<'_> {
                 "end" => b.debut - b.fin,
                 _ => 0.0,
             };
-            for s in &b.suites {
+            for s in b.suites.iter().filter(|s| !s.texte.trim().is_empty()) {
+                let (si, co) = t.tourne.get(&s.rang).copied().unwrap_or(0.0).to_radians().sin_cos();
                 // chaque lettre se pose par son milieu, et tourne avec le
                 // tracé ; celle dont le milieu tombe à côté ne se voit pas
                 let milieu = s.avance / 2.0;
@@ -1121,6 +1462,11 @@ impl Lecteur<'_> {
                     // un glyphe monte, un SVG descend
                     let ((ox, oy), (c, d)) = pose;
                     out.push(match s.voie {
+                        None if si != 0.0 || co != 1.0 || s.large != 1.0 => poly
+                            .into_iter()
+                            .map(|(px, py)| (px * s.large, py))
+                            .map(|(u, v)| (s.x + decale + u * co + v * si, s.y + u * si - v * co))
+                            .collect(),
                         None => poly.into_iter().map(|(px, py)| (px + s.x + decale, s.y - py)).collect(),
                         Some(_) => poly
                             .into_iter()
@@ -1134,8 +1480,40 @@ impl Lecteur<'_> {
         Ok(out)
     }
 
-    fn parcourt<'a, 'i>(&mut self, e: Node<'a, 'i>, m: Matrice, props: Option<&Props>, r: &mut Reemplois<'a, 'i>) -> Resultat<()> {
-        self.suite(e.children(), m, props, r)
+    fn parcourt<'a, 'i>(
+        &mut self,
+        e: Node<'a, 'i>,
+        m: Matrice,
+        props: Option<&Props>,
+        r: &mut Reemplois<'a, 'i>,
+        vue: Vue,
+    ) -> Resultat<()> {
+        if e.tag_name().name() != "switch" {
+            return self.suite(e.children(), m, props, r, vue);
+        }
+        // une boîte : sans elle, le type s'appellerait lui-même
+        let un: Box<dyn Iterator<Item = Node<'a, 'i>>> = Box::new(choisi(e).into_iter());
+        self.suite(un, m, props, r, vue)
+    }
+
+    /// Les tracés d'un groupe dans son propre repère, pour en connaître la
+    /// boîte ; le reste de la lecture n'en garde rien.
+    fn contenu<'a, 'i>(&mut self, e: Node<'a, 'i>, p: &Props, r: &mut Reemplois<'a, 'i>, vue: Vue) -> Resultat<Vec<Polyligne>> {
+        if r.boites >= 3 {
+            return Ok(Vec::new()); // boîtes dans des boîtes
+        }
+        r.boites += 1;
+        let avant = (
+            std::mem::take(&mut self.out),
+            std::mem::take(&mut self.invisibles),
+            std::mem::take(&mut self.rapport),
+        );
+        let fini = self.parcourt(e, IDENTITE, Some(p), r, vue);
+        let mut dedans = std::mem::take(&mut self.out);
+        dedans.append(&mut self.invisibles);
+        (self.out, self.invisibles, self.rapport) = avant;
+        r.boites -= 1;
+        fini.map(|()| dedans)
     }
 
     fn suite<'a, 'i>(
@@ -1144,6 +1522,7 @@ impl Lecteur<'_> {
         m: Matrice,
         props: Option<&Props>,
         r: &mut Reemplois<'a, 'i>,
+        vue: Vue,
     ) -> Resultat<()> {
         for enfant in elements.filter(Node::is_element) {
             let tag = enfant.tag_name().name();
@@ -1156,19 +1535,28 @@ impl Lecteur<'_> {
             if p.sans_affichage() {
                 continue;
             }
-            let mut locale = compose(transformation(enfant.attribute("transform").unwrap_or("")), m);
-            if matches!(tag, "g" | "svg" | "a" | "switch") {
+            let groupe = matches!(tag, "g" | "svg" | "a" | "switch");
+            let style = self.styles.de(enfant).to_string();
+            let cotes = Cotes::de(enfant, &style, p.taille, vue);
+            let tolerance = self.tolerance;
+            let sienne = matrice(enfant, &style, p.taille, vue, &mut || {
+                if groupe { self.contenu(enfant, &p, r, vue) } else { Ok(primitive(tag, &cotes, tolerance)) }
+            })?;
+            let mut locale = compose(sienne, m);
+            if groupe {
+                let mut sa_vue = vue;
                 if tag == "svg" {
                     // un dessin posé dans un autre a sa place et sa `viewBox`
-                    let (x, y) = (cote(enfant.attribute("x"), 0.0), cote(enfant.attribute("y"), 0.0));
-                    locale = compose(compose(r.cadre(enfant, enfant), [1.0, 0.0, 0.0, 1.0, x, y]), locale);
+                    let (cadre, v) = cadre(&cotes, &cotes, p.taille, vue);
+                    sa_vue = v;
+                    locale = compose(compose(cadre, cotes.pose(p.taille, vue)), locale);
                 }
-                self.parcourt(enfant, locale, Some(&p), r)?;
+                self.parcourt(enfant, locale, Some(&p), r, sa_vue)?;
                 continue;
             }
             let contours = match tag {
                 "text" => {
-                    let c = self.texte(enfant, props, r)?;
+                    let c = self.texte(enfant, props, r, vue)?;
                     self.rapport.textes += usize::from(c.is_empty());
                     c
                 }
@@ -1186,21 +1574,22 @@ impl Lecteur<'_> {
                         self.rapport.usages += 1;
                         continue;
                     };
-                    let (x, y) = (cote(enfant.attribute("x"), 0.0), cote(enfant.attribute("y"), 0.0));
-                    let mut ici = compose([1.0, 0.0, 0.0, 1.0, x, y], locale);
+                    let mut ici = compose(cotes.pose(p.taille, vue), locale);
                     r.en_cours.push(nom);
                     if cible.tag_name().name() == "symbol" {
-                        ici = compose(r.cadre(enfant, cible), ici);
-                        self.parcourt(cible, ici, Some(&Props::de(cible, Some(&p), &self.styles)), r)?;
+                        let sien = Cotes::de(cible, self.styles.de(cible), p.taille, vue);
+                        let (cadre, sa_vue) = cadre(&cotes, &sien, p.taille, vue);
+                        ici = compose(cadre, ici);
+                        self.parcourt(cible, ici, Some(&Props::de(cible, Some(&p), &self.styles)), r, sa_vue)?;
                     } else {
                         // une boîte : sans elle, le type s'appellerait lui-même
                         let un: Box<dyn Iterator<Item = Node<'a, 'i>>> = Box::new(std::iter::once(cible));
-                        self.suite(un, ici, Some(&p), r)?;
+                        self.suite(un, ici, Some(&p), r, vue)?;
                     }
                     r.en_cours.pop();
                     continue;
                 }
-                _ => primitive(tag, enfant, self.tolerance),
+                _ => primitive(tag, &cotes, self.tolerance),
             };
             let cache = !self.styles.incomplet && p.invisible(tag) && !contours.is_empty();
             self.rapport.invisibles += usize::from(cache);
@@ -1216,17 +1605,29 @@ fn echelle(racine: Node) -> f64 {
     let boite = nombres(racine.attribute("viewBox").unwrap_or(""));
     let l = longueur_mm(racine.attribute("width").unwrap_or(""));
     let h = longueur_mm(racine.attribute("height").unwrap_or(""));
-    if boite.len() >= 4 && boite[2] > 0.0 {
+    if boite.len() < 4 {
+        return PX_MM;
+    }
+    let k = |mm: f64, n: f64| (mm > 0.0 && n > 0.0).then_some(mm / n);
+    let (kl, kh) = match (k(l, boite[2]), k(h, boite[3])) {
+        (Some(l), Some(h)) => (l, h),
+        (un, autre) => return un.or(autre).unwrap_or(PX_MM),
+    };
+    // des proportions qui ne suivent pas la `viewBox` : le dessin tient
+    // entier dans la page, comme à l'écran ; déformé, il suit la largeur
+    let cale: Vec<&str> = racine.attribute("preserveAspectRatio").unwrap_or("").split_whitespace().collect();
+    if cale.contains(&"none") {
+        kl
+    } else if (kl - kh).abs() < 1e-3 * kl {
+        // d'accord à l'arrondi près : la cote qui porte une unité
         let brut = racine.attribute("width").unwrap_or("").trim().to_lowercase();
         let nue = brut.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ').is_empty();
-        if l > 0.0 && !brut.ends_with("px") && !nue {
-            return l / boite[2];
-        }
-        if h > 0.0 && boite[3] > 0.0 {
-            return h / boite[3];
-        }
+        if brut.ends_with("px") || nue { kh } else { kl }
+    } else if cale.contains(&"slice") {
+        kl.max(kh)
+    } else {
+        kl.min(kh)
     }
-    PX_MM
 }
 
 /// Inkscape comptait 90 pixels par pouce jusqu'à la version 0.92.
@@ -1285,7 +1686,9 @@ pub fn lire(brut: &[u8], tolerance_mm: f64, polices: &mut Polices) -> Resultat<(
         invisibles: Vec::new(),
     };
     let p = Props::de(racine, None, &l.styles);
-    l.parcourt(racine, base, Some(&p), &mut Reemplois::de(racine))?;
+    let mut r = Reemplois::de(racine);
+    let vue = r.vue;
+    l.parcourt(racine, base, Some(&p), &mut r, vue)?;
     if l.out.is_empty() {
         // rien ne se voit : mieux vaut tout montrer que refuser le fichier
         l.out = std::mem::take(&mut l.invisibles);
@@ -1367,6 +1770,41 @@ mod tests {
         // une règle illisible : on ne sait plus ce qui se voit
         let (p, _) = lit(&format!("<style>path[d]{{stroke:red}}</style>{icone}<line x2=\"4\"/>"));
         assert_eq!(p.len(), 2);
+    }
+
+    #[test]
+    fn cotes_et_transformations_css() {
+        let boite = |corps: &str| {
+            let b = crate::geom::bornes(&lit(corps).0).unwrap();
+            [b.0, -b.3, b.2, -b.1].map(|v| (v / PX_MM * 1e6).round() / 1e6)
+        };
+        let r = |a: &str| boite(&format!(r#"<rect x="20" y="20" width="60" height="30" {a}/>"#));
+        assert_eq!(boite(r#"<rect x="10%" y="1em" width="20%" height="1cm"/>"#)[..3], [10.0, 16.0, 30.0]);
+        assert_eq!(r(r#"style="width:10px;transform:translate(10%,5px)""#), [30.0, 25.0, 40.0, 55.0]);
+        // un quart de tour autour de son propre centre
+        let demi = "transform:rotate(90deg);transform-box:fill-box;transform-origin:center";
+        assert_eq!(r(&format!(r#"style="{demi}""#)), [35.0, 5.0, 65.0, 65.0]);
+        assert_eq!(boite(&format!(r#"<g style="{demi}"><rect x="20" y="20" width="60" height="30"/></g>"#)), [35.0, 5.0, 65.0, 65.0]);
+        let svg = |p: &str| {
+            boite(&format!(
+                r#"<svg x="50" width="100" height="50" viewBox="0 0 10 10" preserveAspectRatio="{p}"><rect width="10" height="10"/></svg>"#
+            ))
+        };
+        assert_eq!(svg("none"), [50.0, 0.0, 150.0, 50.0]);
+        assert_eq!(svg("xMaxYMin"), [100.0, 0.0, 150.0, 50.0]);
+        let (p, _) = lit(r#"<switch><foreignObject/><rect width="9" height="9"/><rect width="8" height="8"/></switch>"#);
+        assert_eq!(p.len(), 1);
+    }
+
+    #[test]
+    fn longueur_de_texte_imposee() {
+        let large = |a: &str| {
+            let b = crate::geom::bornes(&lit(&format!(r#"<text font-family="Arial" font-size="20" {a}>HIH</text>"#)).0).unwrap();
+            (b.2 - b.0) / PX_MM
+        };
+        // les blancs de part et d'autre du H : 3,2, étirés avec les lettres
+        let (pose, etire) = (large(r#"textLength="200""#), large(r#"textLength="200" lengthAdjust="spacingAndGlyphs""#));
+        assert!((pose - 196.8).abs() < 0.3 && (etire - 181.4).abs() < 0.3, "{pose} {etire}");
     }
 
     #[test]
