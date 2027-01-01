@@ -141,7 +141,9 @@ def plan(bornes, field_w: float, field_h: float,
     """La grille de morceaux qui couvre `bornes`, en ordre de gravure.
 
     Une seule case, centrée sur l'origine du dessin, si tout tient : le
-    travail part alors tel quel, sans déplacement. Aucune au-delà de
+    travail part alors tel quel, sans déplacement. Un dessin assez petit
+    mais posé trop près du bord a une seule case aussi, centrée sur lui :
+    sur l'origine, ce qui dépasse n'était pas gravé. Aucune au-delà de
     `MAX_MORCEAUX` : le dialogue le dit, et n'exporte rien.
     """
     if bornes is None:
@@ -153,7 +155,9 @@ def plan(bornes, field_w: float, field_h: float,
         return []
     if nx == 1 and ny == 1:
         hw, hh = field_w / 2, field_h / 2
-        return [Morceau(1, 1, 1, -hw, -hh, hw, hh)]
+        cx = _centre(x1, x2, hw)
+        cy = _centre(y1, y2, hh)
+        return [Morceau(1, 1, 1, cx - hw, cy - hh, cx + hw, cy + hh)]
 
     uw, uh = utile(field_w, field_h, marge_mm)
     tw, x1 = _au_dixieme(x1, largeur, nx, uw)
@@ -180,6 +184,16 @@ def plan(bornes, field_w: float, field_h: float,
         suivant.dx = _net(-(suivant.cx - precedent.cx))
         suivant.dy = _net(-(suivant.cy - precedent.cy))
     return morceaux
+
+
+def _centre(a: float, b: float, demi: float) -> float:
+    """Où centrer la case unique, sur un axe : zéro si [a, b] y tient, sinon
+    son milieu — au dixième, comme les consignes, quand rien n'en sort."""
+    if a >= -demi - EPS and b <= demi + EPS:
+        return 0.0
+    milieu = (a + b) / 2
+    rond = round(milieu, 1)
+    return rond if max(b - rond, rond - a) <= demi else milieu
 
 
 def _au_dixieme(debut: float, etendue: float, n: int,
@@ -572,7 +586,12 @@ def _dialogue():
                 f'pour un champ de {d.field_w:g} × {d.field_h:g} mm — '
                 f'<b>{n} morceau{"x" if n > 1 else ""}</b>, '
                 f'{nx} × {ny}.')
-            if n == 1:
+            if n == 1 and (self._plan[0].cx or self._plan[0].cy):
+                self.w_resume.setText(
+                    'Le dessin est assez petit, mais sort du champ là où il '
+                    'est : un seul morceau, pièce placée selon les '
+                    'consignes.')
+            elif n == 1:
                 self.w_resume.setText(
                     f'{theme.span("ok")}Tout tient dans le champ utile : '
                     'un seul morceau, sans déplacement.</span>')

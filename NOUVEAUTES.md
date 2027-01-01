@@ -418,3 +418,12 @@ TauDrive lui-même ne change pas dans cette version.
   **À vérifier** : si une process descend de 0,001 mm par passe (ou d'un pas
   qui tombe sur 0,001), refaire un essai sur chute : la passe concernée
   n'était peut-être pas gravée jusqu'ici.
+
+### v1.294.0 — un petit dessin qui sort du champ se grave en entier
+
+- *Exporter en morceaux* : un dessin plus petit que le champ, mais placé trop
+  près du bord, perdait ce qui dépassait, alors que le dialogue annonçait
+  « tout tient ». Le morceau est maintenant centré sur le dessin, et les
+  consignes disent où placer la pièce (EX-323).
+  **À vérifier** : dans ce cas, lire `CONSIGNES.txt` avant de lancer : la
+  pièce n'est plus centrée sur l'origine du dessin.

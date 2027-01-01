@@ -6851,6 +6851,17 @@ def autotest() -> int:
               len(_p1) == 1 and _p1[0].cx == 0.0 and _p1[0].cy == 0.0
               and not _mx.necessaire(_petit_mx),
               'une case, centree sur l origine')
+        # petit, mais trop pres du bord : la case va sur lui, rien ne manque
+        _bord_mx = Document(name='bord', shapes=[
+            Rect(width=20, height=10, x=50.03, y=-3, recipe=_r_mx)])
+        _pb_mx = _mx.plan(_bord_mx.bounds(), 110, 110, 2.0)
+        _bb_mx = _bord_mx.bounds()
+        check('morceaux : un petit dessin qui sort du champ y est ramene (EX-323)',
+              len(_pb_mx) == 1 and _pb_mx[0].cy == 0.0
+              and _pb_mx[0].x1 <= _bb_mx[0] and _pb_mx[0].x2 >= _bb_mx[2]
+              and '+50,0' in _mx.consignes(_bord_mx, _pb_mx, 'bord', 2.0),
+              f'une case de X {_pb_mx[0].x1:g} a {_pb_mx[0].x2:g}, centre '
+              'donne dans les consignes')
         _dir_mx = _pl_mx.Path(_tf_mx.mkdtemp(prefix='taudrive-mx-'))
         _ecrits = _iso_mx.export_morceaux(
             _doc_mx, _dir_mx, _plan_mx, marge_mm=2.0, marques=True,
