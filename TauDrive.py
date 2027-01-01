@@ -7021,6 +7021,35 @@ def autotest() -> int:
               and abs(_boite_q[3] - _boite_q[1] - 10.0) < 1e-6,
               f'4 x 10 mm deux fois plus large : '
               f'{_boite_q[2] - _boite_q[0]:g} x {_boite_q[3] - _boite_q[1]:g}')
+        # un cadre a marge atteint la cote demandee, seul comme a plusieurs
+        from math import hypot as _math_hyp
+        _mal_cd = []
+        for _fx_cd, _fy_cd in ((2.5, 0.6), (0.4, 1.7)):
+            for _mk_cd in (lambda: Rect(width=20, height=8),
+                           lambda: Text(text='Ab\njq', size_mm=4),
+                           lambda: Code(data='A1', fit_w_mm=9, fit_h_mm=6)):
+                for _extra_cd in ({}, {'frame_w': 50.0}):
+                    for _n_cd in (1, 2):
+                        _l_cd = [_mk_cd() for _ in range(_n_cd)]
+                        for _i_cd, _s_cd in enumerate(_l_cd):
+                            _s_cd.frame, _s_cd.x = 'rect', 60.0 * _i_cd
+                            _s_cd.frame_margin_mm = 3.0
+                            for _c_cd, _v_cd in _extra_cd.items():
+                                setattr(_s_cd, _c_cd, _v_cd)
+                        _w_cd, _h_cd = _rz_q.selection_size(_l_cd)
+                        _o_cd = _rz_q.selection_center(_l_cd)
+                        _rz_q.scale_selection(_l_cd, _fx_cd, _fy_cd)
+                        _a_cd = _rz_q.selection_size(_l_cd)
+                        _p_cd = _rz_q.selection_center(_l_cd)
+                        if (abs(_a_cd[0] - _w_cd * _fx_cd) > 0.01
+                                or abs(_a_cd[1] - _h_cd * _fy_cd) > 0.01
+                                or _n_cd > 1 and _math_hyp(
+                                    _p_cd[0] - _o_cd[0],
+                                    _p_cd[1] - _o_cd[1]) > 0.01):
+                            _mal_cd.append((type(_l_cd[0]).__name__, _n_cd,
+                                            _a_cd))
+        check('redimensionner : un cadre a marge atteint la cote demandee '
+              '(EX-341)', not _mal_cd, f'{_mal_cd[:3]}')
         # separer un dessin cale au ras de son cadre ne le remplit pas
         import math as _math_c
         from engrave import splitting as _sep_c

@@ -569,3 +569,12 @@ TauDrive lui-même ne change pas dans cette version.
   .ISO (EX-340).
   **À vérifier** : au premier usage, le chemin « Vu par la machine » proposé,
   et que la machine ouvre bien le job réparé.
+
+### v1.310.0 — une forme encadrée atteint la cote tapée
+
+- Redimensionner (F2, ou le panneau d'un lot) sans respecter les proportions
+  manquait la cote d'une forme encadrée avec une marge, jusqu'à 14 mm. Le cadre
+  tombe maintenant sur la cote tapée, et sa marge reste égale des quatre côtés
+  (EX-341).
+- La fenêtre prévient qu'un cadre rond ne peut pas s'étirer (EX-341).
+  **À vérifier** : rien à refaire ; les dessins déjà enregistrés ne changent pas.

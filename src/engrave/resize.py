@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox,
 from . import geometry as G
 from .model import Circle, Code, Path, Rect, Shape, Text
 from .widgets import Spin
-from .toolpath import renew_path_token, shape_contours, shape_extent
+from .toolpath import (code_extent, own_contours, renew_path_token,
+                       shape_contours, shape_extent)
 from . import theme
 
 
@@ -67,6 +68,36 @@ def selection_center(shapes: list[Shape]) -> tuple[float, float]:
     return (x1 + x2) / 2, (y1 + y2) / 2
 
 
+def _sous_cadre(shape: Shape, fx: float,
+                fy: float) -> tuple[float, float, float]:
+    """Facteurs du dessin et de sa marge, pour que le **cadre** atteigne
+    la cote.
+
+    La marge est la même des quatre côtés : elle n'a qu'un facteur. Un
+    étirement qui le prenait à la hauteur donnait un cadre de 64 mm pour
+    50 demandés. Elle suit le plus petit des deux, et le dessin prend le
+    reste de chaque axe.
+    """
+    if fx <= 0 or fy <= 0 or fx == fy:
+        return fx, fy, fy
+    # une dimension imposée suit déjà son axe : la marge suit l'autre
+    if shape.frame_w > 0 or shape.frame_h > 0:
+        return fx, fy, fy if shape.frame_w > 0 else fx
+    k = min(fx, fy)
+    if (shape.frame != 'rect' or shape.frame_margin_mm <= 0
+            or isinstance(shape, Code) and max(shape.fit_w_mm,
+                                               shape.fit_h_mm) <= 0):
+        return fx, fy, k
+    contours = own_contours(shape)
+    b = (code_extent(shape) if isinstance(shape, Code)
+         else G.bounds(contours) if contours else None)
+    if b is None:
+        return fx, fy, k
+    m = 2 * shape.frame_margin_mm
+    return tuple(((c + m) * f - m * k) / c if c > 1e-6 else f
+                 for c, f in ((b[2] - b[0], fx), (b[3] - b[1], fy))) + (k,)
+
+
 def scale_shape(shape: Shape, fx: float, fy: float,
                 origin: tuple[float, float] | None = None) -> None:
     """Met une forme à l'échelle, sur place.
@@ -84,6 +115,9 @@ def scale_shape(shape: Shape, fx: float, fy: float,
         ox, oy = origin
         shape.x = ox + (shape.x - ox) * fx
         shape.y = oy + (shape.y - oy) * fy
+
+    cadre_x, cadre_y = fx, fy
+    fx, fy, marge = _sous_cadre(shape, fx, fy)
 
     if isinstance(shape, Code):
         # Un code posé dans une fenêtre suit cette fenêtre, chaque axe
@@ -117,10 +151,10 @@ def scale_shape(shape: Shape, fx: float, fy: float,
     # le cadre est une propriété de toute forme : il suit l'échelle où
     # qu'il soit posé, faute de quoi une pièce réduite garderait sa marge
     # d'origine et le négatif ne serait plus à la bonne cote
-    shape.frame_margin_mm *= fy
-    shape.frame_w *= fx
-    shape.frame_h *= fy
-    shape.line_width_mm *= (abs(fx) + abs(fy)) / 2
+    shape.frame_margin_mm *= marge
+    shape.frame_w *= cadre_x
+    shape.frame_h *= cadre_y
+    shape.line_width_mm *= (abs(cadre_x) + abs(cadre_y)) / 2
 
 
 def move_selection_center(shapes: list[Shape], cx: float, cy: float) -> None:
@@ -161,11 +195,21 @@ def scale_selection(shapes: list[Shape], fx: float, fy: float) -> None:
     ox, oy = selection_center(shapes)
     for shape in shapes:
         x, y = ox + (shape.x - ox) * fx, oy + (shape.y - oy) * fy
+        # sous un cadre à marge, dessin et cadre ne suivent plus le même
+        # facteur : c'est le centre du cadre qu'on tient à sa place
+        cadre = (shape_extent(shape) if fx != fy and shape.frame == 'rect'
+                 and shape.rotation_deg % 90.0 < 1e-9 else None)
         if _quart_de_tour(shape):
             scale_shape(shape, fy, fx)
         else:
             scale_shape(shape, fx, fy)
         shape.x, shape.y = x, y
+        apres = shape_extent(shape) if cadre else None
+        if apres:
+            shape.x += (ox + ((cadre[0] + cadre[2]) / 2 - ox) * fx
+                        - (apres[0] + apres[2]) / 2)
+            shape.y += (oy + ((cadre[1] + cadre[3]) / 2 - oy) * fy
+                        - (apres[1] + apres[3]) / 2)
 
 
 def rotate_selection(shapes: list[Shape], angle_deg: float) -> None:
@@ -427,6 +471,12 @@ class ResizeDialog(QDialog):
                 '⚠ un code sans fenêtre imposée garde ses modules carrés : '
                 'la moyenne des deux facteurs lui sera appliquée. Un code '
                 'posé dans une fenêtre suit cette fenêtre, axe par axe.')
+            self.w_note.setStyleSheet(theme.css('warn', 11))
+        elif (any(s.frame == 'circle' for s in self.shapes)
+                and abs(fx - fy) > 1e-9):
+            self.w_note.setText(
+                '⚠ un cadre rond reste rond : la cote demandée ne peut pas '
+                'être atteinte sur les deux axes.')
             self.w_note.setStyleSheet(theme.css('warn', 11))
         elif any(isinstance(s, Text) for s in self.shapes) and abs(fx - fy) > 1e-9:
             self.w_note.setText(
