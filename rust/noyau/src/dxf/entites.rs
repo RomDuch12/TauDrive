@@ -46,6 +46,9 @@ pub struct TexteMultiple {
     pub hauteur: f64,
     pub ancrage: i64,
     pub interligne: f64,
+    pub pas_fixe: bool,
+    /// Largeur de colonne ; 0, aucune.
+    pub largeur: f64,
     pub rotation: Option<f64>,
     pub direction: Option<V3>,
     pub ext: V3,
@@ -155,6 +158,8 @@ impl Entite {
                     hauteur: e.f(40).map_or(0.0, |h| positif(Some(h), 2.5)),
                     ancrage: e.i(71).filter(|v| (1..10).contains(v)).unwrap_or(1),
                     interligne: f(44, 1.0).clamp(0.25, 4.0),
+                    pas_fixe: e.i(73) == Some(2),
+                    largeur: f(41, 0.0),
                     rotation: e.f(50),
                     direction: e.p(11).filter(|d| d.norme() > 1e-12),
                     ext,
@@ -230,8 +235,8 @@ impl Entite {
                 vec![avec(g, Forme::Hachure { bords, elevation, ext: t.apres.uz })]
             }
             Forme::Texte(x) => vec![avec(g, Forme::Texte(texte_transforme(x, m)))],
-            Forme::TexteMultiple(x) => vec![avec(g, Forme::TexteMultiple(multiple_transforme(x, m)))],
-            Forme::Illisible | Forme::Autre => vec![self.clone()],
+            // un MTEXT porte des tailles dans son texte : voir `sort`
+            Forme::TexteMultiple(_) | Forme::Illisible | Forme::Autre => vec![self.clone()],
         }
     }
 
@@ -602,23 +607,6 @@ fn direction(x: &TexteMultiple) -> V3 {
         .unwrap_or(X)
 }
 
-fn multiple_transforme(x: &TexteMultiple, m: &M44) -> TexteMultiple {
-    let d = direction(x);
-    let nd = m.dir(d);
-    let h = m.dir(x.ext.cross(d).unite(x.hauteur));
-    // sinus de l'angle entre la ligne et la hauteur
-    let sinus = nd.unite(1.0).cross(h.unite(1.0)).norme();
-    TexteMultiple {
-        insertion: m.pt(x.insertion),
-        hauteur: h.norme() * sinus,
-        // une rotation est toujours remplacée par une direction
-        direction: if x.rotation.is_some() || x.direction.is_some() { Some(nd) } else { Some(m.dir(X)) },
-        rotation: None,
-        ext: extrusion(x.ext, m).0,
-        ..x.clone()
-    }
-}
-
 // --- parcours --------------------------------------------------------------
 
 /// Au-delà, un bloc qui s'appelle lui-même.
@@ -664,7 +652,7 @@ impl<'d, 'a, F: FnMut(Entite, Option<&M44>)> Parcours<'d, 'a, F> {
     fn sort(&mut self, e: Entite, m: Option<&M44>) {
         self.rendues += 1;
         match m {
-            Some(m) if m.deforme() => (self.rend)(e, Some(m)),
+            Some(m) if m.deforme() || matches!(e.forme, Forme::TexteMultiple(_)) => (self.rend)(e, Some(m)),
             Some(m) => e.transforme(m).into_iter().for_each(|e| (self.rend)(e, None)),
             None => (self.rend)(e, None),
         }

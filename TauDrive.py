@@ -5261,6 +5261,29 @@ def autotest() -> int:
               _ec_e < 0.02 and abs(_c1_e[0] + _c2_e[2]) < 0.05
               and abs(_c1_e[2] + _c2_e[0]) < 0.05, f'écart {_ec_e:.4f} mm')
 
+        # Mise en forme d'un MTEXT (EX-310)
+        def _boite_t(_texte, **_at):
+            _doc = _ez.new('R2010', setup=True)
+            _doc.styles.get('Standard').dxf.font = 'arial.ttf'
+            _doc.modelspace().add_mtext(_texte, dxfattribs={
+                'insert': (0, 0), 'char_height': 5.0, **_at})
+            return _geo.bounds(_pts_e(_doc, 'mtext.dxf'))
+        _t1, _t2, _t3 = (_boite_t(_s) for _s in
+                         ('HHH', r'\H2x;HHH', r'{\W0.5;HHH}'))
+        _t4 = _boite_t('HHH HHH HHH', width=25.0)
+        _t5 = _boite_t(r'\pqr;HHH', width=60.0)
+        _mots_t = [[_m for _m, _ in _l] for _l in _dxi_r._mtext_lignes(
+            r'a\~b; c\P\S1#2; #3 C:\Temp 20\S+0,06^+0,02;', 5.0)]
+        check('DXF : taille, largeur, colonne et alignement d\'un MTEXT (EX-310)',
+              abs(_t2[2] - 2 * _t1[2]) < 0.05
+              and abs(_t2[1] + 10.0) < 0.05
+              and abs(_t3[2] - _t1[2] / 2) < 0.05
+              and _t4[2] < 25.0 and _t4[1] < -13.0
+              and 58.0 < _t5[2] <= 60.0
+              and _mots_t == [['a\u00a0b; c'],
+                              ['1/2 #3 C:\\Temp 20+0,06/+0,02']],
+              f'{_t1[2]:.1f} mm, doublée {_t2[2]:.1f}')
+
         # Spline fermée : sans ses queues (EX-309)
         _doc_e = _ez.new('R2010', setup=True)
         _rond_e = [(_x, _y, 0) for _x, _y in
@@ -8931,6 +8954,14 @@ def autotest() -> int:
             _refus_n = ''
         except _dxi_n.DxfError as _e_n:
             _refus_n = str(_e_n)
+        # coupé dans ses entités : refusé, pas rendu à moitié (EX-310)
+        _ent_t = _f_g.read_bytes()
+        _f_t.write_bytes(_ent_t[:_ent_t.index(b'LWPOLYLINE') + 400])
+        try:
+            _dxi_n.any_to_shapes(str(_f_t))
+            _coupe_n = ''
+        except _dxi_n.DxfError as _e_n:
+            _coupe_n = str(_e_n)
         check('import : points NaN, infinis ou démesurés écartés et dits',
               _net_n == [[(0, 0), (10, 0)], [(10, 10), (0, 10)],
                          [(5, 5), (6, 6)]]
@@ -8938,6 +8969,7 @@ def autotest() -> int:
               and '3 point(s) illisible(s)' in _cr_n.notes[0]
               and _dxi_n.assainir(_sains_n, _dxi_n.ImportReport())
               is _sains_n
+              and _coupe_n == _dxi_n.TRONQUE
               and len(_formes_n) == 1
               and len(_formes_n[0].polylines) == 3
               and _crd_n.extent == (0, 0, 30, 10)

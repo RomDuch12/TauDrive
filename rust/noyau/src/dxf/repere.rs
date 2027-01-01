@@ -115,6 +115,8 @@ pub fn multiple(d: &Dessin, e: &Brute) -> (Vec<Entite>, Vec<(String, M44)>) {
                 hauteur: ctx.f(41).unwrap_or(0.0),
                 ancrage: ctx.i(171).unwrap_or(1),
                 interligne: ctx.f(45).unwrap_or(1.0).clamp(0.25, 4.0),
+                pas_fixe: ctx.i(170) == Some(2),
+                largeur: ctx.f(43).unwrap_or(0.0) * echelle,
                 rotation: None,
                 direction: ctx.p(13),
                 ext: ctx.p(11).filter(|v| v.norme() > 1e-12).unwrap_or(Z),

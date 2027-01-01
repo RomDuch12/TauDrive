@@ -95,7 +95,7 @@ def cached_ask(ask):
     return enveloppe
 
 
-def resolve(nom: str, *, ask=None) -> tuple[str, bool]:
+def resolve(nom: str, *, ask=None, graisse: str = '') -> tuple[str, bool]:
     """Le chemin d'une police pour le nom déclaré. Rend `(chemin, exact)`.
 
     `exact` est faux quand on a dû se rabattre sur une substitution ou la
@@ -106,6 +106,9 @@ def resolve(nom: str, *, ask=None) -> tuple[str, bool]:
     seule fois par nom absent : c'est le point d'entrée du dialogue
     utilisateur. Sans `ask` — ligne de commande, autotest — on retombe
     silencieusement sur un alias connu, puis la police par défaut.
+
+    `graisse` — ` Bold`, ` Italic`, ` Bold Italic` — donne la variante si
+    elle est installée ; une police absente se demande sous son seul nom.
     """
     nom = (nom or '').strip()
     if not nom:
@@ -115,13 +118,13 @@ def resolve(nom: str, *, ask=None) -> tuple[str, bool]:
     if souvenir:
         return (souvenir, True)
 
-    trouve = _by_family(nom)
+    trouve = _by_family(nom + graisse)
     if trouve:
         return (trouve, True)
 
     alias = COMMON_ALIASES.get(nom.lower())
     if alias:
-        trouve = _by_family(alias)
+        trouve = _by_family(alias + graisse)
         if trouve:
             return (trouve, True)
 

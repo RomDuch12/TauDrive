@@ -255,6 +255,9 @@ fn entites<'a>(j: &[Jeton<'a>]) -> Vec<Brute<'a>> {
     out
 }
 
+/// Le même refus que `dxfimport.TRONQUE`.
+const TRONQUE: &str = "fichier DXF incomplet : il s'arrête avant la fin du dessin. À réexporter, ou à copier de nouveau.";
+
 impl<'a> Dessin<'a> {
     pub fn new(texte: &'a str) -> Resultat<Dessin<'a>> {
         let j = jetons(texte)?;
@@ -266,7 +269,12 @@ impl<'a> Dessin<'a> {
                 i += 1;
                 continue;
             }
-            let fin = j[i..].iter().position(|t| t.c == 0 && t.v.trim() == "ENDSEC").map_or(j.len(), |n| i + n);
+            // une section sans fin : le fichier est coupé, et rendre ce qui
+            // reste passerait pour le dessin entier
+            let Some(n) = j[i..].iter().position(|t| t.c == 0 && t.v.trim() == "ENDSEC") else {
+                return Err(Erreur::new(TRONQUE));
+            };
+            let fin = i + n;
             let corps = &j[(i + 2).min(fin)..fin];
             sections += 1;
             match j.get(i + 1).map_or("", |t| t.v.trim()) {
@@ -348,5 +356,17 @@ impl<'a> Dessin<'a> {
 
     pub fn bloc(&self, nom: &str) -> Option<&Bloc<'a>> {
         self.blocs.get(&nom.to_lowercase())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fichier_coupe_refuse() {
+        let entier = "0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n1\n0\nENDSEC\n0\nEOF\n";
+        assert_eq!(Dessin::new(entier).map(|d| d.entites.len()).ok(), Some(1));
+        assert!(Dessin::new(&entier[..36]).is_err());
     }
 }

@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 import pathlib
 import re
+from typing import NamedTuple
 
 # `ezdxf` n'est chargé qu'à la première lecture d'un DXF : son
 # importation coûtait 1,2 s — numpy compris — à **chaque** démarrage de
@@ -58,11 +59,8 @@ INSUNITS_TO_MM = {
     # parsecs —, aucun dessin à graver : des millimètres, comme sans unité
 }
 
-#: Marque d'empilement d'AutoCAD dans un MTEXT — voir `_mtext_plain`.
-BARRE_EMPILEE = '\\S'
-
-#: Le séparateur d'un empilement, et les espaces qui l'entourent.
-_RE_EMPILE = re.compile(r'\s*[\^#]\s*')
+#: Un nombre d'un code de mise en forme, suivi de `x` s'il multiplie.
+_RE_NOMBRE = re.compile(r'\s*([+-]?(?:\d+\.?\d*|\.\d+))(x?)', re.IGNORECASE)
 
 #: Entités dont on sait extraire un tracé.
 GEOMETRIC = ('LINE', 'LWPOLYLINE', 'POLYLINE', 'CIRCLE', 'ARC', 'ELLIPSE',
@@ -90,6 +88,11 @@ SILENT = ('POINT', 'VIEWPORT', 'ATTDEF')
 #: dehors parce qu'il double presque toujours le TEXT visible qui
 #: l'accompagne — le graver marquerait la pièce deux fois.
 IGNORED_TEXT = ('ATTRIB',)
+
+
+#: Une section sans fin : rendre ce qui reste passerait pour le dessin.
+TRONQUE = ("fichier DXF incomplet : il s'arrête avant la fin du dessin. "
+           'À réexporter, ou à copier de nouveau.')
 
 
 class DxfError(RuntimeError):
@@ -398,31 +401,196 @@ def _codes(texte: str) -> str:
     return _RE_CODES.sub(lettre, texte)
 
 
+class _Lettrage(NamedTuple):
+    """Comment s'écrit un morceau de MTEXT."""
+    hauteur: float
+    largeur: float = 1.0
+    penche: float = 0.0
+    hausse: float = 0.0                  # au-dessus de la ligne de base
+    police: tuple | None = None          # (nom, graisse) ; `None`, le style
+    aligne: str | None = None            # `None`, selon l'ancrage
+
+
+def _empile(texte: str, i: int):
+    """L'empilement `\\S…;` lu en `i` : `(dessus, dessous, suite)`."""
+    termes, coupe = [''], False
+    while i < len(texte) and texte[i] != ';':
+        k = texte[i]
+        if k == '\\' and i + 1 < len(texte):
+            i += 1
+            k = texte[i]
+        elif k in '^/#' and not coupe:
+            termes.append('')
+            coupe = True
+            i += 1
+            continue
+        termes[-1] += k
+        i += 1
+    return termes[0].strip(), termes[1].strip() if coupe else None, i + 1
+
+
+def _mtext_lignes(texte: str, hauteur: float) -> list:
+    """Les lignes d'un MTEXT : des listes de `(morceau, lettrage)`.
+
+    Une tolérance empilée, `\\S+0,06^-0,02;`, se rend en ligne,
+    `+0,06/-0,02` : c'est la forme conventionnelle d'un dessin technique,
+    et elle se lit. Un seul terme est un exposant ou un indice. Un code
+    inconnu, ou sans sa valeur, est du texte : `C:\\Temp` reste entier."""
+    texte = texte.replace('\r', '').replace('\n', '\\P')
+    forme, pile = _Lettrage(hauteur), []
+    lignes: list = [[]]
+    mot: list[str] = []
+
+    def range_(f):
+        if mot:
+            ligne, neuf = lignes[-1], ''.join(mot)
+            mot.clear()
+            if not neuf:
+                return
+            if ligne and ligne[-1][1] == f:     # une couleur ne coupe rien
+                neuf = ligne.pop()[0] + neuf
+            ligne.append((neuf, f))
+
+    i, n = 0, len(texte)
+    while i < n:
+        k = texte[i]
+        i += 1
+        s = texte[i] if i < n else ''
+        if k == '^' and s:
+            if s == ' ':
+                mot.append('^')
+            elif s == 'I':
+                mot.append('    ')
+            elif s == 'J':
+                range_(forme)
+                lignes.append([])
+            elif not '@' <= s <= '_' or s == '\\':
+                mot.append('^')
+                continue
+            i += 1
+        elif k == '{':
+            range_(forme)
+            pile.append(forme)
+        elif k == '}':
+            range_(forme)
+            if pile:
+                forme = pile.pop()
+        elif k == '%' and s == '%' and texte[i + 1:i + 2].lower() in (
+                'c', 'd', 'p'):
+            mot.append(_CODES[texte[i + 1].lower()])
+            i += 2
+        elif k != '\\' or not s:
+            mot.append('    ' if k == '\t' else k if k >= ' ' else '')
+        else:
+            i += 1
+            nombre = _RE_NOMBRE.match(texte, i) if s in 'HWQTACc' else None
+            fin = texte.find(';', i) if s in 'pfF' else -1
+            if s in '\\{}':
+                mot.append(s)
+            elif s in 'PNX':
+                range_(forme)
+                lignes.append([])
+            elif s == '~':
+                mot.append('\u00a0')
+            elif s in 'LlOoKk':
+                pass
+            elif s == 'S':
+                haut, bas, i = _empile(texte, i)
+                if haut and bas:
+                    mot.append(f'{haut}/{bas}')
+                elif bas is None:
+                    mot.append(haut)
+                elif haut or bas:
+                    range_(forme)
+                    lignes[-1].append((haut or bas, forme._replace(
+                        hausse=forme.hauteur * (0.7 if haut else -0.3))))
+            elif nombre:
+                range_(forme)
+                i = nombre.end()
+                i += texte[i:i + 1] == ';'
+                v = float(nombre.group(1))
+                if s == 'Q':
+                    forme = forme._replace(penche=max(-85.0, min(85.0, v)))
+                elif s in 'HW' and v:
+                    champ = 'hauteur' if s == 'H' else 'largeur'
+                    avant = getattr(forme, champ) if nombre.group(2) else 1.0
+                    forme = forme._replace(**{champ: avant * abs(v)})
+            elif fin >= 0:
+                range_(forme)
+                valeur, i = texte[i:fin], fin + 1
+                if s == 'p':
+                    q = re.search('q(.)', valeur)
+                    if q:
+                        forme = forme._replace(aligne={
+                            'l': 'left', 'c': 'center', 'r': 'right'}.get(
+                                q.group(1)))
+                else:
+                    nom, *traits = valeur.split('|')
+                    # une police à traits d'AutoCAD garde celle du style
+                    if not nom.lower().endswith('.shx'):
+                        graisse = (' Bold' * ('b1' in traits)
+                                   + ' Italic' * ('i1' in traits))
+                        forme = forme._replace(police=(
+                            nom.strip(), graisse) if nom.strip() else None)
+            elif nombre is None and s in 'HWQTACc' and texte[i:i + 1] == ';':
+                i += 1                              # une valeur vide
+            else:
+                mot.append('\\' + s)
+    range_(forme)
+    return lignes
+
+
 def _mtext_plain(entity) -> str:
-    """Le texte d'un MTEXT, empilements de tolérance compris.
+    """Le texte d'un MTEXT, sans sa mise en forme."""
+    return '\n'.join(''.join(m for m, _ in ligne) for ligne in _mtext_lignes(
+        _unicode(getattr(entity, 'text', '') or ''), 1.0))
 
-    AutoCAD empile une tolérance avec `\\S+0,06^+0,02;` : le premier
-    terme au-dessus du second, en demi-hauteur. Aplati, cela sort
-    `+0,06^+0,02` — le `^` est un **code de contrôle**, et il ne veut
-    rien dire pour qui lit le plan.
 
-    On le rend en `+0,06/+0,02`, la forme en ligne conventionnelle d'une
-    tolérance sur un dessin technique. Empiler vraiment demanderait deux
-    demi-lignes et un calcul de position ; sur quatre occurrences d'un
-    plan, la barre oblique dit la même chose et se lit.
+def _habille(ligne: list, limite: float, mesure) -> list:
+    """Une ligne trop longue, coupée à ses espaces comme le fait la CAO."""
+    if not limite > 0 or sum(map(mesure, ligne)) <= limite * 1.001:
+        return [ligne]
+    lignes, courante, large = [], [], 0.0
+    vide, mot = [], []
 
-    Le remplacement ne s'applique **que** si le fichier portait un
-    empilement : sans cela, un accent circonflexe tapé à la main dans un
-    texte deviendrait une barre oblique.
-    """
-    try:
-        plat = entity.plain_text()
-    except Exception:                                  # noqa: BLE001
-        return getattr(entity, 'text', '') or ''
-    brut = getattr(entity, 'text', '') or ''
-    if BARRE_EMPILEE in brut:
-        plat = _RE_EMPILE.sub('/', plat)
-    return _unicode(plat)
+    def pose():
+        nonlocal courante, large
+        lv, lm = sum(map(mesure, vide)), sum(map(mesure, mot))
+        if any(m.strip(' ') for m, _ in courante) and (
+                large + lv + lm > limite * 1.001):
+            lignes.append(courante)
+            courante, large = [], 0.0
+        else:
+            courante += vide
+            large += lv
+        courante += mot
+        large += lm
+        vide.clear()
+        mot.clear()
+
+    for morceau, forme in ligne:
+        for bout in re.findall(' +|[^ ]+', morceau):
+            if bout[0] != ' ':
+                mot.append((bout, forme))
+                continue
+            if mot:
+                pose()
+            vide.append((bout, forme))
+    if mot:
+        pose()
+    lignes.append(courante)
+    return lignes
+
+
+def _largeur_penche(entity) -> tuple[float, float]:
+    """Facteur de largeur et inclinaison d'un TEXT. Un texte condensé
+    (largeur 0,8 est courant en cotation) sortait 25 % trop large, et un
+    texte penché, droit. Ils se lisent **sur l'entité**, 1 et 0 quand elle
+    ne les porte pas : c'est la règle du format. Le style n'en donne que la
+    valeur proposée à la création, que le logiciel de dessin recopie."""
+    largeur = float(entity.dxf.get('width', 1.0) or 1.0)
+    return (largeur if largeur > 0 else 1.0,
+            float(entity.dxf.get('oblique', 0.0) or 0.0))
 
 
 def _text_polylines(entity, kind: str, tolerance: float, doc,
@@ -434,10 +602,9 @@ def _text_polylines(entity, kind: str, tolerance: float, doc,
     Rendu par `textvec`, avec la police déclarée par le style — ou une
     substitution si elle n'est pas sur ce poste (voir `fontmap`). La
     position suit l'ancrage DXF (alignement horizontal pour TEXT, les
-    neuf points d'ancrage pour MTEXT) ; l'habillage automatique d'un
-    MTEXT trop large n'est **pas** reproduit, faute d'un moteur de mise
-    en page complet — le texte sort sur une seule ligne par retour
-    explicite du fichier.
+    neuf points d'ancrage pour MTEXT). Un MTEXT suit ses codes de taille,
+    largeur, inclinaison, police et alignement, et se coupe à sa largeur
+    de colonne.
     """
     from . import fontmap, textvec
     import math
@@ -452,7 +619,8 @@ def _text_polylines(entity, kind: str, tolerance: float, doc,
         style_name = entity.dxf.get('style', 'Standard')
         rotation = entity.dxf.get('rotation', 0.0) or 0.0
         insert = entity.dxf.get('insert', (0.0, 0.0))
-        lignes = [texte]
+        lignes = [[(texte, _Lettrage(
+            hauteur, *_largeur_penche(entity)))]]
         halign = int(entity.dxf.get('halign', 0) or 0)
         valign = int(entity.dxf.get('valign', 0) or 0)
         col = 'right' if halign == 2 else ('center' if halign in (1, 4) else 'left')
@@ -470,14 +638,13 @@ def _text_polylines(entity, kind: str, tolerance: float, doc,
         if ((halign or valign) and halign not in (3, 5)
                 and entity.dxf.hasattr('align_point')):
             insert = entity.dxf.align_point
-        pas = hauteur * 1.667
+        interligne, colonne = 1.667, 0.0
     else:                                              # MTEXT
-        texte = _mtext_plain(entity)
-        lignes = [l for l in texte.split('\n')]
-        if not any(l.strip() for l in lignes):
-            return []
         hauteur = entity.dxf.get('char_height', 0.0) or 0.0
         if hauteur <= 0:
+            return []
+        lignes = _mtext_lignes(_unicode(entity.text or ''), hauteur)
+        if not any(m.strip() for ligne in lignes for m, _ in ligne):
             return []
         style_name = entity.dxf.get('style', 'Standard')
         rotation = entity.dxf.get('rotation', 0.0) or 0.0
@@ -491,50 +658,58 @@ def _text_polylines(entity, kind: str, tolerance: float, doc,
         col = 'left' if point in (1, 4, 7) else ('right' if point in (3, 6, 9) else 'center')
         row = 'top' if point <= 3 else ('bottom' if point >= 7 else 'middle')
         facteur = entity.dxf.get('line_spacing_factor', 1.0) or 1.0
-        pas = hauteur * 1.667 * facteur
+        interligne = 1.667 * facteur
+        colonne = float(entity.dxf.get('width', 0.0) or 0.0)
 
-    nom_police = _dxf_font_name(doc, style_name)
-    police, exact = fontmap.resolve(nom_police, ask=ask)
-    if not exact:
-        report.font_substitutions[nom_police] = (
-            report.font_substitutions.get(nom_police, 0) + 1)
+    nom_style = _dxf_font_name(doc, style_name)
+    polices: dict = {}
 
-    # Facteur de largeur et inclinaison d'un TEXT. Un texte condensé
-    # (largeur 0,8 est courant en cotation) sortait 25 % trop large, et un
-    # texte penché, droit. Ils se lisent **sur l'entité**, 1 et 0 quand
-    # elle ne les porte pas : c'est la règle du format. Le style n'en
-    # donne que la valeur proposée à la création, que le logiciel de
-    # dessin recopie alors dans l'entité. Un MTEXT les porte en codes de
-    # mise en forme, ignorés.
-    facteur_x, penche = 1.0, 0.0
-    if kind == 'TEXT':
-        facteur_x = float(entity.dxf.get('width', 1.0) or 1.0)
-        penche = float(entity.dxf.get('oblique', 0.0) or 0.0)
-    facteur_x = facteur_x if facteur_x > 0 else 1.0
-    cisaille = math.tan(math.radians(penche)) if penche else 0.0
+    def police(f) -> str:
+        if f.police not in polices:
+            nom, graisse = f.police or (nom_style, '')
+            polices[f.police], exact = fontmap.resolve(nom, ask=ask,
+                                                       graisse=graisse)
+            if not exact:
+                report.font_substitutions[nom] = (
+                    report.font_substitutions.get(nom, 0) + 1)
+        return polices[f.police]
+
+    def mesure(morceau) -> float:
+        m_, f = morceau
+        return textvec.advance_width(m_, f.hauteur, police(f)) * f.largeur
 
     if m is not None:                       # la flèche grandit avec le bloc
         tolerance /= max(1e-9, *(m.transform_direction(v).magnitude
                                  for v in ((1, 0, 0), (0, 1, 0))))
 
     # chaque ligne, posée dans son propre repère puis calée sur le bloc
-    largeurs = [textvec.advance_width(l, hauteur, police) * facteur_x
-                for l in lignes]
-    largeur_bloc = max(largeurs) if largeurs else 0.0
+    lignes = [l for ligne in lignes for l in _habille(ligne, colonne, mesure)]
+    largeurs = [sum(map(mesure, ligne)) for ligne in lignes]
+    largeur_bloc = max(largeurs)
+    if any(f.aligne for ligne in lignes for _, f in ligne):
+        # un alignement demandé se compte dans la colonne
+        largeur_bloc = max(largeur_bloc, colonne)
+    hauts = [max((f.hauteur for _, f in ligne), default=hauteur)
+             for ligne in lignes]
+    fixe = kind == 'MTEXT' and entity.dxf.get('line_spacing_style', 1) == 2
     contours: list[Polyline] = []
+    dy = 0.0
     for index, (ligne, largeur) in enumerate(zip(lignes, largeurs)):
-        if not ligne.strip():
-            continue
-        c = textvec.outline(ligne, hauteur, police, tolerance_mm=tolerance)
-        if col == 'center':
-            dx = (largeur_bloc - largeur) / 2
-        elif col == 'right':
-            dx = largeur_bloc - largeur
-        else:
-            dx = 0.0
-        dy = -index * pas
-        contours.extend([[(x * facteur_x + y * cisaille + dx, y + dy)
-                          for x, y in poly] for poly in c])
+        if index:
+            dy -= interligne * (hauteur if fixe else hauts[index])
+        cote = (ligne[0][1].aligne if ligne else None) or col
+        dx = {'left': 0.0, 'center': (largeur_bloc - largeur) / 2,
+              'right': largeur_bloc - largeur}[cote]
+        for morceau in ligne:
+            texte, f = morceau
+            if texte.strip():
+                cisaille = math.tan(math.radians(f.penche))
+                contours.extend(
+                    [(x * f.largeur + y * cisaille + dx, y + dy + f.hausse)
+                     for x, y in poly]
+                    for poly in textvec.outline(texte, f.hauteur, police(f),
+                                                tolerance_mm=tolerance))
+            dx += mesure(morceau)
     if not contours:
         return []
 
@@ -546,8 +721,8 @@ def _text_polylines(entity, kind: str, tolerance: float, doc,
         shift_x = -largeur_bloc
     else:
         shift_x = 0.0
-    haut = hauteur                          # approx. hauteur de capitale
-    bas = -pas * (len(lignes) - 1) - hauteur * 0.25
+    haut = hauts[0]                         # approx. hauteur de capitale
+    bas = dy - hauts[-1] * 0.25
     if row == 'baseline':
         shift_y = 0.0
     elif row == 'top':
@@ -720,13 +895,15 @@ def _deforme(insert) -> bool:
     Étirer un texte, une cote ou un bloc tourné l'incline, ce que ces
     entités ne savent pas dire ; ezdxf en rend une quand même, aux
     mauvaises cotes. Et d'un bloc répété, il ne met pas l'espacement à
-    l'échelle. Dans ces deux cas, chaque tracé est fait dans son bloc,
+    l'échelle, et d'un MTEXT il arrondit les tailles écrites dans le texte.
+    Dans ces cas, chaque tracé est fait dans son bloc,
     puis ses points passent par la matrice."""
     dxf = insert.dxf
     if not math.isclose(abs(dxf.xscale), abs(dxf.yscale), rel_tol=1e-9):
         return True
-    return any(e.dxftype() == 'INSERT'
-               and (e.dxf.row_count > 1 or e.dxf.column_count > 1)
+    return any((e.dxftype() == 'INSERT'
+                and (e.dxf.row_count > 1 or e.dxf.column_count > 1))
+               or (e.dxftype() == 'MTEXT' and '\\H' in (e.text or ''))
                for e in insert.block() or ())
 
 
@@ -811,6 +988,8 @@ def read(path: str | pathlib.Path, *, tolerance_mm: float = 0.02,
         doc = _open_document(
             path, lambda part: avance(0.4 * part, 'lecture du fichier…'))
     except (OSError, ezdxf.DXFError) as exc:
+        if 'ENDSEC' in str(exc):
+            raise DxfError(TRONQUE) from exc
         raise DxfError(f'lecture impossible : {exc}') from exc
     except Cancelled:
         raise

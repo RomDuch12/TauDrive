@@ -273,3 +273,21 @@ TauDrive lui-même ne change pas dans cette version.
   nommé comme tel (EX-306).
   **À vérifier** : un dessin déjà importé garde ses tracés ; réimportez un DXF
   ou un EPS s'il contenait l'un de ces cas.
+
+### v1.281.0 — les textes DXF avec leur mise en forme
+
+- **Un texte DXF multiligne se grave avec sa mise en forme** : taille,
+  largeur, inclinaison, police, gras, italique, alignement et exposants
+  écrits dans le texte. Un titre plus grand sortait à la taille du reste
+  (EX-310).
+- **Une ligne trop longue passe à la suivante**, dans la largeur de colonne
+  du dessin ; elle débordait (EX-310).
+- **Du texte ne se perd plus** : après une espace insécable, la suite pouvait
+  disparaître ; une tolérance « +0,06^+0,02 » se lisait « +0,06i0,02 » ; un
+  « # » pouvait devenir une barre oblique (EX-310).
+- **TauConvert refuse un DXF incomplet**, coupé pendant une copie par
+  exemple. Il en convertissait le début sans rien dire. TauDrive le refusait
+  déjà ; le message est plus clair.
+  **À vérifier** : un dessin déjà importé garde ses tracés. À la réimportation
+  d'un DXF qui contient de longs textes, regardez où les lignes se coupent,
+  surtout si sa police est absente du poste.

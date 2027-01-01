@@ -495,11 +495,17 @@ impl Polices {
     /// La police d'un nom déclaré, et si c'est bien elle : substitution
     /// mémorisée par TauDrive, nom installé, alias courant, puis défaut.
     pub fn resoudre(&mut self, nom: &str) -> Resultat<(String, bool)> {
+        self.variante(nom, "")
+    }
+
+    /// De même, dans sa variante ` Bold` ou ` Italic` si elle est installée.
+    pub fn variante(&mut self, nom: &str, graisse: &str) -> Resultat<(String, bool)> {
         let nom = nom.trim();
         if nom.is_empty() {
             return Ok((Self::defaut()?, false));
         }
-        if let Some(r) = self.resolues.get(nom) {
+        let complet = format!("{nom}{graisse}");
+        if let Some(r) = self.resolues.get(&complet) {
             return Ok(r.clone());
         }
         let bas = nom.to_lowercase();
@@ -508,13 +514,13 @@ impl Polices {
             .into_iter()
             .next()
             .filter(|s| !s.is_empty())
-            .or_else(|| self.par_famille(nom))
-            .or_else(|| ALIAS.iter().find(|a| a.0 == bas).and_then(|a| self.par_famille(a.1)));
+            .or_else(|| self.par_famille(&complet))
+            .or_else(|| ALIAS.iter().find(|a| a.0 == bas).and_then(|a| self.par_famille(&format!("{}{graisse}", a.1))));
         let r = match trouve {
             Some(chemin) => (chemin, true),
             None => (Self::defaut()?, false),
         };
-        self.resolues.insert(nom.to_string(), r.clone());
+        self.resolues.insert(complet, r.clone());
         Ok(r)
     }
 

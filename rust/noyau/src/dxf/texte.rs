@@ -22,86 +22,7 @@ fn police(d: &Dessin, style: &str) -> String {
     style.to_string()
 }
 
-/// `^I` et consorts : codes de contrôle d'un MTEXT.
-fn accents(t: &str) -> Vec<char> {
-    let mut out = Vec::new();
-    let mut it = t.chars().peekable();
-    while let Some(c) = it.next() {
-        match it.peek() {
-            Some(&s) if c == '^' && s != '\n' => {
-                out.extend(char::from_u32((s as i64 - 64).rem_euclid(126) as u32));
-                it.next();
-            }
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-/// Le texte d'un MTEXT, codes de mise en forme retirés.
-fn nu(texte: &str) -> String {
-    let c = accents(&texte.replace('\r', "").replace('\n', "\\P"));
-    let mut out = String::new();
-    let mut i = 0;
-    while i < c.len() {
-        let k = c[i];
-        i += 1;
-        match k {
-            '\\' => {
-                let Some(&k) = c.get(i) else { break };
-                i += 1;
-                match k {
-                    '\\' | '{' | '}' => out.push(k),
-                    'P' => out.push('\n'),
-                    'N' => out.push(' '),
-                    'L' | 'l' | 'O' | 'o' | 'K' | 'k' | 'X' => {}
-                    _ => match c[i..].iter().position(|&x| x == ';') {
-                        Some(n) => {
-                            if k == 'S' {
-                                out.extend(&c[i..i + n]);
-                            }
-                            i += n + 1;
-                        }
-                        None => {
-                            if k == 'S' {
-                                out.extend(&c[i..]);
-                            }
-                            out.push('\\');
-                            out.push(k);
-                        }
-                    },
-                }
-            }
-            '{' | '}' => {}
-            '%' if c.get(i) == Some(&'%') => {
-                i += 1;
-                let Some(&k) = c.get(i) else { break };
-                i += 1;
-                match k.to_ascii_lowercase() {
-                    'c' => out.push('Ø'),
-                    'd' => out.push('°'),
-                    'p' => out.push('±'),
-                    _ => out.extend(['%', '%', k]),
-                }
-            }
-            _ => out.push(k),
-        }
-    }
-    if !texte.contains("\\S") {
-        return out;
-    }
-    // une tolérance empilée se rend en ligne : +0,06/+0,02
-    let mut ligne = String::new();
-    let mut reste = out.as_str();
-    while let Some(i) = reste.find(['^', '#']) {
-        ligne.push_str(reste[..i].trim_end());
-        ligne.push('/');
-        reste = reste[i + 1..].trim_start();
-    }
-    ligne + reste
-}
-
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Colonne {
     Gauche,
     Centre,
@@ -116,16 +37,273 @@ enum Rang {
     Bas,
 }
 
-struct Pose<'t> {
-    lignes: Vec<&'t str>,
+/// Comment s'écrit un morceau de texte.
+#[derive(Clone, PartialEq, Debug)]
+struct Lettrage {
     hauteur: f64,
-    pas: f64,
+    largeur: f64,
+    penche: f64,
+    /// Au-dessus de la ligne de base.
+    hausse: f64,
+    /// Nom et graisse ; rien, celle du style.
+    police: Option<(String, String)>,
+    /// Rien, selon l'ancrage.
+    aligne: Option<Colonne>,
+}
+
+impl Lettrage {
+    fn new(hauteur: f64) -> Lettrage {
+        Lettrage { hauteur, largeur: 1.0, penche: 0.0, hausse: 0.0, police: None, aligne: None }
+    }
+}
+
+type Morceau = (String, Lettrage);
+type Ligne = Vec<Morceau>;
+
+/// L'empilement `\S…;` lu en `i` : dessus, dessous, suite.
+fn empile(c: &[char], mut i: usize) -> (String, Option<String>, usize) {
+    let (mut haut, mut bas) = (String::new(), None::<String>);
+    while i < c.len() && c[i] != ';' {
+        let mut k = c[i];
+        if k == '\\' && i + 1 < c.len() {
+            i += 1;
+            k = c[i];
+        } else if bas.is_none() && matches!(k, '^' | '/' | '#') {
+            bas = Some(String::new());
+            i += 1;
+            continue;
+        }
+        bas.as_mut().unwrap_or(&mut haut).push(k);
+        i += 1;
+    }
+    (haut.trim().into(), bas.map(|b| b.trim().into()), i + 1)
+}
+
+/// Un nombre lu en `i`, s'il multiplie (`x`), et la suite.
+fn nombre(c: &[char], mut i: usize) -> Option<(f64, bool, usize)> {
+    while c.get(i).is_some_and(|k| k.is_whitespace()) {
+        i += 1;
+    }
+    let debut = i;
+    if matches!(c.get(i), Some('+' | '-')) {
+        i += 1;
+    }
+    let chiffres = |mut j: usize| {
+        while c.get(j).is_some_and(char::is_ascii_digit) {
+            j += 1;
+        }
+        j
+    };
+    let entier = chiffres(i);
+    let mut fin = entier;
+    if c.get(entier) == Some(&'.') {
+        fin = chiffres(entier + 1);
+        if fin == entier + 1 && entier == i {
+            return None;
+        }
+    }
+    if fin == i {
+        return None;
+    }
+    let v = c[debut..fin].iter().collect::<String>().parse().ok()?;
+    let fois = matches!(c.get(fin), Some('x' | 'X'));
+    Some((v, fois, fin + fois as usize))
+}
+
+fn range(lignes: &mut [Ligne], mot: &mut String, f: &Lettrage) {
+    let Some(ligne) = lignes.last_mut().filter(|_| !mot.is_empty()) else { return };
+    match ligne.last_mut() {
+        // une couleur ne coupe rien
+        Some(d) if d.1 == *f => d.0.push_str(mot),
+        _ => ligne.push((mot.clone(), f.clone())),
+    }
+    mot.clear();
+}
+
+/// Les lignes d'un MTEXT, en morceaux. Une tolérance empilée se rend en
+/// ligne, +0,06/-0,02 ; un seul terme est un exposant ou un indice ; un
+/// code inconnu, ou sans sa valeur, est du texte.
+fn decoupe(texte: &str, hauteur: f64) -> Vec<Ligne> {
+    let c: Vec<char> = texte.replace('\r', "").replace('\n', "\\P").chars().collect();
+    let mut forme = Lettrage::new(hauteur);
+    let mut pile = Vec::new();
+    let mut lignes = vec![Ligne::new()];
+    let mut mot = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        let k = c[i];
+        i += 1;
+        let s = c.get(i).copied();
+        match (k, s) {
+            ('^', Some(s)) => {
+                match s {
+                    ' ' => mot.push('^'),
+                    'I' => mot.push_str("    "),
+                    'J' => {
+                        range(&mut lignes, &mut mot, &forme);
+                        lignes.push(Ligne::new());
+                    }
+                    '@'..='_' if s != '\\' => {}
+                    _ => {
+                        mot.push('^');
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+            ('{', _) => {
+                range(&mut lignes, &mut mot, &forme);
+                pile.push(forme.clone());
+            }
+            ('}', _) => {
+                range(&mut lignes, &mut mot, &forme);
+                forme = pile.pop().unwrap_or(forme);
+            }
+            ('%', Some('%')) if matches!(c.get(i + 1), Some('c' | 'd' | 'p' | 'C' | 'D' | 'P')) => {
+                mot.push(match c[i + 1].to_ascii_lowercase() {
+                    'c' => 'Ø',
+                    'd' => '°',
+                    _ => '±',
+                });
+                i += 2;
+            }
+            ('\\', Some(s)) => {
+                i += 1;
+                let n = if "HWQTACc".contains(s) { nombre(&c, i) } else { None };
+                let fin = if "pfF".contains(s) { c[i..].iter().position(|&x| x == ';') } else { None };
+                match s {
+                    '\\' | '{' | '}' => mot.push(s),
+                    'P' | 'N' | 'X' => {
+                        range(&mut lignes, &mut mot, &forme);
+                        lignes.push(Ligne::new());
+                    }
+                    '~' => mot.push('\u{a0}'),
+                    'L' | 'l' | 'O' | 'o' | 'K' | 'k' => {}
+                    'S' => {
+                        let (haut, bas, suite) = empile(&c, i);
+                        i = suite;
+                        let Some(bas) = bas else {
+                            mot.push_str(&haut);
+                            continue;
+                        };
+                        if !haut.is_empty() && !bas.is_empty() {
+                            mot.push_str(&format!("{haut}/{bas}"));
+                        } else if !(haut.is_empty() && bas.is_empty()) {
+                            range(&mut lignes, &mut mot, &forme);
+                            let part = if haut.is_empty() { -0.3 } else { 0.7 };
+                            let f = Lettrage { hausse: forme.hauteur * part, ..forme.clone() };
+                            lignes.last_mut().into_iter().for_each(|l| l.push((haut.clone() + &bas, f.clone())));
+                        }
+                    }
+                    _ if n.is_some() => {
+                        let Some((v, fois, suite)) = n else { continue };
+                        range(&mut lignes, &mut mot, &forme);
+                        i = suite + (c.get(suite) == Some(&';')) as usize;
+                        match s {
+                            'Q' => forme.penche = v.clamp(-85.0, 85.0),
+                            'H' if v != 0.0 => forme.hauteur = if fois { forme.hauteur } else { 1.0 } * v.abs(),
+                            'W' if v != 0.0 => forme.largeur = if fois { forme.largeur } else { 1.0 } * v.abs(),
+                            _ => {}
+                        }
+                    }
+                    _ if fin.is_some() => {
+                        let Some(fin) = fin else { continue };
+                        range(&mut lignes, &mut mot, &forme);
+                        let valeur: String = c[i..i + fin].iter().collect();
+                        i += fin + 1;
+                        if s == 'p' {
+                            let suite = valeur.find('q').and_then(|q| valeur[q + 1..].chars().next());
+                            if let Some(q) = suite {
+                                forme.aligne = match q {
+                                    'l' => Some(Colonne::Gauche),
+                                    'c' => Some(Colonne::Centre),
+                                    'r' => Some(Colonne::Droite),
+                                    _ => None,
+                                };
+                            }
+                            continue;
+                        }
+                        let mut traits = valeur.split('|');
+                        let nom = traits.next().unwrap_or("").trim().to_string();
+                        // une police à traits d'AutoCAD garde celle du style
+                        if !nom.to_lowercase().ends_with(".shx") {
+                            let traits: Vec<&str> = traits.collect();
+                            let gras = if traits.contains(&"b1") { " Bold" } else { "" };
+                            let italique = if traits.contains(&"i1") { " Italic" } else { "" };
+                            forme.police = (!nom.is_empty()).then(|| (nom, format!("{gras}{italique}")));
+                        }
+                    }
+                    'H' | 'W' | 'Q' | 'T' | 'A' | 'C' | 'c' if c.get(i) == Some(&';') => i += 1,
+                    _ => mot.extend(['\\', s]),
+                }
+            }
+            ('\t', _) => mot.push_str("    "),
+            (k, _) if k >= ' ' => mot.push(k),
+            _ => {}
+        }
+    }
+    range(&mut lignes, &mut mot, &forme);
+    lignes
+}
+
+/// Une ligne trop longue, coupée à ses espaces comme le fait la CAO.
+fn habille(ligne: Ligne, limite: f64, mesure: &mut dyn FnMut(&Morceau) -> Resultat<f64>) -> Resultat<Vec<Ligne>> {
+    let mut somme = |l: &[Morceau]| l.iter().try_fold(0.0, |t, m| Ok::<f64, crate::Erreur>(t + mesure(m)?));
+    if !(limite > 0.0) || somme(&ligne)? <= limite * 1.001 {
+        return Ok(vec![ligne]);
+    }
+    let (mut lignes, mut courante, mut large) = (Vec::new(), Ligne::new(), 0.0);
+    let (mut vide, mut mot) = (Ligne::new(), Ligne::new());
+    let mut pose = |vide: &mut Ligne, mot: &mut Ligne, courante: &mut Ligne| -> Resultat<()> {
+        let (lv, lm) = (somme(vide)?, somme(mot)?);
+        if courante.iter().any(|m| !m.0.trim_matches(' ').is_empty()) && large + lv + lm > limite * 1.001 {
+            lignes.push(std::mem::take(courante));
+            vide.clear();
+            large = 0.0;
+        } else {
+            courante.append(vide);
+            large += lv;
+        }
+        courante.append(mot);
+        large += lm;
+        Ok(())
+    };
+    for (texte, f) in ligne {
+        let mut reste = texte.as_str();
+        while let Some(premier) = reste.chars().next() {
+            let blanc = premier == ' ';
+            let fin = reste.find(|k| (k == ' ') != blanc).unwrap_or(reste.len());
+            let bout = (reste[..fin].to_string(), f.clone());
+            reste = &reste[fin..];
+            if !blanc {
+                mot.push(bout);
+                continue;
+            }
+            if !mot.is_empty() {
+                pose(&mut vide, &mut mot, &mut courante)?;
+            }
+            vide.push(bout);
+        }
+    }
+    if !mot.is_empty() {
+        pose(&mut vide, &mut mot, &mut courante)?;
+    }
+    lignes.push(courante);
+    Ok(lignes)
+}
+
+struct Pose {
+    lignes: Vec<Ligne>,
+    hauteur: f64,
+    interligne: f64,
+    /// Un pas fixe, quelle que soit la hauteur des lettres.
+    fixe: bool,
+    /// Largeur où couper les lignes ; 0, jamais.
+    limite: f64,
     colonne: Colonne,
     rang: Rang,
     /// Milieu compté sur les capitales seules (TEXT).
     simple: bool,
-    largeur: f64,
-    oblique: f64,
     /// Les deux axes du texte et son origine, dans le plan du dessin.
     axes: (V3, V3),
     ou: V3,
@@ -134,7 +312,7 @@ struct Pose<'t> {
 /// `m` : la matrice du bloc étiré qui porte le texte, s'il y en a une.
 fn pose(
     mut p: Pose,
-    nom: &str,
+    style: &str,
     m: Option<&M44>,
     mut tolerance: f64,
     polices: &mut Polices,
@@ -145,17 +323,42 @@ fn pose(
         p.ou = m.pt(p.ou);
         tolerance /= m.etirement();
     }
-    let (spec, exacte) = polices.resoudre(nom)?;
-    if !exacte {
-        Rapport::compte(&mut r.substitutions, nom);
+    let mut specs: Vec<(Option<(String, String)>, String)> = Vec::new();
+    for (_, f) in p.lignes.iter().flatten() {
+        if specs.iter().any(|s| s.0 == f.police) {
+            continue;
+        }
+        let (nom, graisse) = f.police.as_ref().map_or((style, ""), |(n, g)| (n, g));
+        let (spec, exacte) = polices.variante(nom, graisse)?;
+        if !exacte {
+            Rapport::compte(&mut r.substitutions, nom);
+        }
+        specs.push((f.police.clone(), spec));
     }
-    let cisaille = if p.oblique != 0.0 { p.oblique.to_radians().tan() } else { 0.0 };
+    let spec = |f: &Lettrage| specs.iter().find(|s| s.0 == f.police).map_or("", |s| s.1.as_str());
+    let mut mesure = |(t, f): &Morceau| Ok(polices.largeur(t, f.hauteur, spec(f))? * f.largeur);
+    let mut lignes = Vec::new();
+    for l in p.lignes {
+        lignes.extend(habille(l, p.limite, &mut mesure)?);
+    }
     let mut largeurs = Vec::new();
-    for l in &p.lignes {
-        largeurs.push(polices.largeur(l, p.hauteur, &spec)? * p.largeur);
+    for l in &lignes {
+        largeurs.push(l.iter().map(&mut mesure).collect::<Resultat<Vec<f64>>>()?);
     }
-    let bloc = largeurs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let bas = -p.pas * (p.lignes.len() - 1) as f64 - p.hauteur * 0.25;
+    let sommes: Vec<f64> = largeurs.iter().map(|l| l.iter().sum()).collect();
+    let mut bloc = sommes.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if lignes.iter().flatten().any(|m| m.1.aligne.is_some()) {
+        bloc = bloc.max(p.limite); // un alignement demandé se compte dans la colonne
+    }
+    let hauts: Vec<f64> = lignes
+        .iter()
+        .map(|l| l.iter().map(|m| m.1.hauteur).reduce(f64::max).unwrap_or(p.hauteur))
+        .collect();
+    let mut bases = vec![0.0];
+    for h in &hauts[1..] {
+        bases.push(bases[bases.len() - 1] - p.interligne * if p.fixe { p.hauteur } else { *h });
+    }
+    let bas = bases[bases.len() - 1] - hauts[hauts.len() - 1] * 0.25;
     let dx = match p.colonne {
         Colonne::Gauche => 0.0,
         Colonne::Centre => -bloc / 2.0,
@@ -163,32 +366,31 @@ fn pose(
     };
     let dy = match p.rang {
         Rang::Base => 0.0,
-        Rang::Haut => -p.hauteur,
+        Rang::Haut => -hauts[0],
         Rang::Bas => -bas,
-        Rang::Milieu if p.simple => -p.hauteur / 2.0,
-        Rang::Milieu => -(p.hauteur + bas) / 2.0,
+        Rang::Milieu if p.simple => -hauts[0] / 2.0,
+        Rang::Milieu => -(hauts[0] + bas) / 2.0,
     };
     let (ax, ay) = p.axes;
     let mut out = Vec::new();
-    for (i, (l, largeur)) in p.lignes.iter().zip(&largeurs).enumerate() {
-        if l.trim().is_empty() {
-            continue;
-        }
-        let x0 = match p.colonne {
+    for (i, l) in lignes.iter().enumerate() {
+        let mut x0 = match l.first().and_then(|m| m.1.aligne).unwrap_or(p.colonne) {
             Colonne::Gauche => 0.0,
-            Colonne::Centre => (bloc - largeur) / 2.0,
-            Colonne::Droite => bloc - largeur,
+            Colonne::Centre => (bloc - sommes[i]) / 2.0,
+            Colonne::Droite => bloc - sommes[i],
         };
-        let y0 = -(i as f64) * p.pas;
-        for poly in polices.contours(l, p.hauteur, &spec, tolerance)? {
-            out.push(
-                poly.into_iter()
-                    .map(|(x, y)| {
-                        let (x, y) = (x * p.largeur + y * cisaille + x0 + dx, y + y0 + dy);
+        for ((texte, f), avance) in l.iter().zip(&largeurs[i]) {
+            if !texte.trim().is_empty() {
+                let cisaille = f.penche.to_radians().tan();
+                for poly in polices.contours(texte, f.hauteur, spec(f), tolerance)? {
+                    let place = |(x, y): (f64, f64)| {
+                        let (x, y) = (x * f.largeur + y * cisaille + x0 + dx, y + bases[i] + f.hausse + dy);
                         (x * ax.x + y * ay.x + p.ou.x, x * ax.y + y * ay.y + p.ou.y)
-                    })
-                    .collect(),
-            );
+                    };
+                    out.push(poly.into_iter().map(place).collect());
+                }
+            }
+            x0 += avance;
         }
     }
     Ok(out)
@@ -265,14 +467,21 @@ pub fn simple(
         o.monde(if x.miroir & 4 != 0 { -ay } else { ay }),
     );
     let p = Pose {
-        lignes: vec![&texte],
+        lignes: vec![vec![(
+            texte,
+            Lettrage {
+                largeur: if x.largeur > 0.0 { x.largeur } else { 1.0 },
+                penche: x.oblique,
+                ..Lettrage::new(x.hauteur)
+            },
+        )]],
         hauteur: x.hauteur,
-        pas: x.hauteur * 1.667,
+        interligne: 1.667,
+        fixe: false,
+        limite: 0.0,
         colonne,
         rang,
         simple: true,
-        largeur: if x.largeur > 0.0 { x.largeur } else { 1.0 },
-        oblique: x.oblique,
         axes,
         ou: o.monde(ou),
     };
@@ -287,8 +496,11 @@ pub fn multiple(
     polices: &mut Polices,
     r: &mut Rapport,
 ) -> Resultat<Vec<Polyligne>> {
-    let texte = nu(&x.texte);
-    if texte.trim().is_empty() || !(x.hauteur > 0.0) {
+    if !(x.hauteur > 0.0) {
+        return Ok(Vec::new());
+    }
+    let lignes = decoupe(&x.texte, x.hauteur);
+    if lignes.iter().flatten().all(|m| m.0.trim().is_empty()) {
         return Ok(Vec::new());
     }
     let colonne = match x.ancrage % 3 {
@@ -315,14 +527,14 @@ pub fn multiple(
         (V3::angle(a), v3(-a.sin(), a.cos(), 0.0))
     };
     let p = Pose {
-        lignes: texte.split('\n').collect(),
+        lignes,
         hauteur: x.hauteur,
-        pas: x.hauteur * 1.667 * x.interligne,
+        interligne: 1.667 * x.interligne,
+        fixe: x.pas_fixe,
+        limite: x.largeur,
         colonne,
         rang,
         simple: false,
-        largeur: 1.0,
-        oblique: 0.0,
         axes,
         ou: x.insertion,
     };
@@ -331,7 +543,11 @@ pub fn multiple(
 
 #[cfg(test)]
 mod tests {
-    use super::{codes, nu};
+    use super::*;
+
+    fn nu(t: &str) -> Vec<String> {
+        decoupe(t, 2.0).iter().map(|l| l.iter().map(|m| m.0.as_str()).collect()).collect()
+    }
 
     #[test]
     fn codes_d_un_texte() {
@@ -340,8 +556,33 @@ mod tests {
 
     #[test]
     fn codes_retires() {
-        assert_eq!(nu(r"{\fArial|b0;%%c10}\PH7"), "Ø10\nH7");
-        assert_eq!(nu(r"10\S+0,06#+0,02;"), "10+0,06/+0,02");
-        assert_eq!(nu(r"a\H2x;b \\ 5%"), r"ab \ 5%");
+        assert_eq!(nu(r"{\fArial|b0;%%c10}\PH7"), ["Ø10", "H7"]);
+        assert_eq!(nu(r"10\S+0,06#+0,02;"), ["10+0,06/+0,02"]);
+        assert_eq!(nu(r"a\H2x;b \\ 5%"), [r"ab \ 5%"]);
+    }
+
+    #[test]
+    fn mtext_sans_perte() {
+        assert_eq!(nu(r"20\S+0,06^+0,02;"), ["20+0,06/+0,02"]);
+        assert_eq!(nu(r"a\~b; c"), ["a\u{a0}b; c"]);
+        assert_eq!(nu(r"{\H0.7x;\S1#2;} #3\PC:\Temp"), ["1/2 #3", r"C:\Temp"]);
+    }
+
+    #[test]
+    fn mtext_lettrage() {
+        let l = decoupe(r"a{\H0.5x;\fArial|b1;b\C1;c}d\pqc;", 2.0);
+        assert_eq!(l[0].len(), 3);
+        assert_eq!(l[0][1].0, "bc");
+        assert_eq!((l[0][1].1.hauteur, l[0][2].1.hauteur), (1.0, 2.0));
+        assert_eq!(l[0][1].1.police, Some(("Arial".into(), " Bold".into())));
+    }
+
+    #[test]
+    fn mtext_habille() {
+        let l = decoupe("un deux trois", 2.0).remove(0);
+        let mut mesure = |m: &Morceau| Ok(m.0.chars().count() as f64);
+        let r = habille(l, 8.0, &mut mesure).unwrap();
+        let r: Vec<String> = r.iter().map(|l| l.iter().map(|m| m.0.as_str()).collect()).collect();
+        assert_eq!(r, ["un deux", "trois"]);
     }
 }
