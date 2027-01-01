@@ -612,3 +612,15 @@ TauDrive lui-même ne change pas dans cette version.
   le dossier : TauDrive les nomme, sans les effacer (EX-345).
   **À vérifier** : dans un dossier déjà réexporté par-dessus, les jobs d'une
   série antérieure plus longue.
+
+### v1.315.0 — deux TauDrive ouverts ensemble ne s'effacent plus
+
+- Deux fenêtres TauDrive partageaient la même séance : la dernière fermée
+  effaçait les dessins jamais enregistrés de l'autre. Chacune garde les siens, et
+  ils sont tous repris au lancement suivant (EX-346).
+- Une seconde fenêtre s'ouvre vide, au lieu de rouvrir les onglets de la
+  première (EX-346).
+- *Exporter en morceaux*, sur une très longue série, montre une barre qu'on peut
+  arrêter au lieu de figer la fenêtre (EX-347).
+  **À vérifier** : fermer les anciennes versions avant d'ouvrir celle-ci ; elles
+  ne connaissent pas ce partage.

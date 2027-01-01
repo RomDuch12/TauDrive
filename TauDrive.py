@@ -8844,6 +8844,76 @@ def autotest() -> int:
         check('job déplacé : réparé à l\'identique d\'un export sur place '
               '(EX-340)', len(_jobs_rj) == 2 and not _mal_rj, f'{_mal_rj}')
 
+        # longue série : l'emprise se lit sous une barre, et se quitte
+        from engrave import iso as _iso_ls
+        from engrave import longtask as _lt_ls
+        import contextlib as _ctx_ls
+        _vus_ls, _barre_ls = [], _lt_ls.barre
+
+        @_ctx_ls.contextmanager
+        def _fausse_ls(parent, titre, seuil_s=1.0):
+            def _dit(fraction=0.0, texte=''):
+                _vus_ls.append(fraction)
+                return len(_vus_ls) < 5
+            yield _dit
+        _doc_ls = Document(name='Longue')
+        _doc_ls.add(Text(text='N{n}', size_mm=3))
+        _doc_ls.copies = 500
+        _avant_ls = window.canvas.document
+        try:
+            _lt_ls.barre = _fausse_ls
+            window.canvas.document = _doc_ls
+            _rendu_ls = window._emprise_serie()
+        finally:
+            _lt_ls.barre = _barre_ls
+            window.canvas.document = _avant_ls
+        check('longue série : l\'emprise se lit sous une barre qu\'on peut '
+              'arrêter (EX-347)', _rendu_ls is False and len(_vus_ls) == 5,
+              f'{len(_vus_ls)} appels')
+
+        # deux fenêtres ouvertes ensemble : chacune garde sa séance, et
+        # celle d'une fenêtre fermée est reprise
+        from engrave import session as _ses_2f
+        _bac_2f, _mal_2f = _ses_2f._BAC, []
+
+        def _onglet_2f(nom):
+            return {'path': '', 'dirty': True,
+                    'document': {'name': nom, 'shapes': [{'id': nom}]}}
+
+        def _noms_2f():
+            return [e['document']['name'] for e in _ses_2f.load_snapshot()]
+        with tempfile.TemporaryDirectory() as _tmp_2f:
+            try:
+                _ses_2f.isolate(_tmp_2f)
+                _ses_2f.prendre_place()
+                _ses_2f.save_snapshot([_onglet_2f('A')])
+                _une_2f = _ses_2f._tenu         # la première reste ouverte
+                _ses_2f._tenu = None
+                if _ses_2f.prendre_place() != 2 or _noms_2f():
+                    _mal_2f.append('seconde')
+                _ses_2f.save_snapshot([_onglet_2f('B'), {
+                    'path': '', 'document': {'name': 'vide', 'shapes': []}}])
+                _ses_2f.rendre_place()
+                _une_2f.close()                 # tout est fermé
+                _ses_2f.prendre_place()
+                if _noms_2f() != ['A', 'B']:
+                    _mal_2f.append('reprise')
+                if not _ses_2f._fichier_place(2).exists():
+                    _mal_2f.append('retiré trop tôt')
+                _ses_2f.save_snapshot([_onglet_2f('A'), _onglet_2f('B')])
+                if _ses_2f._fichier_place(2).exists():
+                    _mal_2f.append('pas retiré')
+                # illisible : gardée à côté avant d'être réécrite
+                _ses_2f.session_file().write_text('{"docu', encoding='utf-8')
+                if (_noms_2f() or not (pathlib.Path(_tmp_2f)
+                                       / 'session.illisible.json').exists()):
+                    _mal_2f.append('illisible')
+            finally:
+                _ses_2f.rendre_place()
+                _ses_2f._BAC = _bac_2f
+        check('séance : deux fenêtres ouvertes ne s\'effacent pas (EX-346)',
+              not _mal_2f, f'{_mal_2f}')
+
         # réexporté par-dessus : coupé en route, aucun job à graver ; plus
         # court, les anciens jobs sont dits
         from PySide6.QtWidgets import QMessageBox as _QMB_an
@@ -11619,7 +11689,7 @@ def _chemin_machine(app, window, check, bac: str) -> None:
 
         window._add(Rect(width=100, height=5,
                          recipe=window._default_recipe()))
-        morceaux.dialogue = lambda _p, document, _s: _Morceaux(document)
+        morceaux.dialogue = lambda _p, document, _s, *_: _Morceaux(document)
         decoupe = exporter(racine / 'Gravures', morceaux_de=True)
         check('export en morceaux : chaque CLJOB suit le dossier choisi',
               len(decoupe) >= 2

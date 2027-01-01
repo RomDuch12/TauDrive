@@ -3204,7 +3204,8 @@ class MainWindow(QMainWindow):
                     opened += 1
                     if entry.get('actif'):
                         actif = self.tabs.count() - 1
-            if opened == 0:
+            # une seconde fenêtre ne rouvre pas les fichiers de la première
+            if opened == 0 and not session.seconde_fenetre():
                 for path in session.open_documents():
                     if self._load_into_tab(path, quiet=True):
                         opened += 1
@@ -7265,6 +7266,22 @@ class MainWindow(QMainWindow):
                 continue
             return False
 
+    def _emprise_serie(self):
+        """L'emprise de toutes les pièces, sous une barre : sur une longue
+        série aux textes variables, la fenêtre restait figée une minute.
+        `False` si l'on a renoncé."""
+        try:
+            with longtask.barre(self, 'Lecture de la série…') as progres:
+                def avance(i: int, n: int) -> None:
+                    if not progres(i / n, f'Lecture de la pièce {i + 1} '
+                                          f'sur {n}'):
+                        raise iso.Interrompu(0, n)
+                return self.document.engraved_bounds(toutes=True,
+                                                     avance=avance)
+        except iso.Interrompu:
+            self._flash_status('Export arrêté : rien n\'est écrit', False)
+            return False
+
     def _export(self) -> None:
         if not self.document.shapes:
             QMessageBox.information(self, 'Export', 'Le document est vide.')
@@ -7274,8 +7291,14 @@ class MainWindow(QMainWindow):
         # reste, plutôt que de poser deux questions à la suite. Dans les
         # deux cas, la réponse utile n'est pas « quand même » : c'est la
         # découpe en morceaux.
-        if not session.preflight() and self.document.out_of_field(
-                toutes=True):
+        dehors = False
+        if not session.preflight():
+            bornes = self._emprise_serie()
+            if bornes is False:
+                return
+            dehors = bornes is not None and self.document.out_of_field(
+                bornes=bornes)
+        if dehors:
             boite = QMessageBox(self)
             boite.setIcon(QMessageBox.Warning)
             boite.setWindowTitle('Hors champ')
@@ -7606,7 +7629,10 @@ class MainWindow(QMainWindow):
             return
         from . import morceaux
         stem = iso.sanitize(self.document.name)
-        dialog = morceaux.dialogue(self, self.document, stem)
+        bornes = self._emprise_serie()
+        if bornes is False:
+            return
+        dialog = morceaux.dialogue(self, self.document, stem, bornes)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         plan = dialog.plan()
@@ -7720,6 +7746,7 @@ def main() -> int:
     from . import semence
     semence.semer()
     recipes.install_local()
+    session.prendre_place()
     icon = app_icon()
     if icon is not None:
         app.setWindowIcon(icon)

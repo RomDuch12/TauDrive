@@ -15,6 +15,7 @@ proprement.
 from __future__ import annotations
 
 import concurrent.futures
+import os
 import pathlib
 import uuid
 
@@ -529,13 +530,122 @@ def remember_file(kind: str, path: str) -> None:
 # reste nécessaire pour produire un `.taudrive` partageable, mais plus
 # pour ne rien perdre.
 
-def session_file() -> pathlib.Path:
+#
+# **Un TauDrive, un fichier.** Deux fenêtres lancées ensemble écrivaient le
+# même instantané : la dernière fermée effaçait les dessins jamais
+# enregistrés de l'autre. Chacune prend donc une place — `session.json`,
+# `session-2.json`… — et la tient par un verrou que Windows lâche de
+# lui-même si le programme tombe. Une place dont le verrou est libre est
+# celle d'une fenêtre fermée : ses onglets sont repris au lancement suivant.
+
+#: Places essayées, au plus.
+PLACES = 20
+_place = 1
+#: Verrou de notre place ; None tant qu'on ne l'a pas demandée.
+_tenu = None
+#: Instantanés repris d'autres places, retirés au premier enregistrement.
+_repris: list[tuple] = []
+
+
+def _dossier_session() -> pathlib.Path:
     if _BAC is not None:
-        return _BAC / 'session.json'
+        return _BAC
     from PySide6.QtCore import QStandardPaths
-    base = QStandardPaths.writableLocation(
-        QStandardPaths.AppDataLocation) or str(pathlib.Path.home())
-    return pathlib.Path(base) / 'session.json'
+    return pathlib.Path(QStandardPaths.writableLocation(
+        QStandardPaths.AppDataLocation) or str(pathlib.Path.home()))
+
+
+def _fichier_place(k: int) -> pathlib.Path:
+    return _dossier_session() / ('session.json' if k == 1
+                                 else f'session-{k}.json')
+
+
+def session_file() -> pathlib.Path:
+    return _fichier_place(_place)
+
+
+def _verrouiller(k: int):
+    """Le fichier verrouillé de la place `k`, ou None si elle est tenue."""
+    chemin = _fichier_place(k).with_suffix('.lock')
+    fichier = open(chemin, 'a+b')
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            fichier.seek(0)
+            msvcrt.locking(fichier.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fichier, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fichier.close()
+        return None
+    return fichier
+
+
+def prendre_place() -> int:
+    """Choisit l'instantané de cette fenêtre. Appelé une fois, au démarrage.
+
+    Sans verrou possible — dossier en lecture seule —, on garde
+    `session.json`, comme avant.
+    """
+    global _place, _tenu
+    try:
+        _dossier_session().mkdir(parents=True, exist_ok=True)
+        for k in range(1, PLACES + 1):
+            verrou = _verrouiller(k)
+            if verrou is not None:
+                _place, _tenu = k, verrou
+                break
+    except OSError as exc:
+        from .avale import avale
+        avale('séance : verrou', exc)
+    return _place
+
+
+def rendre_place() -> None:
+    """Lâche la place et ce qu'on avait repris. Pour l'autotest."""
+    global _place, _tenu
+    for verrou in [v for v, _ in _repris] + ([_tenu] if _tenu else []):
+        verrou.close()
+    _repris.clear()
+    _place, _tenu = 1, None
+
+
+def seconde_fenetre() -> bool:
+    return _place > 1
+
+
+def _vide(entree: dict) -> bool:
+    """Un onglet vierge, jamais enregistré : rien à reprendre."""
+    document = entree.get('document')
+    return (not entree.get('path') and isinstance(document, dict)
+            and not document.get('shapes'))
+
+
+def _reprendre() -> list[dict]:
+    """Les onglets des fenêtres fermées. Leur fichier n'est retiré
+    qu'après avoir été réécrit dans le nôtre — voir `save_snapshot`."""
+    onglets: list[dict] = []
+    for k in range(1, PLACES + 1):
+        chemin = _fichier_place(k)
+        if k == _place or not chemin.exists():
+            continue
+        try:
+            verrou = _verrouiller(k)
+        except OSError:
+            continue
+        if verrou is None:
+            continue                        # une fenêtre ouverte
+        lus = _lire_instantane(chemin)
+        if lus is None:
+            verrou.close()
+            continue
+        _repris.append((verrou, chemin))
+        for entree in lus:
+            if not _vide(entree):
+                entree.pop('actif', None)
+                onglets.append(entree)
+    return onglets
 
 
 def save_snapshot(entries: list[dict]) -> None:
@@ -552,7 +662,14 @@ def save_snapshot(entries: list[dict]) -> None:
         tmp.write_text(snapshot_text(entries), encoding='utf-8')
         tmp.replace(path)
     except OSError:
-        pass
+        return
+    while _repris:
+        verrou, chemin = _repris.pop()
+        try:
+            chemin.unlink(missing_ok=True)
+        except OSError:
+            pass
+        verrou.close()
 
 
 #: Texte JSON des formes déjà écrites, par identifiant : la forme telle
@@ -623,15 +740,31 @@ def snapshot_text(entries: list[dict]) -> str:
 
 
 def load_snapshot() -> list[dict]:
-    """Instantané de la dernière session, ou une liste vide."""
+    """Instantané de la dernière session, ou une liste vide. S'y ajoutent
+    les onglets des autres fenêtres fermées depuis."""
+    propres = _lire_instantane(session_file())
+    if propres is None:
+        # le prochain enregistrement l'écraserait : une copie reste à côté
+        import shutil
+        from .biblio import _libre
+        try:
+            shutil.copy2(session_file(), _libre(session_file()))
+        except OSError as exc:
+            from .avale import avale
+            avale('séance illisible, non copiée', exc)
+        propres = []
+    return propres + (_reprendre() if _tenu is not None else [])
+
+
+def _lire_instantane(path: pathlib.Path) -> list[dict] | None:
+    """Les onglets d'un instantané ; None s'il existe sans se lire."""
     import json
-    path = session_file()
     if not path.exists():
         return []
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        return []
+        return None
     entries = data.get('documents') if isinstance(data, dict) else None
     return [e for e in entries or [] if isinstance(e, dict)]
 

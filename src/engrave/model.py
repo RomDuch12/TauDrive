@@ -1128,9 +1128,9 @@ class Document:
 
         La tolérance évite qu'une pièce ajustée exactement au champ soit
         signalée à cause d'un arrondi flottant. `options` : celles de
-        `engraved_bounds`.
+        `engraved_bounds`, ou `bornes`, ce qu'elle a déjà rendu.
         """
-        b = self.engraved_bounds(**options)
+        b = options.pop('bornes', None) or self.engraved_bounds(**options)
         if b is None:
             return False
         x1, y1, x2, y2 = b

@@ -498,7 +498,8 @@ def _dialogue():
     class MorceauxDialog(QDialog):
         """Combien de morceaux, avec quelle marge, et les consignes."""
 
-        def __init__(self, parent, document: Document, stem: str) -> None:
+        def __init__(self, parent, document: Document, stem: str,
+                     bornes=None) -> None:
             super().__init__(parent)
             self.setWindowTitle('Exporter en morceaux')
             self.setMinimumSize(720, 560)
@@ -509,7 +510,7 @@ def _dialogue():
             dehors = QVBoxLayout(self)
             # une fois : une longue série se relit pièce par pièce, et le
             # document ne change pas tant que le dialogue est ouvert
-            self._bornes = document.engraved_bounds(toutes=True)
+            self._bornes = bornes or document.engraved_bounds(toutes=True)
             b = self._bornes or (0.0, 0.0, 0.0, 0.0)
             self.w_titre = QLabel('')
             self.w_titre.setWordWrap(True)
@@ -624,6 +625,7 @@ def _dialogue():
     return MorceauxDialog
 
 
-def dialogue(parent, document: Document, stem: str):
-    """Construit le dialogue. Voir `_dialogue`."""
-    return _dialogue()(parent, document, stem)
+def dialogue(parent, document: Document, stem: str, bornes=None):
+    """Construit le dialogue. Voir `_dialogue`. `bornes` : l'emprise de
+    la série, si l'appelant l'a déjà lue."""
+    return _dialogue()(parent, document, stem, bornes)
