@@ -66,11 +66,20 @@ def _by_family(nom: str) -> str:
         # poste où est installée « standard 07_57 », la police à pixels
         # d'un pilote audio, écrivait tous les textes avec elle
         return ''
+    # Le nom même d'abord ; puis la famille la plus longue par laquelle il
+    # commence ; puis la première qui commence comme lui. La première venue
+    # l'emportait : « Century Gothic », installée, prenait Century, et
+    # « Arial Bold », Arial.
+    debut, suite = ('', ''), ''
     for famille, chemin in textvec.available_fonts():
         f = famille.strip().lower()
-        if f == cible or cible.startswith(f) or f.startswith(cible):
+        if f == cible:
             return chemin
-    return ''
+        if f and cible.startswith(f) and len(f) > len(debut[0]):
+            debut = (f, chemin)
+        elif not suite and f.startswith(cible):
+            suite = chemin
+    return debut[1] or suite
 
 
 def cached_ask(ask):

@@ -200,16 +200,22 @@ struct Police {
     glyphes: RefCell<Glyphes>,
 }
 
-struct Crayon {
-    contours: Vec<Polyligne>,
+pub(crate) struct Crayon {
+    pub(crate) contours: Vec<Polyligne>,
     courant: Polyligne,
     tolerance: f64,
 }
 
 impl Crayon {
-    fn range(&mut self) {
+    pub(crate) fn new(tolerance: f64) -> Self {
+        Crayon { contours: Vec::new(), courant: Vec::new(), tolerance }
+    }
+
+    pub(crate) fn range(&mut self) {
         let c = std::mem::take(&mut self.courant);
-        if c.len() > 2 {
+        // un contour réduit à un point (l'espace de certaines polices) ne
+        // dessine rien
+        if c.len() > 2 && c.iter().any(|p| *p != c[0]) {
             self.contours.push(c);
         }
     }
@@ -324,6 +330,40 @@ fn table_caracteres(face: &Face) -> Option<u16> {
         .map(|i| i as u16)
 }
 
+/// Le bord gauche qu'un glyphe TrueType **déclare**, et non celui de son
+/// dessin : c'est lui que l'approche suppose.
+fn bord_gauche(face: &Face, g: GlyphId) -> Option<i16> {
+    let brut = face.raw_face();
+    let table = |nom: &[u8; 4]| brut.table(ttf_parser::Tag::from_bytes(nom));
+    let (loca, glyf, i) = (table(b"loca")?, table(b"glyf")?, usize::from(g.0));
+    let lit = |i: usize| match face.tables().head.index_to_location_format {
+        ttf_parser::head::IndexToLocationFormat::Short => {
+            loca.get(2 * i..2 * i + 2).map(|o| 2 * usize::from(u16::from_be_bytes([o[0], o[1]])))
+        }
+        ttf_parser::head::IndexToLocationFormat::Long => {
+            loca.get(4 * i..4 * i + 4).map(|o| u32::from_be_bytes([o[0], o[1], o[2], o[3]]) as usize)
+        }
+    };
+    let (debut, fin) = (lit(i)?, lit(i + 1)?);
+    let entete = glyf.get(debut..fin)?.get(..4)?;
+    // une lettre accentuée prend les mesures de sa lettre de base
+    let composee = i16::from_be_bytes([entete[0], entete[1]]) < 0;
+    (!composee).then(|| i16::from_be_bytes([entete[2], entete[3]]))
+}
+
+/// En TrueType, un glyphe se cale sur son approche gauche déclarée, et non
+/// sur l'origine de son dessin.
+pub(crate) fn decalage(face: &Face, g: GlyphId) -> f64 {
+    // une table plus courte que promis ne dit plus rien de sûr : la lettre
+    // reste où elle est dessinée
+    let (longues, lettres) = (usize::from(face.tables().hhea.number_of_metrics), usize::from(face.number_of_glyphs()));
+    let taille = face.raw_face().table(ttf_parser::Tag::from_bytes(b"hmtx")).map_or(0, <[u8]>::len);
+    if taille < 4 * longues.min(lettres) + 2 * lettres.saturating_sub(longues) {
+        return 0.0;
+    }
+    bord_gauche(face, g).zip(face.glyph_hor_side_bearing(g)).map_or(0.0, |(x, l)| f64::from(l) - f64::from(x))
+}
+
 impl Police {
     fn ouvrir(spec: &str) -> Option<Police> {
         let (chemin, rang) = designation(spec);
@@ -349,13 +389,6 @@ impl Police {
 
     fn glyphe(&self, c: char) -> Option<GlyphId> {
         self.cherche(c as u32).or_else(|| self.cherche(0xF000 + c as u32))
-    }
-
-    /// En TrueType, un glyphe se cale sur son approche gauche déclarée,
-    /// et non sur l'origine de son dessin.
-    fn decalage(&self, g: GlyphId) -> f64 {
-        let x_min = self.face.tables().glyf.and_then(|t| t.bbox(g)).map(|b| b.x_min);
-        x_min.zip(self.face.glyph_hor_side_bearing(g)).map_or(0.0, |(x, l)| f64::from(l) - f64::from(x))
     }
 
     fn mesure_capitale(&self) -> f64 {
@@ -393,10 +426,10 @@ impl Police {
         if let Some(c) = self.glyphes.borrow().get(&cle) {
             return c.clone();
         }
-        let mut crayon = Crayon { contours: Vec::new(), courant: Vec::new(), tolerance };
+        let mut crayon = Crayon::new(tolerance);
         self.face.outline_glyph(g, &mut crayon);
         crayon.range();
-        let dx = self.decalage(g);
+        let dx = decalage(&self.face, g);
         if dx != 0.0 {
             crayon.contours.iter_mut().flatten().for_each(|p| p.0 += dx);
         }
@@ -442,13 +475,21 @@ impl Polices {
         if cible == "standard" {
             return None; // le style par défaut d'un DXF, pas une police
         }
-        self.liste()
-            .iter()
-            .find(|(famille, _)| {
-                let f = famille.trim().to_lowercase();
-                cible.starts_with(&f) || f.starts_with(&cible)
-            })
-            .map(|(_, chemin)| chemin.clone())
+        // le nom même ; sinon la famille la plus longue par laquelle il
+        // commence ; sinon la première qui commence comme lui
+        let (mut debut, mut suite): ((usize, Option<&String>), Option<&String>) = ((0, None), None);
+        for (famille, chemin) in self.liste() {
+            let f = famille.trim().to_lowercase();
+            if f == cible {
+                return Some(chemin.clone());
+            }
+            if cible.starts_with(&f) && f.chars().count() > debut.0 {
+                debut = (f.chars().count(), Some(chemin));
+            } else if suite.is_none() && f.starts_with(&cible) {
+                suite = Some(chemin);
+            }
+        }
+        debut.1.or(suite).cloned()
     }
 
     /// La police d'un nom déclaré, et si c'est bien elle : substitution
@@ -539,7 +580,7 @@ impl Polices {
 }
 
 /// Fond en une seule matière les lettres qui se chevauchent (scripts).
-fn lier(mut glyphes: Vec<Vec<Polyligne>>) -> Vec<Polyligne> {
+pub(crate) fn lier(mut glyphes: Vec<Vec<Polyligne>>) -> Vec<Polyligne> {
     let boites: Vec<_> = glyphes.iter().map(bornes).collect();
     let mut parent: Vec<usize> = (0..glyphes.len()).collect();
     let mut ordre: Vec<(usize, crate::geom::Boite)> =

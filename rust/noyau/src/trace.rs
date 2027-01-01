@@ -2,7 +2,8 @@
 //! du flux en jetons. Portage de `vecimport.py`.
 
 use crate::geom::{cubique, Point, Polyligne};
-use crate::polices::Polices;
+use crate::polices::{lier, Polices};
+use crate::polices_pdf::PolicePdf;
 use crate::Resultat;
 use std::collections::BTreeMap;
 
@@ -30,6 +31,27 @@ pub struct Espacement {
     pub tw: f64,
     pub tz: f64,
     pub ts: f64,
+}
+
+/// Ce qu'un fichier dit d'un texte, en plus de ses lettres.
+#[derive(Clone, Copy)]
+pub struct Rendu<'a> {
+    /// Nom de la police.
+    pub nom: &'a str,
+    /// Largeur donnée par le fichier, en cadratins ; 0 s'il ne la dit pas.
+    pub voulue: f64,
+    /// Faux : le texte avance sans se dessiner.
+    pub visible: bool,
+}
+
+/// La tolérance d'aplatissement avant `m`, arrondie à la puissance de deux
+/// au-dessous : une même lettre se calcule une fois, pas à chaque corps.
+fn tolerance_avant(voulue: f64, m: Matrice) -> f64 {
+    let k = m[0].hypot(m[1]).max(m[2].hypot(m[3]));
+    if !(k > 0.0 && k.is_finite()) {
+        return 1.0;
+    }
+    (voulue / k).clamp(1e-6, 1e6).log2().floor().exp2()
 }
 
 pub struct Traceur {
@@ -182,27 +204,46 @@ impl Traceur {
     }
 
     /// Dessine une chaîne et rend son avance, en unités de texte.
-    pub fn texte(&mut self, polices: &mut Polices, texte: &str, tm: Matrice, taille: f64, nom: &str, esp: Espacement) -> Resultat<f64> {
+    pub fn texte(&mut self, polices: &mut Polices, texte: &str, tm: Matrice, taille: f64, esp: Espacement, rendu: Rendu) -> Resultat<f64> {
+        let nom = rendu.nom;
         let texte = texte.trim_matches('\0');
-        if texte.is_empty() || !(taille > 0.0) {
+        if texte.is_empty() || taille == 0.0 || !taille.is_finite() {
             return Ok(0.0);
+        }
+        if taille < 0.0 {
+            // un corps négatif retourne la lettre autour de son origine
+            let esp = Espacement { tc: -esp.tc, tw: -esp.tw, tz: esp.tz, ts: -esp.ts };
+            let tm = compose([-1.0, 0.0, 0.0, -1.0, 0.0, 0.0], tm);
+            return Ok(-self.texte(polices, texte, tm, -taille, esp, rendu)?);
         }
         let (police, exacte) = polices.resoudre(if nom.is_empty() { "sans-serif" } else { nom })?;
         let capitale = taille * polices.rapport_cadratin(&police)?;
         let echelle = if esp.tz == 0.0 { 1.0 } else { esp.tz / 100.0 };
         let espaces = texte.matches(' ').count() as f64;
-        let avance = (polices.largeur(texte, capitale, &police)? + esp.tc * texte.chars().count() as f64 + esp.tw * espaces) * echelle;
-        if texte.trim().is_empty() {
+        let propre = polices.largeur(texte, capitale, &police)?;
+        let mut serre = 1.0;
+        if rendu.voulue > 0.0 && propre > 0.0 {
+            serre = rendu.voulue * taille / propre;
+            if (serre - 1.0f64).abs() < 0.01 {
+                serre = 1.0;
+            }
+        }
+        let avance = (propre * serre + esp.tc * texte.chars().count() as f64 + esp.tw * espaces) * echelle;
+        if texte.trim().is_empty() || !rendu.visible {
             return Ok(avance);
         }
         if !exacte {
             let cle = if nom.is_empty() { "(non déclarée)" } else { nom };
             *self.substitutions.entry(cle.to_string()).or_insert(0) += 1;
         }
-        let tol = self.tolerance.max(1e-3);
+        // la tolérance vaut sur la pièce, pas dans le repère du texte
+        let tol = tolerance_avant(self.tolerance / PT_MM, compose(tm, self.ctm));
         let mut contours = polices.contours(texte, capitale, &police, tol)?;
         if contours.is_empty() {
             return Ok(avance);
+        }
+        if serre != 1.0 {
+            contours.iter_mut().flatten().for_each(|p| p.0 *= serre);
         }
         if esp.tc != 0.0 || esp.tw != 0.0 {
             // l'espacement se répartit lettre par lettre
@@ -213,13 +254,48 @@ impl Traceur {
                 let lettre: &str = c.encode_utf8(&mut tampon);
                 if !c.is_whitespace() {
                     for poly in polices.contours(lettre, capitale, &police, tol)? {
-                        contours.push(poly.into_iter().map(|(px, py)| (px + x, py)).collect());
+                        contours.push(poly.into_iter().map(|(px, py)| (px * serre + x, py)).collect());
                     }
                 }
-                x += polices.largeur(lettre, capitale, &police)? + esp.tc + if c == ' ' { esp.tw } else { 0.0 };
+                x += polices.largeur(lettre, capitale, &police)? * serre + esp.tc + if c == ' ' { esp.tw } else { 0.0 };
             }
         }
-        let combine = compose(compose([echelle, 0.0, 0.0, 1.0, 0.0, esp.ts], tm), self.ctm);
+        self.pose(contours, compose([echelle, 0.0, 0.0, 1.0, 0.0, esp.ts], tm));
+        Ok(avance)
+    }
+
+    /// Dessine une chaîne avec la police que le PDF incorpore : ses formes,
+    /// ses largeurs. Même contrat que `texte`.
+    pub fn codes(&mut self, police: &PolicePdf, octets: &[u8], tm: Matrice, taille: f64, esp: Espacement, visible: bool) -> f64 {
+        let echelle = if esp.tz == 0.0 { 1.0 } else { esp.tz / 100.0 };
+        if !taille.is_finite() {
+            return 0.0;
+        }
+        let k = taille.abs();
+        let tol = if k > 0.0 { tolerance_avant(self.tolerance / PT_MM / k, compose(tm, self.ctm)) } else { 0.0 };
+        let mut x = 0.0;
+        let mut lettres: Vec<Vec<Polyligne>> = Vec::new();
+        for code in police.codes(octets) {
+            if visible && k > 0.0 {
+                let c = police.contours(code, tol);
+                if !c.is_empty() {
+                    lettres.push(c.iter().map(|p| p.iter().map(|&(px, py)| (px * taille + x, py * taille)).collect()).collect());
+                }
+            }
+            x += police.largeur(code) * taille + esp.tc;
+            if code == 32 && !police.composite {
+                x += esp.tw;
+            }
+        }
+        if !lettres.is_empty() {
+            self.pose(lier(lettres), compose([echelle, 0.0, 0.0, 1.0, 0.0, esp.ts], tm));
+        }
+        x * echelle
+    }
+
+    /// Range des contours de texte, amenés sur la pièce.
+    fn pose(&mut self, contours: Vec<Polyligne>, m: Matrice) {
+        let combine = compose(m, self.ctm);
         for poly in contours {
             let place: Polyligne = poly
                 .into_iter()
@@ -234,11 +310,10 @@ impl Traceur {
             }
             if self.segments + n > SEGMENTS_MAX {
                 self.tronque = true;
-                return Ok(avance);
+                return;
             }
             self.segments += n;
         }
-        Ok(avance)
     }
 }
 
@@ -270,7 +345,7 @@ impl<'a> Jetons<'a> {
     }
 }
 
-fn blanc(c: u8) -> bool {
+pub fn blanc(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
 }
 

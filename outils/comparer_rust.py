@@ -82,10 +82,23 @@ def compare(a: bytes, b: bytes, dxf: bool):
         if len(x[2]) != len(y[2]):
             return 'différent', (f'polyligne {i} ({x[0]}) : {len(x[2])} / '
                                  f'{len(y[2])} points')
+        y = tourne(x, y)
         for k in (2, 3):
             pire = max(pire, max(map(abs, map(float.__sub__, x[k], y[k])),
                                  default=0.0))
     return ('égal' if pire <= MM else 'différent'), f'écart {pire:.1e} mm'
+
+
+def tourne(x, y):
+    """`y` commencé au même point que `x`, si c'est un contour fermé : une
+    lettre dont le premier point est hors courbe n'a pas de départ
+    convenu."""
+    n = len(x[2])
+    if not x[1] or n != len(y[2]) or n < 3:
+        return y
+    k = min(range(n), key=lambda i: (abs(y[2][i] - x[2][0])
+                                     + abs(y[3][i] - x[3][0])))
+    return [y[0], y[1], y[2][k:] + y[2][:k], y[3][k:] + y[3][:k]]
 
 
 def python(source: str, genre: str, dossier: str):

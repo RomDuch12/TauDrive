@@ -241,3 +241,18 @@ TauDrive lui-même ne change pas dans cette version.
   (EX-291, EX-292, EX-294).
 - L'export DXF des trajectoires est environ quatorze fois plus rapide
   (EX-295).
+
+### v1.279.0 — le texte des PDF, avec ses vraies lettres
+
+- **Le texte d'un PDF se grave avec les polices du fichier.** Jusqu'ici, tout
+  le document prenait une seule police du poste, et les textes de Word, Excel
+  ou de beaucoup de logiciels de CAO manquaient, avec un simple avertissement.
+  Lettres, graisses, italiques, accents et largeurs sont maintenant ceux du
+  dessin d'origine, dans TauDrive comme dans TauConvert.
+  **À vérifier** : un PDF déjà importé garde ses tracés ; réimportez-le si son
+  texte manquait ou n'avait pas la bonne police (EX-305).
+- Un dessin qui demande « Century Gothic » ou « Arial Bold » reçoit cette
+  police si elle est installée, et non plus Century ou Arial. Cela vaut aussi
+  pour les DXF et les SVG (EX-305).
+- Le texte invisible d'un document numérisé, posé pour la recherche, n'est
+  plus gravé par-dessus l'image (EX-305).

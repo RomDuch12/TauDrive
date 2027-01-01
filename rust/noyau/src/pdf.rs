@@ -1,9 +1,12 @@
 //! PDF, et donc Illustrator moderne : tracés et texte de la première page.
 
 use crate::polices::Polices;
-use crate::trace::{compose, derniers, empile, matrice, nombre, Espacement, Jetons, Matrice, Traceur, IDENTITE};
+use crate::polices_pdf::PolicePdf;
+use crate::trace::{blanc, compose, derniers, empile, matrice, nombre, Espacement, Matrice, Rendu, Traceur, IDENTITE};
 use crate::{Erreur, Resultat};
 use lopdf::{Dictionary, Document, Object};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 /// La police la plus fréquente parmi les `/BaseFont` du fichier.
 fn police_du_document(brut: &[u8]) -> String {
@@ -96,14 +99,93 @@ pub fn lire(brut: &[u8], tolerance: f64, polices: &mut Polices) -> Resultat<Trac
         donnees.push(b'\n');
     }
     let ressources = herite(&doc, page, b"Resources").and_then(|o| o.as_dict().ok());
-    let mut c = Contexte { doc: &doc, nom: police_du_document(brut), polices, groupes: 0 };
+    let mut c = Contexte { doc: &doc, nom: police_du_document(brut), polices, groupes: 0, ouvertes: HashMap::new() };
     flux(&mut b, &donnees, &mut c, ressources, 0)?;
     b.fin();
     Ok(b)
 }
 
-/// Décode une chaîne littérale `(…)`, échappements compris, en cp1252.
-fn chaine(jeton: &[u8]) -> String {
+/// Une chaîne plus longue n'en est pas une : une parenthèse jamais fermée.
+const CHAINE_MAX: usize = 65_536;
+
+/// Les jetons d'un flux PDF. À la différence du PostScript : une chaîne a
+/// des parenthèses imbriquées, un nom s'arrête à la barre du suivant, et
+/// les octets d'une image écrite dans le flux (`BI … ID … EI`) sont sautés.
+struct Flux<'a> {
+    d: &'a [u8],
+    i: usize,
+}
+
+impl<'a> Flux<'a> {
+    /// La taille de la chaîne qui s'ouvre ici, si elle se ferme.
+    fn chaine(&self) -> Option<usize> {
+        let d = &self.d[self.i..self.d.len().min(self.i + CHAINE_MAX)];
+        let (mut j, mut profondeur) = (0, 0);
+        while let Some(&c) = d.get(j) {
+            j += if c == b'\\' { 2 } else { 1 };
+            match c {
+                b'(' => profondeur += 1,
+                b')' => {
+                    profondeur -= 1;
+                    if profondeur == 0 {
+                        return Some(j);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Ce qui suit l'image commencée ici : `EI` seul entre deux blancs.
+    fn fin_image(&self) -> usize {
+        (self.i..self.d.len().saturating_sub(2))
+            .find(|&k| blanc(self.d[k]) && &self.d[k + 1..k + 3] == b"EI" && self.d.get(k + 3).is_none_or(|&c| blanc(c)))
+            .map_or(self.d.len(), |k| k + 3)
+    }
+}
+
+impl<'a> Iterator for Flux<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        let mot = |r: &[u8]| r.iter().position(|&c| blanc(c) || b"[]{}()<>%/".contains(&c)).unwrap_or(r.len());
+        loop {
+            let c = *self.d.get(self.i)?;
+            let reste = &self.d[self.i..];
+            let taille = match c {
+                _ if blanc(c) => None,
+                b'%' => Some(reste.iter().position(|c| matches!(c, b'\r' | b'\n')).unwrap_or(reste.len())),
+                b'(' => self.chaine(),
+                b'<' if reste.get(1) == Some(&b'<') => Some(2),
+                b'>' if reste.get(1) == Some(&b'>') => Some(2),
+                b'<' => reste.iter().position(|&c| c == b'>').map(|p| p + 1),
+                b'[' | b']' | b'{' | b'}' => Some(1),
+                b')' | b'>' => None,
+                b'/' => Some(1 + mot(&reste[1..])),
+                _ => Some(mot(reste)),
+            };
+            let Some(t) = taille else {
+                self.i += 1;
+                continue;
+            };
+            self.i += t;
+            if &reste[..t] == b"ID" {
+                self.i = self.fin_image();
+                continue;
+            }
+            return Some(&reste[..t]);
+        }
+    }
+}
+
+/// Les octets d'une chaîne `(…)` ou `<…>` : des codes de la police en
+/// cours, qui seule dit ce qu'ils dessinent.
+fn chaine(jeton: &[u8]) -> Vec<u8> {
+    if jeton[0] == b'<' {
+        let chiffres: Vec<u8> = jeton.iter().filter_map(|&c| char::from(c).to_digit(16)).map(|v| v as u8).collect();
+        return chiffres.chunks(2).map(|p| p[0] << 4 | p.get(1).copied().unwrap_or(0)).collect();
+    }
     let d = &jeton[1..jeton.len() - 1];
     let mut out = Vec::with_capacity(d.len());
     let mut i = 0;
@@ -121,39 +203,37 @@ fn chaine(jeton: &[u8]) -> String {
             b't' => out.push(b'\t'),
             b'b' => out.push(8),
             b'f' => out.push(12),
-            b'0'..=b'9' => {
-                let mut v = 0u32;
-                let mut n = 0;
-                i -= 1;
-                while n < 3 && i < d.len() && (b'0'..=b'7').contains(&d[i]) {
-                    v = v * 8 + u32::from(d[i] - b'0');
+            b'0'..=b'7' => {
+                let mut v = u32::from(s - b'0');
+                for _ in 0..2 {
+                    let Some(c @ b'0'..=b'7') = d.get(i) else { break };
+                    v = v * 8 + u32::from(c - b'0');
                     i += 1;
-                    n += 1;
                 }
-                if n == 0 {
-                    i += 1; // 8 ou 9 : pas un octal, sauté
-                } else {
-                    out.push(v as u8);
-                }
+                out.push(v as u8);
             }
-            b'\r' | b'\n' => {} // ligne repliée
+            b'\r' => i += usize::from(d.get(i) == Some(&b'\n')), // ligne repliée
+            b'\n' => {}
             _ => out.push(s),
         }
     }
-    encoding_rs::WINDOWS_1252.decode_without_bom_handling(&out).0.into_owned()
+    out
 }
 
 enum Element {
-    Texte(String),
+    Texte(Vec<u8>),
     Decalage(f64),
 }
 
 /// L'état du texte, que `q` met de côté et que `Q` rend.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Etat {
     esp: Espacement,
     tl: f64,
     tfs: f64,
+    /// Mode de rendu : 3 et 7 n'affichent rien.
+    tr: f64,
+    police: Option<Rc<PolicePdf>>,
 }
 
 fn decale(x: f64, y: f64) -> Matrice {
@@ -170,11 +250,49 @@ struct Contexte<'a> {
     nom: String,
     polices: &'a mut Polices,
     groupes: usize,
+    /// Polices du fichier déjà ouvertes, par dictionnaire et par nom.
+    ouvertes: HashMap<(usize, Vec<u8>), Option<Rc<PolicePdf>>>,
 }
 
 impl<'a> Contexte<'a> {
     fn suit(&self, d: &'a Dictionary, cle: &[u8]) -> Option<&'a Object> {
         self.doc.dereference(d.get(cle).ok()?).ok().map(|(_, o)| o)
+    }
+
+    /// La police appelée `nom` dans ces ressources.
+    fn police(&mut self, r: Option<&'a Dictionary>, nom: &[u8]) -> Option<Rc<PolicePdf>> {
+        let cle = (std::ptr::from_ref(r?) as usize, nom.to_vec());
+        if let Some(p) = self.ouvertes.get(&cle) {
+            return p.clone();
+        }
+        let objet = || self.suit(self.suit(r?, b"Font")?.as_dict().ok()?, nom)?.as_dict().ok();
+        let p = objet().map(|d| Rc::new(PolicePdf::lire(self.doc, d)));
+        self.ouvertes.insert(cle, p.clone());
+        p
+    }
+
+    /// Dessine une chaîne et rend son avance ; lève `illisible` si elle ne se lit pas.
+    fn ecrire(&mut self, b: &mut Traceur, octets: &[u8], tm: Matrice, e: &Etat, illisible: &mut bool) -> Resultat<f64> {
+        let visible = !matches!(e.tr.trunc() as i64, 3 | 7);
+        let Some(p) = &e.police else {
+            if octets.iter().any(|c| *c < 32 && !b"\t\n\r".contains(c)) {
+                // des codes sans leur police : on ne sait pas quoi écrire
+                *illisible = true;
+                return Ok(0.0);
+            }
+            let texte = encoding_rs::WINDOWS_1252.decode_without_bom_handling(octets).0;
+            return b.texte(self.polices, &texte, tm, e.tfs, e.esp, Rendu { nom: &self.nom, voulue: 0.0, visible });
+        };
+        if !p.lisible() {
+            *illisible = true;
+            return Ok(0.0);
+        }
+        if p.incorporee() {
+            return Ok(b.codes(p, octets, tm, e.tfs, e.esp, visible));
+        }
+        *illisible |= !octets.is_empty() && !p.connus(octets);
+        let nom = if p.nom.is_empty() { &self.nom } else { &p.nom };
+        b.texte(self.polices, &p.texte(octets), tm, e.tfs, e.esp, Rendu { nom, voulue: p.largeur_de(octets), visible })
     }
 
     /// Le groupe de tracés appelé `nom`, ou rien si c'est une image.
@@ -230,23 +348,17 @@ fn flux<'a>(b: &mut Traceur, donnees: &[u8], cx: &mut Contexte<'a>, ressources: 
     let mut objet = Vec::new();
     let mut pile: Vec<f64> = Vec::new();
     let (mut tm, mut tlm) = (IDENTITE, IDENTITE);
-    let mut e = Etat { esp: Espacement { tc: 0.0, tw: 0.0, tz: 100.0, ts: 0.0 }, tl: 0.0, tfs: 0.0 };
+    let mut e = Etat { esp: Espacement { tc: 0.0, tw: 0.0, tz: 100.0, ts: 0.0 }, tl: 0.0, tfs: 0.0, tr: 0.0, police: None };
     let mut etats: Vec<Etat> = Vec::new();
-    let mut dernier = String::new();
+    let mut dernier = Vec::new();
     let mut ouvert = false;
     let mut tableau: Vec<Element> = Vec::new();
 
     let (mut code, mut decoupe) = (false, false);
 
-    for j in Jetons::new(donnees) {
+    for j in (Flux { d: donnees, i: 0 }) {
         match j[0] {
-            // du texte en codes de la police incorporée : compté, faute de
-            // savoir le rendre
-            b'<' if j.len() > 2 && j[1] != b'<' => {
-                code = true;
-                continue;
-            }
-            b'(' => {
+            b'(' | b'<' if j != b"<<" => {
                 if ouvert {
                     tableau.push(Element::Texte(chaine(j)));
                 } else {
@@ -258,7 +370,7 @@ fn flux<'a>(b: &mut Traceur, donnees: &[u8], cx: &mut Contexte<'a>, ressources: 
                 objet = nom_pdf(j);
                 continue;
             }
-            b'%' | b'<' | b'{' | b'}' => continue,
+            b'%' | b'<' | b'>' | b'{' | b'}' => continue,
             b'[' => {
                 ouvert = true;
                 tableau.clear();
@@ -326,7 +438,7 @@ fn flux<'a>(b: &mut Traceur, donnees: &[u8], cx: &mut Contexte<'a>, ressources: 
             }
             b"q" => {
                 b.garde();
-                etats.push(e);
+                etats.push(e.clone());
             }
             b"Q" => {
                 // et rien de plus : la matrice garde l'échelle que beaucoup
@@ -361,7 +473,13 @@ fn flux<'a>(b: &mut Traceur, donnees: &[u8], cx: &mut Contexte<'a>, ressources: 
                 code = false;
             }
             b"ET" => b.textes += usize::from(std::mem::take(&mut code)),
-            b"Tf" => e.tfs = un.unwrap_or(e.tfs),
+            b"Tf" => {
+                if let Some(taille) = un {
+                    e.tfs = taille;
+                    e.police = cx.police(ressources, &objet);
+                }
+            }
+            b"Tr" => e.tr = un.unwrap_or(e.tr),
             b"Tm" => {
                 if let Some(m) = matrice(&pile) {
                     tm = m;
@@ -398,13 +516,13 @@ fn flux<'a>(b: &mut Traceur, donnees: &[u8], cx: &mut Contexte<'a>, ressources: 
                     tm = tlm;
                 }
                 let t = std::mem::take(&mut dernier);
-                let avance = b.texte(cx.polices, &t, tm, e.tfs, &cx.nom, e.esp)?;
+                let avance = cx.ecrire(b, &t, tm, &e, &mut code)?;
                 tm = compose(decale(avance, 0.0), tm);
             }
             b"TJ" => {
                 for element in std::mem::take(&mut tableau) {
                     let avance = match element {
-                        Element::Texte(t) => b.texte(cx.polices, &t, tm, e.tfs, &cx.nom, e.esp)?,
+                        Element::Texte(t) => cx.ecrire(b, &t, tm, &e, &mut code)?,
                         // en millièmes de cadratin, et à rebours
                         Element::Decalage(v) => -v / 1000.0 * e.tfs * e.esp.tz / 100.0,
                     };

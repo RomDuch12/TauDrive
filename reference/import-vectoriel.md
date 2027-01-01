@@ -517,11 +517,16 @@ forme — dans tous les formats qui le portent :
 |---|---|---|
 | DXF | `TEXT`, `MTEXT` | halign (TEXT), 9 points d'ancrage (MTEXT) |
 | SVG | `<text>`, `<tspan>` imbriqués | `text-anchor` |
-| PDF / AI moderne | `BT…ET`, `Tf`, `Tm`/`Td`/`TD`/`T*`, `Tj`/`TJ`/`'`/`"` | matrice de texte |
+| PDF / AI moderne | `BT…ET`, `Tf` et sa police, `Tr`, `Tm`/`Td`/`TD`/`T*`, `Tj`/`TJ`/`'`/`"` | matrice de texte |
 
 Le rendu vient du même moteur que l'outil **Texte** de TauDrive
 (`textvec`) : un vrai contour de police, lu avec fontTools, pas un
 succédané.
+
+Un **PDF** fait mieux : il incorpore presque toujours ses polices, et ce
+sont leurs lettres à elles que TauDrive grave (`pdffont`), aux largeurs
+que dit le fichier. La police du poste ne sert plus que si le fichier
+n'en porte pas (EX-305).
 
 ### Ce qui reste approximatif, et pourquoi
 
@@ -529,12 +534,10 @@ succédané.
   ne se coupe pas automatiquement en lignes ; seuls les retours `\P`
   explicites du fichier séparent les lignes. Reproduire l'habillage
   d'AutoCAD demanderait son moteur de mise en page.
-* **Le PDF ne résout pas la police par ressource.** Savoir précisément
-  quelle police porte quel `Tf` demanderait de suivre les dictionnaires
-  `/Resources /Font`, objet par objet. TauDrive prend à la place le nom
-  `/BaseFont` le plus fréquent du document entier — exact quand un seul
-  document n'emploie qu'une police, ce qui est le cas courant ; une
-  approximation documentée sinon.
+* **Une police de PDF non incorporée** est remplacée par celle du poste qui
+  porte son nom, serrée ou étirée à la largeur que dit le fichier. Un
+  ancien Type 1 (`FontFile`) est traité de même. Une police composite non
+  incorporée ne se lit pas : son texte est compté et signalé.
 * **Le PostScript ancien (AI8 et avant) n'est pas suivi.** Son texte se
   pose par `show`, un mécanisme distinct de `Tf`/`Tj`. En pratique, les
   fichiers de cette génération arrivent déjà avec leur texte vectorisé.

@@ -5663,27 +5663,29 @@ def autotest() -> int:
                      + str(_debut).encode() + b'\n%%EOF\n')
             return bytes(_out)
 
-        def _pdf_brut(flux, tourne=0, groupe=b''):
+        def _pdf_brut(flux, tourne=0, groupe=b'', fontes=b'', autres=()):
             _corps = [b'<< /Type /Catalog /Pages 2 0 R >>',
                       b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
                       b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100]'
                       b' /Rotate %d /Contents 4 0 R /Resources << /XObject <<'
-                      b' /Un#20G 5 0 R >> >> >>' % tourne,
+                      b' /Un#20G 5 0 R >> /Font << %s >> >> >>'
+                      % (tourne, fontes),
                       b'<< /Length %d >>stream\n' % len(flux) + flux
                       + b'\nendstream',
                       b'<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] '
                       b'/Matrix [2 0 0 2 5 0] /Resources << /XObject << /Un#20G'
                       b' 5 0 R >> >> /Length %d >>stream\n' % len(groupe)
-                      + groupe + b'\nendstream']
+                      + groupe + b'\nendstream', *autres]
             _o, _pl = bytearray(b'%PDF-1.4\n'), []
             for _i, _c in enumerate(_corps, 1):
                 _pl.append(len(_o))
                 _o += b'%d 0 obj\n' % _i + _c + b'\nendobj\n'
             _d = len(_o)
-            _o += b'xref\n0 6\n0000000000 65535 f \n'
+            _o += (b'xref\n0 %d\n0000000000 65535 f \n'
+                   % (len(_corps) + 1))
             _o += b''.join(b'%010d 00000 n \n' % _p for _p in _pl)
-            _o += (b'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d'
-                   b'\n%%%%EOF\n' % _d)
+            _o += (b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d'
+                   b'\n%%%%EOF\n' % (len(_corps) + 1, _d))
             (_bac / 'brut.pdf').write_bytes(bytes(_o))
             _p, _r = _vec.read(str(_bac / 'brut.pdf'))
             return [[(round(_x * 72 / 25.4, 3), round(_y * 72 / 25.4, 3))
@@ -5717,6 +5719,57 @@ def autotest() -> int:
               and not _rgrp_e.skipped_other
               and 16 <= len(_sans_fin_e) <= _vec.GROUPES_MAX,
               f'{_grp_e} · {len(_sans_fin_e)} tracés au plus fort')
+
+        # Les polices d'un PDF (EX-305). La police est incorporée, et le texte
+        # écrit par numéros de glyphes : les lettres gravées sont les siennes,
+        # aux largeurs du fichier.
+        from engrave import textvec as _tv_p
+        _ttf_p = _tv_p.default_font_path()
+        _fnt_p, _em_p, _cm_p = _tv_p._load(_ttf_p)
+        _num_p = [_fnt_p.getGlyphID(_cm_p[ord(_c)]) for _c in 'Hé']
+        _brut_p = pathlib.Path(_tv_p.split_spec(_ttf_p)[0]).read_bytes()
+        _cid_p = [b'<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Zz '
+                  b'/Encoding /Identity-H /DescendantFonts [7 0 R] >>',
+                  b'<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Zz '
+                  b'/CIDToGIDMap /Identity /DW 1500 /FontDescriptor 8 0 R >>',
+                  b'<< /Type /FontDescriptor /Flags 4 /FontFile2 9 0 R >>',
+                  b'<< /Length %d >>stream\n' % len(_brut_p) + _brut_p
+                  + b'\nendstream']
+        _hex_p = ''.join(f'{_n:04x}' for _n in _num_p).encode()
+        _inc_p, _rinc_p = _pdf_brut(
+            b'BT /F 20 Tf 10 30 Td <' + _hex_p + b'> Tj 3 Tr <' + _hex_p
+            + b'> Tj ET', fontes=b'/F 6 0 R', autres=_cid_p)
+        _cap_p = 20 * _tv_p.em_ratio(_ttf_p)
+        _ecart_p = 99.0
+        _bi_p = _geo.bounds(_inc_p)
+        if _inc_p:
+            _vrai_p = [_geo.translate(_t, 10 + _dx, 30)
+                       for _c, _dx in (('H', 0.0), ('é', 30.0))
+                       for _t in _tv_p.outline(_c, _cap_p, _ttf_p)]
+            _ecart_p = max(abs(_u - _v) for _u, _v in zip(
+                _bi_p, _geo.bounds(_vrai_p)))
+        check('PDF : la police incorporée donne ses propres lettres (EX-305)',
+              _ecart_p < 0.01 and not _rinc_p.skipped_text
+              and not _rinc_p.font_substitutions,
+              f'écart {_ecart_p:.4f} pt, {len(_inc_p)} contours')
+
+        # Police absente du fichier : son nom à elle, pas celui du document ;
+        # parenthèses imbriquées ; octets d'une image sautés
+        _abs_p, _ = _pdf_brut(
+            b'BT /T 20 Tf 10 30 Td (H(H)) Tj ET BI /W 1 /H 1 ID 1 1 m 9 9 l S '
+            b'\x00 EI 1 1 m 5 1 l S', fontes=b'/T 6 0 R',
+            autres=[b'<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman '
+                    b'/Encoding /WinAnsiEncoding >>'])
+        from engrave import fontmap as _fm_p, pdffont as _pf_p
+        _tim_p, _ = _fm_p.resolve(_pf_p.nettoie_nom('/Times-Roman'))
+        _att_p = _tv_p.outline('H(H)', 20 * _tv_p.em_ratio(_tim_p), _tim_p)
+        check('PDF : chaque texte prend la police qu\'il nomme (EX-305)',
+              len(_abs_p) == len(_att_p) + 1
+              and _abs_p[-1] == [(1.0, 1.0), (5.0, 1.0)]
+              and _pf_p.nettoie_nom('/ABCDEF+Arial-BoldMT') == 'Arial Bold'
+              and _pf_p.nettoie_nom('/CenturyGothic,Italic')
+              == 'Century Gothic Italic',
+              f'{len(_abs_p)} tracés, {pathlib.Path(_tim_p).name}')
 
         _pdf_txt = _bac / 'texte.pdf'
         _pdf_txt.write_bytes(_pdf_avec_texte())

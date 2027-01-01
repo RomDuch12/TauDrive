@@ -228,6 +228,8 @@ class PathBuilder:
         self.images = 0
         #: Groupes de tracés suivis dans un PDF — voir `_groupe_pdf`.
         self.groupes = 0
+        #: Polices d'un PDF déjà ouvertes — voir `police_pdf`.
+        self.polices: dict = {}
         #: Chaînes de texte rencontrées, vectorisées ou non.
         self.textes = 0
         #: Nombre de chaînes rendues sans leur vraie police (voir
@@ -325,7 +327,8 @@ class PathBuilder:
 
     def draw_text(self, texte: str, tm, taille: float, nom_police: str,
                   ask=None, tc: float = 0.0, tw: float = 0.0,
-                  tz: float = 100.0, ts: float = 0.0) -> float:
+                  tz: float = 100.0, ts: float = 0.0,
+                  voulue: float = 0.0, visible: bool = True) -> float:
         """Rend une chaîne PDF/PostScript en contours, à la position et à
         l'échelle du texte courant (`tm`, composé avec le CTM courant).
         **Rend l'avance**, en unités de texte : de combien le point
@@ -338,27 +341,49 @@ class PathBuilder:
         `tc`, `tw` : espacement des caractères et des mots (`Tc`, `Tw`) ;
         `tz` : échelle horizontale en pour cent (`Tz`) ; `ts` : élévation
         (`Ts`). Ignorés, ils resserraient tout texte crénelé ou justifié.
+        `voulue` : largeur que le fichier donne au texte, en cadratins ; la
+        police du poste s'y ajuste quand ce n'est pas la même. `visible` :
+        faux, le texte avance sans se dessiner (couche de recherche d'un
+        document numérisé).
         """
         texte = (texte or '').strip('\x00')
-        if not texte or taille <= 0:
+        if not texte or not taille or not math.isfinite(taille):
             return 0.0
+        if taille < 0:
+            # un corps négatif retourne la lettre autour de son origine
+            tm = mat_mul((-1.0, 0.0, 0.0, -1.0, 0.0, 0.0), tm)
+            return -self.draw_text(texte, tm, -taille, nom_police, ask,
+                                   -tc, -tw, tz, -ts, voulue, visible)
         from . import fontmap, textvec
         police, exact = fontmap.resolve(nom_police or 'sans-serif', ask=ask)
         # `Tf` donne un cadratin ; `outline` attend une hauteur de
         # capitale. Sans la conversion, le texte sortait 40 % trop grand.
         capitale = taille * textvec.em_ratio(police)
         echelle = (tz or 100.0) / 100.0
-        avance = (textvec.advance_width(texte, capitale, police)
-                  + tc * len(texte) + tw * texte.count(' ')) * echelle
-        if not texte.strip():
-            return avance                   # des espaces : rien à graver
+        propre = textvec.advance_width(texte, capitale, police)
+        serre = 1.0
+        if voulue > 0 and propre > 0:
+            serre = voulue * taille / propre
+            if abs(serre - 1) < 0.01:
+                serre = 1.0
+        avance = (propre * serre + tc * len(texte)
+                  + tw * texte.count(' ')) * echelle
+        if not texte.strip() or not visible:
+            return avance                   # rien à graver
+        # la tolérance vaut sur la pièce : un corps 1 agrandi douze fois
+        # par sa matrice s'aplatissait douze fois trop gros
+        tolerance = _tolerance(self.tolerance / PT_TO_MM,
+                               mat_mul(tm, self.ctm))
         if not exact:
             cle = nom_police or '(non déclarée)'
             self.font_substitutions[cle] = self.font_substitutions.get(cle, 0) + 1
         contours = textvec.outline(texte, capitale, police,
-                                   tolerance_mm=max(self.tolerance, 1e-3))
+                                   tolerance_mm=tolerance)
         if not contours:
             return avance
+        if serre != 1.0:
+            contours = [[(px * serre, py) for px, py in poly]
+                        for poly in contours]
         if tc or tw:
             # l'espacement se répartit lettre par lettre : on redessine
             # chaque caractère à sa place plutôt que d'étirer le mot
@@ -367,14 +392,43 @@ class PathBuilder:
             for ch in texte:
                 if ch.strip():
                     contours.extend(
-                        [[(px + x, py) for px, py in poly] for poly in
-                         textvec.outline(ch, capitale, police,
-                                         tolerance_mm=max(self.tolerance,
-                                                          1e-3))])
-                x += (textvec.advance_width(ch, capitale, police) + tc
+                        [[(px * serre + x, py) for px, py in poly]
+                         for poly in textvec.outline(
+                             ch, capitale, police, tolerance_mm=tolerance)])
+                x += (textvec.advance_width(ch, capitale, police) * serre + tc
                       + (tw if ch == ' ' else 0.0))
-        local = (echelle, 0.0, 0.0, 1.0, 0.0, ts)
-        combine = mat_mul(mat_mul(local, tm), self.ctm)
+        self._pose(contours, mat_mul((echelle, 0.0, 0.0, 1.0, 0.0, ts), tm))
+        return avance
+
+    def draw_codes(self, police, octets: bytes, tm, taille: float, tc: float,
+                   tw: float, tz: float, ts: float, visible: bool) -> float:
+        """Rend une chaîne avec la police que le PDF incorpore : ses formes,
+        ses largeurs. Même contrat que `draw_text`."""
+        from .textvec import _lier
+        echelle = (tz or 100.0) / 100.0
+        if not math.isfinite(taille):
+            return 0.0
+        k = abs(taille)
+        tolerance = _tolerance(self.tolerance / PT_TO_MM / k,
+                               mat_mul(tm, self.ctm)) if k else 0.0
+        x, lettres = 0.0, []
+        for code in police.codes(octets):
+            if visible and k:
+                c = police.contours(code, tolerance)
+                if c:
+                    lettres.append([[(px * taille + x, py * taille)
+                                     for px, py in poly] for poly in c])
+            x += police.largeur(code) * taille + tc
+            if code == 32 and not police.composite:
+                x += tw
+        if lettres:
+            self._pose(_lier(lettres),
+                       mat_mul((echelle, 0.0, 0.0, 1.0, 0.0, ts), tm))
+        return x * echelle
+
+    def _pose(self, contours, matrice) -> None:
+        """Range des contours de texte, amenés sur la pièce."""
+        combine = mat_mul(matrice, self.ctm)
         for poly in contours:
             place = [(px * PT_TO_MM, py * PT_TO_MM)
                      for px, py in (mat_apply(combine, x, y) for x, y in poly)]
@@ -382,9 +436,30 @@ class PathBuilder:
                 self.polylines.append(place)
             if self.segments + len(place) > MAX_SEGMENTS:
                 self.truncated = True
-                return avance
+                return
             self.segments += len(place)
-        return avance
+
+    def police_pdf(self, ressources, nom: str):
+        """La police appelée `nom` dans ces ressources, ou `None`."""
+        from .pdffont import PolicePdf
+        cle = (id(ressources), nom)
+        if cle not in self.polices:
+            objet = _entree(_entree(ressources, '/Font'), nom)
+            # les ressources sont gardées : leur `id` reste le leur
+            self.polices[cle] = (ressources, PolicePdf(objet)
+                                 if objet is not None else None)
+        return self.polices[cle][1]
+
+
+def _tolerance(voulue: float, matrice) -> float:
+    """La tolérance d'aplatissement avant `matrice`, arrondie à la puissance
+    de deux au-dessous : une même lettre se calcule une fois, pas à chaque
+    corps."""
+    a, b, c, d = matrice[:4]
+    k = max(math.hypot(a, b), math.hypot(c, d))
+    if not (k > 0 and math.isfinite(k)):
+        return 1.0
+    return 2.0 ** math.floor(math.log2(min(max(voulue / k, 1e-6), 1e6)))
 
 
 # --------------------------------------------------------------------------
@@ -501,56 +576,86 @@ def read_postscript(raw: bytes, tolerance_mm: float = TOLERANCE_MM,
     return b
 
 
-#: Échappements PDF reconnus dans une chaîne littérale `(...)`.
-_PDF_STRING_ESCAPES = {'n': '\n', 'r': '\r', 't': '\t', 'b': '\b',
-                       'f': '\f', '(': '(', ')': ')', '\\': '\\'}
+#: Échappements d'une chaîne PDF.
+_PDF_ECHAPPEMENTS = {b'n': b'\n', b'r': b'\r', b't': b'\t', b'b': b'\b',
+                     b'f': b'\f'}
+
+#: Un nom s'arrête à la barre du suivant : `/P/MCID` en fait deux.
+_PDF_TOKEN = re.compile(
+    rb'%[^\r\n]*|\(|<<|>>|<[^>]*>|[\[\]{}]|/[^\s\[\]{}()<>%/]*'
+    rb'|[^\s\[\]{}()<>%/]+')
 
 
-def _pdf_string(jeton: bytes) -> str:
-    """Décode une chaîne littérale PDF `(...)`, échappements compris.
+def _pdf_octets(jeton: bytes) -> bytes:
+    """Les octets d'une chaîne PDF, `(...)` ou `<...>`.
 
-    Une parenthèse non échappée dans le texte casserait le jeton bien
-    avant d'arriver ici — le tokenizer ne gère qu'un niveau
-    d'imbrication — donc seuls les échappements standards (`\\n`, `\\)`,
-    l'octal `\\ddd`) sont décodés ; le reste passe tel quel.
+    Des octets, pas des lettres : ce sont des codes de la police en cours,
+    et elle seule dit ce qu'ils dessinent — voir `pdffont`.
     """
-    interieur = jeton[1:-1]
-    out: list[str] = []
+    if jeton[:1] == b'<':
+        chiffres = re.sub(rb'[^0-9A-Fa-f]', b'', jeton)
+        return bytes.fromhex((chiffres + b'0' * (len(chiffres) % 2)).decode())
+    return _RE_ECHAPPE.sub(_echappe, jeton[1:-1])
+
+
+_RE_ECHAPPE = re.compile(rb'\\(?:([0-7]{1,3})|(\r\n|[\s\S]))')
+
+
+def _echappe(m) -> bytes:
+    if m.group(1):
+        return bytes([int(m.group(1), 8) & 0xFF])
+    suivant = m.group(2)
+    if suivant in (b'\r', b'\n', b'\r\n'):             # ligne repliée
+        return b''
+    return _PDF_ECHAPPEMENTS.get(suivant, suivant)
+
+
+#: Une chaîne plus longue n'en est pas une : une parenthèse jamais fermée.
+_CHAINE_MAX = 65_536
+_RE_PARENTHESE = re.compile(rb'\\[\s\S]|[()]')
+
+
+def _fin_chaine(donnees: bytes, debut: int) -> int:
+    """L'octet qui suit la chaîne ouverte en `debut`, parenthèses
+    imbriquées comprises ; 0 si elle ne se ferme pas."""
+    profondeur = 0
+    for m in _RE_PARENTHESE.finditer(donnees, debut, debut + _CHAINE_MAX):
+        if m.group() == b'(':
+            profondeur += 1
+        elif m.group() == b')':
+            profondeur -= 1
+            if not profondeur:
+                return m.end()
+    return 0
+
+
+#: Fin d'une image écrite dans le flux : `EI` seul entre deux blancs.
+_RE_FIN_IMAGE = re.compile(rb'\sEI(?=[\s]|$)')
+
+
+def _jetons_pdf(donnees: bytes):
+    """Les jetons d'un flux PDF : `(octets, position)`.
+
+    Le contenu d'une image écrite dans le flux (`BI … ID … EI`) est sauté :
+    ses octets se lisaient comme des opérateurs de tracé.
+    """
     i = 0
-    while i < len(interieur):
-        c = interieur[i]
-        if c == 0x5C and i + 1 < len(interieur):        # antislash
-            suivant = chr(interieur[i + 1])
-            if suivant in _PDF_STRING_ESCAPES:
-                out.append(_PDF_STRING_ESCAPES[suivant])
-                i += 2
+    while True:
+        m = _PDF_TOKEN.search(donnees, i)
+        if m is None:
+            return
+        i = m.end()
+        jeton = m.group()
+        if jeton == b'(':
+            fin = _fin_chaine(donnees, m.start())
+            if not fin:
                 continue
-            if suivant.isdigit():
-                octal = interieur[i + 1:i + 4]
-                fin = 1
-                while fin < len(octal) and chr(octal[fin - 1]).isdigit() \
-                        and fin < 3:
-                    fin += 1
-                chiffres = bytes(b for b in octal[:fin]
-                                 if 48 <= b <= 55)
-                try:
-                    out.append(chr(int(bytes(chiffres), 8) & 0xFF))
-                except ValueError:
-                    pass
-                i += 1 + max(1, len(chiffres))
-                continue
-            if suivant in '\r\n':                       # ligne repliée
-                i += 2
-                continue
-            out.append(suivant)
-            i += 2
+            i, jeton = fin, donnees[m.start():fin]
+        elif jeton == b'ID':
+            fin = _RE_FIN_IMAGE.search(donnees, i)
+            i = fin.end() if fin else len(donnees)
             continue
-        out.append(chr(c))
-        i += 1
-    try:
-        return bytes(ord(c) for c in out).decode('cp1252', errors='replace')
-    except ValueError:
-        return ''.join(out)
+        yield jeton, m.start()
 
 
 def _number(texte: str) -> float | None:
@@ -792,7 +897,6 @@ def _read_pdf_stream(b: PathBuilder, donnees: bytes, progress=None,
     """Suit les opérateurs de tracé — et de texte — d'un flux PDF."""
     nom = ''
     pile: list[float] = []
-    lus = 0
     total = max(1, len(donnees))
 
     # état du texte courant, valide entre BT et ET
@@ -802,44 +906,60 @@ def _read_pdf_stream(b: PathBuilder, donnees: bytes, progress=None,
     # espacements et échelle : ils survivent à ET, comme dans le format
     tc = tw = ts = 0.0
     tz = 100.0
+    #: mode de rendu : 3 et 7 n'affichent rien
+    tr = 0
+    police = None
     #: l'état du texte fait partie de l'état graphique : `q` le met de
     #: côté, `Q` le rend. Sans quoi un espacement posé dans un bloc
     #: `q … Q` débordait sur tout le texte qui suivait.
     pile_texte: list[tuple] = []
-    dernier_texte = ''
+    dernier_texte = b''
+    #: du texte qu'on ne sait pas rendre, et une découpe annoncée par `W`
     code = decoupe = False
     tableau_ouvert = False
     #: éléments d'un tableau `TJ` : chaînes **et** décalages, dans l'ordre
     tableau_texte: list = []
 
-    def ecrire(chaine: str) -> None:
+    def ecrire(chaine: bytes) -> None:
         """Dessine `chaine` au point courant, puis avance le point."""
-        nonlocal tm
-        avance = b.draw_text(chaine, tm, tfs, nom_police, ask,
-                             tc=tc, tw=tw, tz=tz, ts=ts)
+        nonlocal tm, code
+        if (not police.lisible if police is not None
+                else any(c < 32 and c not in b'\t\n\r' for c in chaine)):
+            # des codes sans leur police : on ne sait pas quoi écrire
+            code = True
+            return
+        visible = tr not in (3, 7)
+        if police is not None and police.incorporee:
+            avance = b.draw_codes(police, chaine, tm, tfs, tc, tw, tz, ts,
+                                  visible)
+        else:
+            if chaine and police is not None and not police.connus(chaine):
+                code = True
+            texte = (police.texte(chaine) if police is not None
+                     else chaine.decode('cp1252', errors='replace'))
+            voulue = (sum(police.largeur(c) for c in chaine)
+                      if police is not None and police.largeurs_connues
+                      else 0.0)
+            avance = b.draw_text(
+                texte, tm, tfs, police.nom if police is not None
+                and police.nom else nom_police, ask,
+                tc=tc, tw=tw, tz=tz, ts=ts, voulue=voulue, visible=visible)
         # sans cette avance, deux `Tj` d'un même bloc s'écrivaient l'un
         # sur l'autre, à la même origine
         tm = mat_mul((1.0, 0.0, 0.0, 1.0, avance, 0.0), tm)
 
-    for m in _PS_TOKEN.finditer(donnees):
-        lus += 1
+    for lus, (jeton, position) in enumerate(_jetons_pdf(donnees), 1):
         if progress is not None and lus % POLL_EVERY == 0:
-            if not progress(m.start() / total):
+            if not progress(position / total):
                 raise Cancelled('lecture interrompue')
-        jeton = m.group()
-
-        if jeton[:1] == b'(':
-            chaine = _pdf_string(jeton)
+        if jeton[:1] == b'(' or (jeton[:1] == b'<' and jeton != b'<<'):
+            chaine = _pdf_octets(jeton)
             if tableau_ouvert:
                 tableau_texte.append(chaine)
             else:
                 dernier_texte = chaine
             continue
-        if jeton[:1] == b'<' and jeton[1:2] != b'<' and len(jeton) > 2:
-            # du texte en codes de la police incorporée : on ne sait pas
-            # le rendre, on le compte
-            code = True
-        if jeton[:1] == b'%' or jeton[:1] == b'<' or jeton in (b'{', b'}'):
+        if jeton[:1] == b'%' or jeton in (b'{', b'}', b'<<', b'>>'):
             continue
         if jeton == b'[':
             tableau_ouvert = True
@@ -881,13 +1001,13 @@ def _read_pdf_stream(b: PathBuilder, donnees: bytes, progress=None,
             decoupe = False
         elif texte == 'q':
             b.save()
-            pile_texte.append((tc, tw, tz, ts, tl, tfs))
+            pile_texte.append((tc, tw, tz, ts, tl, tfs, tr, police))
         elif texte == 'Q':
             # et rien de plus : revenue au premier niveau, la matrice garde
             # l'échelle que beaucoup d'exporteurs posent en tête de page
             b.restore()
             if pile_texte:
-                tc, tw, tz, ts, tl, tfs = pile_texte.pop()
+                tc, tw, tz, ts, tl, tfs, tr, police = pile_texte.pop()
         elif texte == 'cm' and len(pile) >= 6:
             b.concat(tuple(pile[-6:]))
         elif texte == 'h':
@@ -921,6 +1041,9 @@ def _read_pdf_stream(b: PathBuilder, donnees: bytes, progress=None,
             code = False
         elif texte == 'Tf' and pile:
             tfs = pile[-1]
+            police = b.police_pdf(ressources, nom)
+        elif texte == 'Tr' and pile:
+            tr = int(pile[-1]) if math.isfinite(pile[-1]) else 0
         elif texte == 'Tm' and len(pile) >= 6:
             tm = tlm = tuple(pile[-6:])
         elif texte in ('Td', 'TD') and len(pile) >= 2:
@@ -950,10 +1073,10 @@ def _read_pdf_stream(b: PathBuilder, donnees: bytes, progress=None,
                 tm = tlm
             if dernier_texte:
                 ecrire(dernier_texte)
-            dernier_texte = ''
+            dernier_texte = b''
         elif texte == 'TJ':
             for element in tableau_texte:
-                if isinstance(element, str):
+                if isinstance(element, bytes):
                     ecrire(element)
                 else:
                     # en millièmes de cadratin, et **à rebours** : un

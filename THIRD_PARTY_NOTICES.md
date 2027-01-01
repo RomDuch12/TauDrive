@@ -52,6 +52,7 @@ ci-dessus.
 | roxmltree | MIT ou Apache-2.0 | lecture du XML des SVG |
 | ttf-parser | MIT ou Apache-2.0 | polices TrueType et OpenType |
 | encoding_rs | (Apache-2.0 ou MIT) et BSD-3-Clause | encodages de texte |
+| Adobe Glyph List | BSD-3-Clause | noms des lettres dans les polices des PDF (`rust/noyau/src/noms_glyphes.txt`) ; texte dans `licences/Adobe-Glyph-List-LICENSE.txt` |
 | windows-sys | MIT ou Apache-2.0 | appels à Windows |
 | bibliothèque standard de Rust | MIT ou Apache-2.0 | |
 | exécution C de Visual C++ | composant redistribuable de Microsoft | démarrage du programme |

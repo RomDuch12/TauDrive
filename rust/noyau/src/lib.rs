@@ -16,6 +16,7 @@ pub mod geom;
 pub mod nombres;
 pub mod pdf;
 pub mod polices;
+mod polices_pdf;
 pub mod postscript;
 pub mod rapport;
 pub mod registre;

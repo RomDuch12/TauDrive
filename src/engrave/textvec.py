@@ -397,7 +397,10 @@ class _ContourPen(BasePen):
         self._flush()
 
     def _flush(self):
-        if len(self._current) > 2:
+        # un contour réduit à un point — l'espace de certaines polices —
+        # ne dessine rien : il se gravait en un point parasite
+        if len(self._current) > 2 and any(p != self._current[0]
+                                          for p in self._current):
             self.contours.append(self._current)
         self._current = []
 

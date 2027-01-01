@@ -258,7 +258,8 @@ def licences_de(nom: str) -> list[tuple[pathlib.Path, str]]:
     # TauDrive embarque le moteur Rust, bâti sur le même noyau
     rust = licences_rust()
     if nom == 'TauConvert':
-        return rust
+        adobe = 'Adobe-Glyph-List-LICENSE.txt'
+        return rust + [(ROOT / 'licences' / adobe, adobe)]
     return licences_tiers() + [x for x in rust
                                if not x[1].startswith('ezdxf-')]
 
