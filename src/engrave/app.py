@@ -7374,6 +7374,7 @@ class MainWindow(QMainWindow):
                                    group_by_recipe=self.group_recipes,
                                    progress=progres)
         except iso.Interrompu as exc:
+            self._noter_partiel(base, job_name, exc)
             self._serie_arretee(exc, folder)
             self._dire_anciens(folder, avant)
             return
@@ -7382,6 +7383,7 @@ class MainWindow(QMainWindow):
         finally:
             QApplication.restoreOverrideCursor()
         if erreur is not None:
+            self._noter_partiel(base, job_name, erreur)
             self._flash_status(f'Export échoué : {erreur}', False)
             QMessageBox.critical(self, 'Export', f'Échec : {erreur}')
             self._dire_anciens(folder, avant)
@@ -7393,18 +7395,7 @@ class MainWindow(QMainWindow):
         # la fois précédente. Un travail est rarement exporté une seule
         # fois, et trois plaques plus tard personne ne sait plus laquelle a
         # été gravée avec quoi.
-        etat = journal.snapshot(self.document, optimize=self.optimize,
-                                group_by_recipe=self.group_recipes)
-        tab = self.canvas
-        rang = getattr(tab, 'export_count', 0) + 1
-        tab.export_count = rang
-        ecarts = journal.differences(getattr(tab, 'export_state', None) or {},
-                                     etat)
-        tab.export_state = etat
-        carnet = journal.append(base, self.document.name,
-                                journal.render(etat, ecarts, rang=rang,
-                                               dossier=job_name,
-                                               fichiers=len(files)))
+        carnet = self._noter_export(base, job_name, len(files))
         self._dire_anciens(folder, avant)
         seen = iso.machine_path(folder, machine_dir)
         # Pas de fenêtre à refermer : un export réussi n'a rien à
@@ -7449,6 +7440,35 @@ class MainWindow(QMainWindow):
                 + ('\n…' if len(restes) > 6 else '')
                 + '\n\nIls portent l\'ancien dessin : retirez-les avant de '
                   'graver la série.')
+
+    def _noter_export(self, base, job_name: str, fichiers: int,
+                      suite: str = '', pieces: int | None = None):
+        """Une entrée au journal du travail. `pieces` : celles qu'une série
+        coupée en route a laissées entières."""
+        etat = journal.snapshot(self.document, optimize=self.optimize,
+                                group_by_recipe=self.group_recipes)
+        if pieces is not None and etat.get('serie'):
+            etat['serie'] = (*etat['serie'][:2], pieces)
+        tab = self.canvas
+        rang = getattr(tab, 'export_count', 0) + 1
+        tab.export_count = rang
+        ecarts = journal.differences(getattr(tab, 'export_state', None) or {},
+                                     etat)
+        tab.export_state = etat
+        return journal.append(
+            base, self.document.name,
+            journal.render(etat, ecarts, rang=rang, dossier=job_name,
+                           fichiers=fichiers) + suite)
+
+    def _noter_partiel(self, base, job_name: str, exc) -> None:
+        """Une série coupée — arrêt ou panne : ses pièces entières se
+        gravent, leurs numéros sont pris."""
+        pieces = getattr(exc, 'ecrites', 0)
+        if pieces:
+            self._noter_export(
+                base, job_name, getattr(exc, 'fichiers', 0),
+                f'  serie coupee : {pieces} piece(s) sur '
+                f'{self.document.copies}\n', pieces)
 
     def _serie_arretee(self, exc, folder) -> None:
         """Une série arrêtée en route : ce qui est écrit, et où."""
@@ -7642,6 +7662,14 @@ class MainWindow(QMainWindow):
         if destination is None:
             return
         base, folder, machine_dir, job_name = destination
+        # le seul rappel de la vérification qui vaille ici
+        deja = (preflight.numeros_deja_sortis(self.document, base)
+                if session.preflight() else None)
+        if deja and QMessageBox.question(
+                self, 'Exporter en morceaux', f'{deja}\n\nExporter quand même ?',
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No) != QMessageBox.Yes:
+            return
         avant = self._jobs_dates(folder)
         try:
             folder.mkdir(parents=True, exist_ok=True)
@@ -7652,10 +7680,12 @@ class MainWindow(QMainWindow):
                     optimize=self.optimize,
                     group_by_recipe=self.group_recipes, progress=progres)
         except iso.Interrompu as exc:
+            self._noter_partiel(base, job_name, exc)
             self._serie_arretee(exc, folder)
             self._dire_anciens(folder, avant)
             return
         except Exception as exc:
+            self._noter_partiel(base, job_name, exc)
             self._flash_status(f'Export échoué : {exc}', False)
             QMessageBox.critical(self, 'Exporter en morceaux',
                                  f'Échec : {exc}')
@@ -7664,18 +7694,8 @@ class MainWindow(QMainWindow):
         session.remember_export(base)
         self._refresh_export_dirs()
         self._dire_anciens(folder, avant)
-        etat = journal.snapshot(self.document, optimize=self.optimize,
-                                group_by_recipe=self.group_recipes)
-        tab = self.canvas
-        rang = getattr(tab, 'export_count', 0) + 1
-        tab.export_count = rang
-        ecarts = journal.differences(getattr(tab, 'export_state', None) or {},
-                                     etat)
-        tab.export_state = etat
-        journal.append(base, self.document.name,
-                       journal.render(etat, ecarts, rang=rang,
-                                      dossier=job_name, fichiers=len(files))
-                       + f'  en {len(plan)} morceaux\n')
+        self._noter_export(base, job_name, len(files),
+                           f'  en {len(plan)} morceaux\n')
         n = len(plan)
         self._flash_status(
             f'Exporté en {n} morceau{"x" if n > 1 else ""} : {len(files)} '

@@ -430,25 +430,23 @@ def _conseil_enchainer(document, nom, recette, allumages, actuelle,
          f'{duration_text(duree)}. Se coche dans la process.'))
 
 
-def _notes_numeros(document: Document, report: Report, add) -> None:
+def numeros_deja_sortis(document: Document, racine) -> str | None:
     """Des numéros de série déjà exportés : deux pièces porteraient le
     même. Regraver après une correction est normal — rien n'est bloqué."""
     from . import journal, session
-    racine = report.destination_root
     if (not racine or journal.numeros(document) is None
             or not session.reachable(racine)):
-        return
+        return None
     deja = journal.deja_sortis(racine, document)
     if deja is None:
-        return
+        return None
     communs, quand, libre = deja
     lesquels = (f'Le n° {communs[0]} a déjà été exporté'
                 if len(communs) == 1 else
                 f'{len(communs)} numéros de série ont déjà été exportés, '
                 f'du n° {communs[0]} au n° {communs[-1]}')
-    add((ATTENTION,
-         f'{lesquels} (dernière fois le {quand}). Pour des pièces '
-         f'nouvelles, mettre « Premier n° » à {libre}.'))
+    return (f'{lesquels} (dernière fois le {quand}). Pour des pièces '
+            f'nouvelles, mettre « Premier n° » à {libre}.')
 
 
 def _notes(document: Document, report: Report, passes: list) -> None:
@@ -493,7 +491,9 @@ def _notes(document: Document, report: Report, passes: list) -> None:
              f'{report.hidden} forme(s) masquée(s) — elles ne seront pas '
              f'gravées. Volontaire ?'))
 
-    _notes_numeros(document, report, add)
+    deja = numeros_deja_sortis(document, report.destination_root)
+    if deja:
+        add((ATTENTION, deja))
 
     _notes_polices(document, add)
 

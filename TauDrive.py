@@ -1372,6 +1372,39 @@ def autotest() -> int:
         check('numéros de série : un numéro déjà exporté est signalé (EX-348)',
               not _mal_ns, f'{_mal_ns}')
 
+        # série coupée — arrêt ou panne : ses pièces entières sont notées
+        from engrave import iso as _iso_sc
+        _mal_sc, _doc_sc = [], Document(name='Coupée', copies=6,
+                                        serial_start=10)
+        _doc_sc.add(Text(text='N{n}', size_mm=3))
+        _avant_sc = window.canvas.document
+        _garde_sc = (getattr(window.canvas, 'export_count', 0),
+                     getattr(window.canvas, 'export_state', None))
+        for _panne_sc in (False, True):
+            with tempfile.TemporaryDirectory() as _tmp_sc:
+                def _dit_sc(part, texte, _panne=_panne_sc):
+                    if texte == 'Pièce 4 sur 6':
+                        if _panne:
+                            raise OSError('disque plein')
+                        return False
+                    return True
+                try:
+                    _iso_sc.export(_doc_sc, pathlib.Path(_tmp_sc) / 'a',
+                                   progress=_dit_sc)
+                except (OSError, _iso_sc.Interrompu) as _exc_sc:
+                    try:
+                        window.canvas.document = _doc_sc
+                        window._noter_partiel(_tmp_sc, 'a', _exc_sc)
+                    finally:
+                        window.canvas.document = _avant_sc
+                _vu_sc = journal.deja_sortis(_tmp_sc, _doc_sc)
+                if (_vu_sc is None or _vu_sc[0] != [10, 11, 12]
+                        or _vu_sc[2] != 13):
+                    _mal_sc.append((_panne_sc, _vu_sc))
+        window.canvas.export_count, window.canvas.export_state = _garde_sc
+        check('numéros de série : ceux d\'une série coupée sont notés '
+              '(EX-349)', not _mal_sc, f'{_mal_sc}')
+
         # --- recette : commentaire et enregistrement ----------------------------
 
         from engrave.model import RECIPE_LIBRARY as _LIB

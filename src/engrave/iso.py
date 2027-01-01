@@ -19,6 +19,7 @@ carte.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import pathlib
 import re
@@ -595,6 +596,18 @@ class Interrompu(RuntimeError):
         self.ecrites, self.total = ecrites, total
 
 
+@contextlib.contextmanager
+def _compte(faites: int, fichiers: list):
+    """Dit, sur l'erreur qui coupe une série, combien de pièces entières
+    sont déjà dans le dossier : elles sont gravables, et leurs numéros
+    pris."""
+    try:
+        yield
+    except Exception as exc:
+        exc.ecrites, exc.fichiers = faites, len(fichiers)
+        raise
+
+
 def _avance(progress, faites: int, total: int, *, controle=False) -> None:
     """Montre où en est la série, et s'arrête si on l'a demandé —
     toujours entre deux pièces. Le contrôle préalable compte pour un
@@ -855,15 +868,16 @@ def export_morceaux(document: Document, out_dir: str | pathlib.Path,
                                contexte_piece(document, 0, now))
 
     for index in range(copies):
-        _avance(progress, index, copies)
-        piece_stem = f'{stem}_p{index + 1:04d}'
-        piece_dir = out_dir / piece_stem
-        piece_dir.mkdir(parents=True, exist_ok=True)
-        context = contexte_piece(document, index, now)
-        written += piece(
-            piece_dir, piece_stem,
-            f'{machine_iso_dir.rstrip(chr(92) + "/")}\\{piece_stem}'
-            if machine_iso_dir else None, context)
+        with _compte(index, written):
+            _avance(progress, index, copies)
+            piece_stem = f'{stem}_p{index + 1:04d}'
+            piece_dir = out_dir / piece_stem
+            piece_dir.mkdir(parents=True, exist_ok=True)
+            context = contexte_piece(document, index, now)
+            written += piece(
+                piece_dir, piece_stem,
+                f'{machine_iso_dir.rstrip(chr(92) + "/")}\\{piece_stem}'
+                if machine_iso_dir else None, context)
     return written
 
 
@@ -930,17 +944,18 @@ def export(document: Document, out_dir: str | pathlib.Path, *,
     written: list[pathlib.Path] = []
     rendus: dict = {}
     for index in range(copies):
-        _avance(progress, index, copies)
-        piece_stem = f'{stem}_p{index + 1:04d}'
-        piece_dir = out_dir / piece_stem
-        piece_dir.mkdir(parents=True, exist_ok=True)
-        context = contexte_piece(document, index, now)
-        # chaque pièce a son sous-dossier ; s'il n'y a pas de chemin
-        # machine imposé, `export_piece` prendra le dossier réel de la pièce
-        written += export_piece(
-            document, piece_dir, piece_stem,
-            machine_iso_dir=(f'{machine_iso_dir.rstrip(chr(92) + "/")}'
-                             f'\\{piece_stem}' if machine_iso_dir else None),
-            optimize=optimize, group_by_recipe=group_by_recipe,
-            time_budget_s=per_piece, context=context, rendus=rendus)
+        with _compte(index, written):
+            _avance(progress, index, copies)
+            piece_stem = f'{stem}_p{index + 1:04d}'
+            piece_dir = out_dir / piece_stem
+            piece_dir.mkdir(parents=True, exist_ok=True)
+            context = contexte_piece(document, index, now)
+            # chaque pièce a son sous-dossier ; s'il n'y a pas de chemin
+            # machine imposé, `export_piece` prendra le dossier réel de la pièce
+            written += export_piece(
+                document, piece_dir, piece_stem,
+                machine_iso_dir=(f'{machine_iso_dir.rstrip(chr(92) + "/")}'
+                                 f'\\{piece_stem}' if machine_iso_dir else None),
+                optimize=optimize, group_by_recipe=group_by_recipe,
+                time_budget_s=per_piece, context=context, rendus=rendus)
     return written

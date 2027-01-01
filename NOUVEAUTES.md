@@ -634,3 +634,12 @@ TauDrive lui-même ne change pas dans cette version.
   correction reste possible (EX-348).
   **À vérifier** : les exports faits avant cette version ne sont pas connus ; au
   premier export d'une série en cours, contrôler soi-même « Premier n° ».
+
+### v1.317.0 — une série coupée en route garde ses numéros
+
+- Une série arrêtée, ou coupée par une panne, laisse des pièces entières qui
+  peuvent être gravées : le journal note maintenant leurs numéros, et l'export
+  suivant les signale (EX-349).
+- *Exporter en morceaux* pose la question quand un numéro de série est déjà
+  sorti (EX-349).
+  **À vérifier** : après une série coupée, reprendre au « Premier n° » proposé.
