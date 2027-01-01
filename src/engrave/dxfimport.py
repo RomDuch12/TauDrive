@@ -236,7 +236,81 @@ def hidden_layers(doc) -> dict[str, str]:
     return caches
 
 
-def _flatten(entity, tolerance: float) -> list[Polyline] | None:
+def _bride(controles, noeuds, poids, degre: int):
+    """Une B-spline ramenée à son domaine : `(contrôles, nœuds, poids)`, ou
+    `None` s'il n'y a rien à changer.
+
+    La courbe n'existe qu'entre les nœuds `degre` et `n`. Une spline fermée
+    a souvent des nœuds au-delà ; ezdxf la trace sur toute leur étendue, et
+    deux queues s'ajoutaient au contour. Chaque bout est inséré comme nœud
+    jusqu'à ce que la courbe y passe : elle ne change pas, et le surplus se
+    coupe."""
+    k = [float(v) for v in noeuds]
+    n, p = len(controles), degre
+    if p < 1 or n <= p or len(k) != n + p + 1 or (poids and len(poids) != n):
+        return None
+    if not all(map(math.isfinite, k)) or any(a > b for a, b in zip(k, k[1:])):
+        return None
+    jeu = 1e-9 * (k[-1] - k[0])
+    debut, fin = k[p], k[n]
+    if fin - debut <= jeu or (k[p] - k[0] <= jeu and k[-1] - k[n] <= jeu):
+        return None
+    k = [debut if abs(v - debut) <= jeu else fin if abs(v - fin) <= jeu else v
+         for v in k]
+    w = [float(v) for v in poids] if poids else [1.0] * n
+    c = [(x[0] * v, x[1] * v, (x[2] if len(x) > 2 else 0.0) * v, v)
+         for x, v in zip(controles, w)]
+    for u in (debut, fin):
+        while k.count(u) < p:
+            s = max(i for i, v in enumerate(k) if v <= u)
+            neufs = []
+            for i in range(len(c) + 1):
+                if i <= s - p:
+                    neufs.append(c[i])
+                elif i > s:
+                    neufs.append(c[i - 1])
+                else:
+                    a = (u - k[i]) / (k[i + p] - k[i])
+                    neufs.append(tuple(a * y + (1 - a) * x
+                                       for x, y in zip(c[i - 1], c[min(
+                                           i, len(c) - 1)])))
+            c = neufs
+            k.insert(s + 1, u)
+    premier = max(i for i, v in enumerate(k) if v == debut) - p
+    c = c[premier:k.index(fin)]
+    if any(abs(q[3]) < 1e-12 for q in c):
+        return None
+    return ([(x / v, y / v, z / v) for x, y, z, v in c],
+            [debut] * (p + 1) + [v for v in k if debut < v < fin]
+            + [fin] * (p + 1),
+            [q[3] for q in c] if poids else [])
+
+
+def _splines_bridees(entity):
+    """L'entité, ou sa copie aux splines ramenées à leur domaine."""
+    genre = entity.dxftype()
+    if genre == 'SPLINE' and len(entity.control_points):
+        neuf = _bride(entity.control_points, entity.knots, entity.weights,
+                      entity.dxf.degree)
+        if neuf is not None:
+            entity = entity.copy()
+            (entity.control_points, entity.knots, entity.weights) = neuf
+    elif genre == 'HATCH':
+        for c, chemin in enumerate(entity.paths):
+            for a, arete in enumerate(getattr(chemin, 'edges', ())):
+                if not hasattr(arete, 'knot_values'):
+                    continue
+                neuf = _bride(arete.control_points, arete.knot_values,
+                              arete.weights, arete.degree)
+                if neuf is not None:
+                    entity = entity.copy()
+                    arete = entity.paths[c].edges[a]
+                    arete.control_points = [(x, y) for x, y, _z in neuf[0]]
+                    arete.knot_values, arete.weights = neuf[1], neuf[2]
+    return entity
+
+
+def _flatten(entity, tolerance: float, m=None) -> list[Polyline] | None:
     """Polylignes d'une entité, dans ses coordonnées d'origine.
 
     `None` si ezdxf n'a pas su la lire — une SPLINE aux points de
@@ -248,7 +322,9 @@ def _flatten(entity, tolerance: float) -> list[Polyline] | None:
     from ezdxf import path as ezpath
     out: list[Polyline] = []
     try:
-        p = ezpath.make_path(entity)
+        p = ezpath.make_path(_splines_bridees(entity))
+        if m is not None:
+            p = p.transform(m)
         sommets = p.control_vertices()
         # une cote démesurée ou infinie — un fichier abîmé — se
         # discrétiserait en milliards de points, et la lecture ne
@@ -350,8 +426,10 @@ def _mtext_plain(entity) -> str:
 
 
 def _text_polylines(entity, kind: str, tolerance: float, doc,
-                    ask, report) -> list[Polyline]:
+                    ask, report, m=None) -> list[Polyline]:
     """Contours d'un TEXT ou MTEXT, dans les unités du dessin.
+
+    `m` : la matrice du bloc étiré qui le porte, s'il y en a une.
 
     Rendu par `textvec`, avec la police déclarée par le style — ou une
     substitution si elle n'est pas sur ce poste (voir `fontmap`). La
@@ -435,6 +513,10 @@ def _text_polylines(entity, kind: str, tolerance: float, doc,
     facteur_x = facteur_x if facteur_x > 0 else 1.0
     cisaille = math.tan(math.radians(penche)) if penche else 0.0
 
+    if m is not None:                       # la flèche grandit avec le bloc
+        tolerance /= max(1e-9, *(m.transform_direction(v).magnitude
+                                 for v in ((1, 0, 0), (0, 1, 0))))
+
     # chaque ligne, posée dans son propre repère puis calée sur le bloc
     largeurs = [textvec.advance_width(l, hauteur, police) * facteur_x
                 for l in lignes]
@@ -477,16 +559,39 @@ def _text_polylines(entity, kind: str, tolerance: float, doc,
     else:
         shift_y = -(haut + bas) / 2
 
+    # Deux axes et une origine, dans le plan du dessin. Un texte vu dans un
+    # miroir (`text_generation_flag` : 2 à l'envers, 4 tête en bas) ou posé
+    # sur un plan retourné — c'est ce que devient celui d'un bloc en miroir —
+    # sortait à l'endroit, et du mauvais côté.
+    from ezdxf.math import OCS, Vec3
+    ocs = OCS(entity.dxf.get('extrusion', (0.0, 0.0, 1.0)))
     rad = math.radians(rotation)
-    cos_r, sin_r = math.cos(rad), math.sin(rad)
-    ix, iy = float(insert[0]), float(insert[1])
+    axe_x = Vec3(math.cos(rad), math.sin(rad))
+    axe_y = Vec3(-axe_x.y, axe_x.x)
+    origine = Vec3(insert)
+    if kind == 'TEXT':
+        miroir = int(entity.dxf.get('text_generation_flag', 0) or 0)
+        axe_x = ocs.to_wcs(-axe_x if miroir & 2 else axe_x)
+        axe_y = ocs.to_wcs(-axe_y if miroir & 4 else axe_y)
+        origine = ocs.to_wcs(origine)
+    elif ocs.transform:
+        # le point et la direction d'un MTEXT sont déjà ceux du dessin,
+        # l'angle seul est celui du plan
+        axe_x = (Vec3(entity.dxf.text_direction).normalize()
+                 if entity.dxf.hasattr('text_direction')
+                 else ocs.to_wcs(axe_x) if entity.dxf.hasattr('rotation')
+                 else Vec3(1, 0))
+        axe_y = ocs.uz.cross(axe_x)
+    if m is not None:
+        axe_x, axe_y = (m.transform_direction(v) for v in (axe_x, axe_y))
+        origine = m.transform(origine)
     placed: list[Polyline] = []
     for poly in contours:
         nouveau = []
         for x, y in poly:
             x, y = x + shift_x, y + shift_y
-            x, y = x * cos_r - y * sin_r, x * sin_r + y * cos_r
-            nouveau.append((x + ix, y + iy))
+            nouveau.append((x * axe_x.x + y * axe_y.x + origine.x,
+                            x * axe_x.y + y * axe_y.y + origine.y))
         placed.append(nouveau)
     return placed
 
@@ -585,8 +690,61 @@ def _declare_unite(path) -> bool:
     return False
 
 
-def _iter_entities(container, depth: int = 0):
+#: Copies d'un bloc répété, au plus : au-delà, un fichier abîmé.
+COPIES_MAX = 100_000
+
+
+def _copies(insert):
+    """Un bloc posé en lignes et colonnes — le MINSERT d'AutoCAD — est **un
+    seul** INSERT : `virtual_entities` n'en rend que la première copie, et
+    les autres manquaient. Les pas suivent la rotation du bloc, pas son
+    échelle."""
+    from ezdxf.math import Vec3
+    dxf = insert.dxf
+    lignes = max(1, dxf.row_count) if dxf.row_spacing else 1
+    colonnes = max(1, dxf.column_count) if dxf.column_spacing else 1
+    if lignes * colonnes == 1:
+        yield insert
+        return
+    for n in range(min(lignes * colonnes, COPIES_MAX)):
+        ligne, colonne = divmod(n, colonnes)
+        pas = Vec3(colonne * dxf.column_spacing, ligne * dxf.row_spacing)
+        copie = insert.copy()
+        copie.dxf.insert = dxf.insert + pas.rotate_deg(dxf.rotation)
+        yield copie
+
+
+def _deforme(insert) -> bool:
+    """Vrai si le contenu d'un INSERT se place point par point.
+
+    Étirer un texte, une cote ou un bloc tourné l'incline, ce que ces
+    entités ne savent pas dire ; ezdxf en rend une quand même, aux
+    mauvaises cotes. Et d'un bloc répété, il ne met pas l'espacement à
+    l'échelle. Dans ces deux cas, chaque tracé est fait dans son bloc,
+    puis ses points passent par la matrice."""
+    dxf = insert.dxf
+    if not math.isclose(abs(dxf.xscale), abs(dxf.yscale), rel_tol=1e-9):
+        return True
+    return any(e.dxftype() == 'INSERT'
+               and (e.dxf.row_count > 1 or e.dxf.column_count > 1)
+               for e in insert.block() or ())
+
+
+def _contenu(entity):
+    """Ce que dessine un bloc ou une cote.
+
+    La cote d'un bloc éclaté porte une copie de ses traits, déjà à leur
+    place ; ezdxf les repasse alors dans le plan de la cote. Dans un bloc en
+    miroir, elle se retrouvait de l'autre côté du dessin."""
+    en_place = getattr(entity, 'virtual_block_content', None)
+    return list(en_place) if en_place else entity.virtual_entities()
+
+
+def _iter_entities(container, depth: int = 0, m=None):
     """Parcourt les entités en éclatant les blocs, jusqu'à 8 niveaux.
+
+    Rend des couples `(entité, matrice)` : la matrice, rarement présente,
+    reste à appliquer au tracé — voir `_deforme`.
 
     Une **cotation est un bloc**, elle aussi. Un DIMENSION ne porte pas
     sa géométrie : il renvoie à un bloc anonyme (`*D7`) qui contient le
@@ -602,11 +760,20 @@ def _iter_entities(container, depth: int = 0):
         kind = entity.dxftype()
         if kind in EXPLODED and depth < 8:
             try:
-                yield from _iter_entities(entity.virtual_entities(), depth + 1)
+                for copie in _copies(entity) if kind == 'INSERT' else (entity,):
+                    if kind == 'INSERT' and (m is not None
+                                             or _deforme(copie)):
+                        n = copie.matrix44()
+                        yield from _iter_entities(
+                            copie.block() or (), depth + 1,
+                            n if m is None else n @ m)
+                    else:
+                        yield from _iter_entities(_contenu(copie),
+                                                  depth + 1, m)
             except Exception:
                 pass                       # bloc non résoluble : ignoré
             continue
-        yield entity
+        yield entity, m
 
 
 def read(path: str | pathlib.Path, *, tolerance_mm: float = 0.02,
@@ -683,7 +850,7 @@ def read(path: str | pathlib.Path, *, tolerance_mm: float = 0.02,
     # Un dessin fait d'INSERT dépassera donc les 100 % — la fraction est
     # bornée, la barre continue d'avancer, et personne n'y perd.
     attendu = max(1, len(doc.modelspace()))
-    for rang, entity in enumerate(_iter_entities(doc.modelspace())):
+    for rang, (entity, m) in enumerate(_iter_entities(doc.modelspace())):
         if rang % 64 == 0:
             avance(0.4 + 0.55 * min(1.0, rang / attendu),
                    f'{rang} entités lues')
@@ -696,7 +863,7 @@ def read(path: str | pathlib.Path, *, tolerance_mm: float = 0.02,
             continue
         if kind in ('TEXT', 'MTEXT'):
             polylines = _text_polylines(entity, kind, tolerance, doc,
-                                        ask_une_fois, report)
+                                        ask_une_fois, report, m)
             if not polylines:
                 report.skipped_text += 1
                 continue
@@ -713,7 +880,7 @@ def read(path: str | pathlib.Path, *, tolerance_mm: float = 0.02,
         if kind not in GEOMETRIC:
             report.skipped_other[kind] = report.skipped_other.get(kind, 0) + 1
             continue
-        polylines = _flatten(entity, tolerance)
+        polylines = _flatten(entity, tolerance, m)
         if polylines is None:
             # illisible : un dessin perdu, montré comme tel
             report.skipped_other[kind] = report.skipped_other.get(kind, 0) + 1

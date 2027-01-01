@@ -103,6 +103,15 @@ impl M44 {
     pub fn pt(&self, p: V3) -> V3 {
         self.dir(p) + self.t
     }
+    /// Vrai si un cercle du plan n'en reste pas un.
+    pub fn deforme(&self) -> bool {
+        let (a, b) = (self.ux.distance(NUL), self.uy.distance(NUL));
+        !proche(a, b, 1e-9, 0.0) || self.ux.dot(self.uy).abs() > 1e-9 * a * b
+    }
+    /// Le plus grand étirement d'un axe du plan.
+    pub fn etirement(&self) -> f64 {
+        self.ux.distance(NUL).max(self.uy.distance(NUL)).max(1e-9)
+    }
     /// `self` puis `n`.
     pub fn puis(&self, n: &M44) -> M44 {
         M44 { ux: n.dir(self.ux), uy: n.dir(self.uy), uz: n.dir(self.uz), t: n.pt(self.t) }
@@ -879,9 +888,78 @@ fn par_points(points: &[V3], tangentes: Option<(V3, V3)>) -> Option<Base> {
     Some(Base { controles: resout(lignes, b)?, ..base })
 }
 
+/// Une B-spline ramenée à son domaine, ou rien s'il n'y a rien à changer.
+///
+/// La courbe n'existe qu'entre les nœuds `degre` et `n`. Une spline fermée
+/// en a souvent au-delà : chaque bout est inséré comme nœud jusqu'à ce que
+/// la courbe y passe, puis le surplus se coupe. Portage de `_bride`.
+fn bride(s: &Spline) -> Option<Spline> {
+    let (n, p) = (s.controles.len(), s.degre);
+    let mut k = s.noeuds.clone();
+    if p < 1 || n <= p || k.len() != n + p + 1 || (!s.poids.is_empty() && s.poids.len() != n) {
+        return None;
+    }
+    if k.iter().any(|v| !v.is_finite()) || k.windows(2).any(|w| w[0] > w[1]) {
+        return None;
+    }
+    let jeu = 1e-9 * (k[n + p] - k[0]);
+    let (debut, fin) = (k[p], k[n]);
+    if fin - debut <= jeu || (k[p] - k[0] <= jeu && k[n + p] - k[n] <= jeu) {
+        return None;
+    }
+    for v in &mut k {
+        if (*v - debut).abs() <= jeu {
+            *v = debut;
+        } else if (*v - fin).abs() <= jeu {
+            *v = fin;
+        }
+    }
+    // (point × poids, poids)
+    let mut c: Vec<(V3, f64)> =
+        s.controles.iter().enumerate().map(|(i, x)| (i, x, s.poids.get(i).copied().unwrap_or(1.0))).map(|(_, x, w)| (*x * w, w)).collect();
+    for u in [debut, fin] {
+        while k.iter().filter(|v| **v == u).count() < p {
+            let t = k.iter().rposition(|v| *v <= u)?;
+            let neufs = (0..=c.len())
+                .map(|i| {
+                    if i + p <= t {
+                        return c[i];
+                    }
+                    if i > t {
+                        return c[i - 1];
+                    }
+                    let a = (u - k[i]) / (k[i + p] - k[i]);
+                    let (x, y) = (c[i - 1], c[i.min(c.len() - 1)]);
+                    (y.0 * a + x.0 * (1.0 - a), y.1 * a + x.1 * (1.0 - a))
+                })
+                .collect();
+            c = neufs;
+            k.insert(t + 1, u);
+        }
+    }
+    let premier = k.iter().rposition(|v| *v == debut)? - p;
+    let dernier = k.iter().position(|v| *v == fin)?;
+    let c = c.get(premier..dernier)?;
+    if c.iter().any(|q| q.1.abs() < 1e-12) {
+        return None;
+    }
+    let mut noeuds = vec![debut; p + 1];
+    noeuds.extend(k.iter().filter(|v| debut < **v && **v < fin));
+    noeuds.extend(std::iter::repeat_n(fin, p + 1));
+    Some(Spline {
+        noeuds,
+        controles: c.iter().map(|q| q.0 * (1.0 / q.1)).collect(),
+        poids: if s.poids.is_empty() { Vec::new() } else { c.iter().map(|q| q.1).collect() },
+        ..s.clone()
+    })
+}
+
 impl Spline {
     /// Vrai si le tracé a pu être ajouté.
     pub fn trace(&self, t: &mut Trace) -> bool {
+        if let Some(s) = bride(self) {
+            return s.trace(t);
+        }
         let base = if !self.controles.is_empty() {
             Base::new(self.controles.clone(), self.degre + 1, self.noeuds.clone(), self.poids.clone())
         } else if self.passages.len() >= 2 {

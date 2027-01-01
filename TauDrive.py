@@ -5183,6 +5183,100 @@ def autotest() -> int:
               and _b_r[3] - _b_r[1] > 3 * (_b_r[2] - _b_r[0]),
               f'{_b_r[2] - _b_r[0]:.1f} × {_b_r[3] - _b_r[1]:.1f} mm')
 
+        # Blocs répétés et textes en miroir (EX-307)
+        _doc_m = _ez.new('R2010', setup=True)
+        _blo_m = _doc_m.blocks.new('motif')
+        _blo_m.add_line((0, 0), (4, 0))
+        _doc_m.modelspace().add_blockref('motif', (10, 0), dxfattribs={
+            'row_count': 2, 'column_count': 3, 'row_spacing': 20.0,
+            'column_spacing': 10.0, 'rotation': 90.0, 'xscale': 2.0})
+        _doc_m.saveas(_bac / 'grille.dxf')
+        _cal_m, _ = _dxi_r.read(_bac / 'grille.dxf', units_mm=1.0)
+        _pos_m = sorted((round(_p[0][0], 3), round(_p[0][1], 3),
+                         round(_p[1][1] - _p[0][1], 3))
+                        for _ps in _cal_m.values() for _p in _ps)
+        _bornes_m = []
+        for _at_m in ({}, {'text_generation_flag': 2},
+                      {'text_generation_flag': 4}, {'extrusion': (0, 0, -1)}):
+            _doc_m = _ez.new('R2010', setup=True)
+            _doc_m.modelspace().add_text('L', height=10.0,
+                                         dxfattribs={'insert': (5, 7), **_at_m})
+            _doc_m.saveas(_bac / 'miroir.dxf')
+            _cal_m, _ = _dxi_r.read(_bac / 'miroir.dxf', units_mm=1.0)
+            _bornes_m.append(_geo.bounds([_p for _ps in _cal_m.values()
+                                          for _p in _ps]))
+        _g_m, _d_m, _h_m, _z_m = _bornes_m
+        check('DXF : blocs en lignes et colonnes, textes en miroir (EX-307)',
+              _pos_m == [(-10.0, 0.0, 8.0), (-10.0, 10.0, 8.0),
+                         (-10.0, 20.0, 8.0), (10.0, 0.0, 8.0),
+                         (10.0, 10.0, 8.0), (10.0, 20.0, 8.0)]
+              and abs(_d_m[0] + _g_m[2] - 10) < 0.01
+              and abs(_h_m[1] + _g_m[3] - 14) < 0.01
+              and abs(_z_m[0] + _g_m[2]) < 0.01, f'{len(_pos_m)} copies')
+
+        # Bloc étiré : chaque point passe par la matrice (EX-308)
+        def _pts_e(_doc, _nom):
+            _doc.header['$INSUNITS'] = 4
+            _doc.saveas(_bac / _nom)
+            _c, _ = _dxi_r.read(_bac / _nom, tolerance_mm=0.002)
+            return [_p for _ps in _c.values() for _p in _ps]
+
+        def _motif_e(_lay):
+            _lay.add_lwpolyline([(0, 0), (10, 0), (10, 4)])
+            _lay.add_text('L', height=5.0, dxfattribs={'insert': (2, 3),
+                                                       'rotation': 25.0})
+            _lay.add_mtext('T', dxfattribs={'insert': (1, 9), 'rotation': 50.0,
+                                            'char_height': 4.0})
+        _doc_e = _ez.new('R2010', setup=True)
+        _motif_e(_doc_e.modelspace())
+        _plat_e = _pts_e(_doc_e, 'etire0.dxf')
+        _doc_e = _ez.new('R2010', setup=True)
+        _motif_e(_doc_e.blocks.new('dedans'))
+        _i1_e = _doc_e.blocks.new('dehors').add_blockref(
+            'dedans', (3, 4), dxfattribs={'rotation': 40.0, 'row_count': 2,
+                                          'row_spacing': 30.0})
+        _i2_e = _doc_e.modelspace().add_blockref(
+            'dehors', (5, 6), dxfattribs={'xscale': 1.4, 'yscale': -0.6,
+                                          'rotation': 35.0})
+        _lus_e = _pts_e(_doc_e, 'etire1.dxf')
+        _m_e = _i1_e.matrix44() @ _i2_e.matrix44()
+        _vrai_e = [[(_v.x, _v.y) for _v in _m_e.transform_vertices(
+            [(_x, _y, 0.0) for _x, _y in _p])] for _p in _plat_e]
+        _ec_e = (max(abs(_a - _b) for _p, _q in zip(_vrai_e, _lus_e)
+                     for _a, _b in zip(_geo.bounds([_p]),
+                                      _geo.bounds([_q])))
+                 if len(_lus_e) == 2 * len(_plat_e) else 99.0)
+        # la cote d'un bloc en miroir, portée deux fois de l'autre côté
+        _cotes_e = []
+        for _sx_e in (1.0, -1.0):
+            _doc_e = _ez.new('R2010', setup=True)
+            _blo_e = _doc_e.blocks.new('cote')
+            _blo_e.add_linear_dim(base=(0, 8), p1=(10, 0),
+                                  p2=(30, 0)).render()
+            _doc_e.modelspace().add_blockref(
+                'cote', (0, 0), dxfattribs={'xscale': _sx_e})
+            _cotes_e.append(_geo.bounds(_pts_e(_doc_e, 'cote.dxf')))
+        _c1_e, _c2_e = _cotes_e
+        check('DXF : bloc étiré, incliné, répété ou en miroir (EX-308)',
+              _ec_e < 0.02 and abs(_c1_e[0] + _c2_e[2]) < 0.05
+              and abs(_c1_e[2] + _c2_e[0]) < 0.05, f'écart {_ec_e:.4f} mm')
+
+        # Spline fermée : sans ses queues (EX-309)
+        _doc_e = _ez.new('R2010', setup=True)
+        _rond_e = [(_x, _y, 0) for _x, _y in
+                   ((10, 0), (5, 9), (-5, 9), (-10, 0), (-5, -9), (5, -9))]
+        _spl_e = _doc_e.modelspace().add_spline(degree=3)
+        _spl_e.control_points = _rond_e + _rond_e[:3]
+        _spl_e.knots = [float(_k) for _k in range(13)]
+        _spl_e.closed = True
+        _tour_e = _pts_e(_doc_e, 'spline.dxf')
+        check('DXF : une spline fermée se ferme, sans queue (EX-309)',
+              len(_tour_e) == 1
+              and max(abs(_a - _b) for _a, _b in
+                      zip(_tour_e[0][0], _tour_e[0][-1])) < 1e-6
+              and min(_x * _x + _y * _y for _x, _y in _tour_e[0]) > 64.0,
+              f'{len(_tour_e[0])} points')
+
         # Export DXF linéaire (EX-260). ezdxf ajoutait les sommets d'une
         # polyligne un à un, en recopiant tout son tableau à chaque fois :
         # 12 s pour une spirale de 40 000 points. Posés d'un bloc, ils
@@ -7081,6 +7175,27 @@ def autotest() -> int:
               and abs(_le - 101.6) < 0.05 and abs(_he - 50.8) < 0.05,
               f'{_le:.2f} × {_he:.2f} mm (288 × 144 pt)')
         _eps.unlink(missing_ok=True)
+
+        # EPS : une découpe, même en plusieurs morceaux, n'est pas gravée ;
+        # un chemin découpé puis peint l'est (EX-306)
+        _coupes_e = [len(_vec.read_postscript(
+            b'%!PS\n%%EndPageSetup\n' + _c).polylines) for _c in (
+                b'0 0 moveto 9 0 lineto 9 9 lineto closepath 2 2 moveto 3 3 '
+                b'lineto 2 3 lineto closepath clip newpath 1 1 moveto 5 1 '
+                b'lineto stroke',
+                b'0 0 mo 9 0 li cp 1 1 mo 2 2 li cp clp 1 1 mo 5 1 li @',
+                b'0 0 m 9 0 l 9 9 l h W S', b'0 0 m 9 0 l 9 9 l h W n')]
+        _annexe_e = pathlib.Path(tempfile.gettempdir()) / '_taudrive-essai.ai'
+        _annexe_e.write_bytes(b'\x00\x05\x16\x07\x00\x02Mac OS X')
+        try:
+            _vec.read(_annexe_e)
+            _dit_e = ''
+        except _vec.VectorError as _exc_e:
+            _dit_e = str(_exc_e)
+        _annexe_e.unlink(missing_ok=True)
+        check('EPS : découpes écartées ; annexe de macOS nommée (EX-306)',
+              _coupes_e == [1, 1, 1, 0] and 'macOS' in _dit_e,
+              f'tracés {_coupes_e}')
 
         check('import : les deux vocabulaires Illustrator sont lus',
               all(o in _vec._PS_PATH for o in ('m', 'mo', 'l', 'li', 'c', 'cv'))

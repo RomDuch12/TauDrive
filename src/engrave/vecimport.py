@@ -111,6 +111,12 @@ chemin est plus court et le PDF plus fidèle."""
 # Reconnaissance
 # --------------------------------------------------------------------------
 
+#: Ce que l'on dit du fichier annexe d'un Mac, qui porte le nom du dessin.
+ANNEXE_MACOS = ('ce fichier n\'est pas le dessin, mais un fichier annexe de '
+                'macOS qui porte presque le même nom. Demandez le fichier '
+                'd\'origine, sans « _ » ni « ._ » devant son nom.')
+
+
 def sniff(path: str | pathlib.Path) -> str:
     """Ce que le fichier est **réellement**, et non ce que dit son nom.
 
@@ -140,6 +146,9 @@ def sniff(path: str | pathlib.Path) -> str:
     if tete.startswith(b'CDR') or tete[:4] == b'\xd0\xcf\x11\xe0':
         # CDR ancien, ou conteneur OLE : dans les deux cas, hors de portée
         return 'cdr'
+    if tete.startswith(b'\x00\x05\x16\x07'):
+        # le compagnon `._nom` que macOS pose à côté de chaque fichier
+        return 'macos'
     suffixe = pathlib.Path(path).suffix.lower()
     if suffixe == '.svg':
         return 'svg'
@@ -228,6 +237,8 @@ class PathBuilder:
         self.images = 0
         #: Groupes de tracés suivis dans un PDF — voir `_groupe_pdf`.
         self.groupes = 0
+        #: Un EPS vient de faire du chemin une découpe.
+        self.decoupe = False
         #: Polices d'un PDF déjà ouvertes — voir `police_pdf`.
         self.polices: dict = {}
         #: Chaînes de texte rencontrées, vectorisées ou non.
@@ -572,6 +583,8 @@ def read_postscript(raw: bytes, tolerance_mm: float = TOLERANCE_MM,
             b.truncated = True
             break
 
+    if b.decoupe:
+        b.abandonne()
     b.endpath()
     return b
 
@@ -679,8 +692,13 @@ def _ps_operator(b: PathBuilder, op: str, pile: list[float]) -> None:
         b.images += 1
         pile.clear()
         return
+    if b.decoupe and op in ('n', 'N', 'np', 'newpath', 'grestore', 'Q',
+                            'restore'):
+        b.abandonne()
+        b.decoupe = False
     if op in _PS_END:
         b.endpath()
+        b.decoupe = False
     elif op in ('gsave', 'q', 'save'):
         b.save()
     elif op in ('grestore', 'Q', 'restore'):
@@ -699,12 +717,14 @@ def _ps_operator(b: PathBuilder, op: str, pile: list[float]) -> None:
     elif op in ('cp', 'closepath', 'h'):
         b.closepath()
         return
-    elif op in ('clp', 'eclp', 'clip', 'eoclip', 'W', 'W*'):
+    elif op in ('clp', 'eclp'):
         # Un chemin de découpe borne ce qui suit ; il n'est pas gravé.
         # Le suivre serait au mieux inutile, au pire un cadre parasite
         # autour de chaque dessin — Illustrator en pose systématiquement.
-        b.current = []
-        b.point = b.start = None
+        b.abandonne()
+    elif op in ('clip', 'eoclip', 'W', 'W*'):
+        # ceux-là gardent le chemin : peint ensuite, il est gravé
+        b.decoupe = True
     pile.clear()
 
 
@@ -1307,6 +1327,8 @@ def read(path: str | pathlib.Path, *, tolerance_mm: float = TOLERANCE_MM,
         elif genre == 'eps':
             b = read_postscript(pathlib.Path(path).read_bytes(), tolerance_mm,
                                 progress=progress, ask=ask)
+        elif genre == 'macos':
+            raise VectorError(ANNEXE_MACOS)
         else:
             raise VectorError(
                 f'format non reconnu : {pathlib.Path(path).suffix or "sans "

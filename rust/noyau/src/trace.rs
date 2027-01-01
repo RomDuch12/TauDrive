@@ -66,6 +66,8 @@ pub struct Traceur {
     chemin: Option<usize>,
     segments: usize,
     pub tronque: bool,
+    /// Un EPS vient de faire du chemin une découpe.
+    pub decoupe: bool,
     pub images: usize,
     pub textes: usize,
     pub substitutions: BTreeMap<String, usize>,
@@ -84,6 +86,7 @@ impl Traceur {
             pile: Vec::new(),
             segments: 0,
             tronque: false,
+            decoupe: false,
             images: 0,
             textes: 0,
             substitutions: BTreeMap::new(),
@@ -189,11 +192,6 @@ impl Traceur {
         if let Some(n) = self.chemin.take() {
             self.polylignes.truncate(n);
         }
-        self.decoupe();
-    }
-
-    /// Un chemin de découpe borne ce qui suit ; il n'est pas gravé.
-    pub fn decoupe(&mut self) {
         self.courant.clear();
         self.point = None;
         self.depart = None;

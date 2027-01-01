@@ -34,6 +34,8 @@ pub struct Texte {
     pub halign: i64,
     pub valign: i64,
     pub ext: V3,
+    /// 2 : à l'envers, 4 : tête en bas.
+    pub miroir: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -140,6 +142,7 @@ impl Entite {
                 oblique: f(51, 0.0),
                 rotation: f(50, 0.0),
                 halign: e.i(72).filter(|v| (0..6).contains(v)).unwrap_or(0),
+                miroir: e.i(71).unwrap_or(0),
                 valign: e.i(73).filter(|v| (0..4).contains(v)).unwrap_or(0),
                 ext,
             }),
@@ -623,7 +626,19 @@ const PROFONDEUR: usize = 8;
 /// Entités rendues au plus : un dessin piégé s'arrête là.
 const ENTITES_MAX: usize = 5_000_000;
 
-fn matrice(e: &Brute, base: V3) -> M44 {
+/// Copies d'un bloc répété, au plus : au-delà, un fichier abîmé.
+const COPIES_MAX: i64 = 100_000;
+
+/// Les décalages d'un bloc posé en lignes et colonnes, le MINSERT
+/// d'AutoCAD. Ils suivent la rotation du bloc, pas son échelle.
+fn copies(e: &Brute) -> impl Iterator<Item = V3> {
+    let (dx, dy) = (e.f(44).unwrap_or(0.0), e.f(45).unwrap_or(0.0));
+    let nombre = |c: i32, pas: f64| if pas != 0.0 { e.i(c).unwrap_or(1).max(1) } else { 1 };
+    let (colonnes, lignes) = (nombre(70, dx), nombre(71, dy));
+    (0..colonnes.saturating_mul(lignes).min(COPIES_MAX)).map(move |n| v3((n % colonnes) as f64 * dx, (n / colonnes) as f64 * dy, 0.0))
+}
+
+fn matrice(e: &Brute, base: V3, pas: V3) -> M44 {
     let o = Ocs::new(e.extrusion());
     let ech = |c: i32| e.f(c).filter(|v| *v != 0.0).unwrap_or(1.0);
     let mut m = M44 { ux: o.ux * ech(41), uy: o.uy * ech(42), uz: o.uz * ech(43), t: NUL };
@@ -631,22 +646,27 @@ fn matrice(e: &Brute, base: V3) -> M44 {
     if a != 0.0 {
         m = m.puis(&M44::rotation(o.uz, a));
     }
-    m.t = o.monde(e.p(10).unwrap_or_default()) - m.dir(base);
+    let (s, c) = a.sin_cos();
+    let pas = v3(pas.x * c - pas.y * s, pas.x * s + pas.y * c, 0.0);
+    m.t = o.monde(e.p(10).unwrap_or_default() + pas) - m.dir(base);
     m
 }
 
-pub struct Parcours<'d, 'a, F: FnMut(Entite)> {
+pub struct Parcours<'d, 'a, F: FnMut(Entite, Option<&M44>)> {
     pub d: &'d Dessin<'a>,
+    /// Reçoit l'entité et, sous une échelle inégale, la matrice à appliquer
+    /// à son tracé : un texte étiré s'incline, ce qu'il ne sait pas dire.
     pub rend: F,
     pub rendues: usize,
 }
 
-impl<'d, 'a, F: FnMut(Entite)> Parcours<'d, 'a, F> {
+impl<'d, 'a, F: FnMut(Entite, Option<&M44>)> Parcours<'d, 'a, F> {
     fn sort(&mut self, e: Entite, m: Option<&M44>) {
         self.rendues += 1;
         match m {
-            None => (self.rend)(e),
-            Some(m) => e.transforme(m).into_iter().for_each(&mut self.rend),
+            Some(m) if m.deforme() => (self.rend)(e, Some(m)),
+            Some(m) => e.transforme(m).into_iter().for_each(|e| (self.rend)(e, None)),
+            None => (self.rend)(e, None),
         }
     }
 
@@ -668,7 +688,9 @@ impl<'d, 'a, F: FnMut(Entite)> Parcours<'d, 'a, F> {
                 "INSERT" => {
                     let nom = unicode(e.s(2).unwrap_or(""));
                     if let Some(b) = self.d.bloc(&nom) {
-                        self.insere(b, &suite(&matrice(e, b.base)), profondeur + 1);
+                        for pas in copies(e) {
+                            self.insere(b, &suite(&matrice(e, b.base, pas)), profondeur + 1);
+                        }
                     }
                 }
                 "ACAD_TABLE" => {

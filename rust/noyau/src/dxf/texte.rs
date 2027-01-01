@@ -2,6 +2,7 @@
 
 use super::entites::{Texte, TexteMultiple};
 use super::fichier::Dessin;
+use super::maths::{v3, Ocs, M44, V3};
 use crate::geom::Polyligne;
 use crate::polices::Polices;
 use crate::rapport::Rapport;
@@ -125,11 +126,25 @@ struct Pose<'t> {
     simple: bool,
     largeur: f64,
     oblique: f64,
-    rotation: f64,
-    ou: (f64, f64),
+    /// Les deux axes du texte et son origine, dans le plan du dessin.
+    axes: (V3, V3),
+    ou: V3,
 }
 
-fn pose(p: &Pose, nom: &str, tolerance: f64, polices: &mut Polices, r: &mut Rapport) -> Resultat<Vec<Polyligne>> {
+/// `m` : la matrice du bloc étiré qui porte le texte, s'il y en a une.
+fn pose(
+    mut p: Pose,
+    nom: &str,
+    m: Option<&M44>,
+    mut tolerance: f64,
+    polices: &mut Polices,
+    r: &mut Rapport,
+) -> Resultat<Vec<Polyligne>> {
+    if let Some(m) = m {
+        p.axes = (m.dir(p.axes.0), m.dir(p.axes.1));
+        p.ou = m.pt(p.ou);
+        tolerance /= m.etirement();
+    }
     let (spec, exacte) = polices.resoudre(nom)?;
     if !exacte {
         Rapport::compte(&mut r.substitutions, nom);
@@ -153,7 +168,7 @@ fn pose(p: &Pose, nom: &str, tolerance: f64, polices: &mut Polices, r: &mut Rapp
         Rang::Milieu if p.simple => -p.hauteur / 2.0,
         Rang::Milieu => -(p.hauteur + bas) / 2.0,
     };
-    let (s, c) = p.rotation.to_radians().sin_cos();
+    let (ax, ay) = p.axes;
     let mut out = Vec::new();
     for (i, (l, largeur)) in p.lignes.iter().zip(&largeurs).enumerate() {
         if l.trim().is_empty() {
@@ -170,7 +185,7 @@ fn pose(p: &Pose, nom: &str, tolerance: f64, polices: &mut Polices, r: &mut Rapp
                 poly.into_iter()
                     .map(|(x, y)| {
                         let (x, y) = (x * p.largeur + y * cisaille + x0 + dx, y + y0 + dy);
-                        (x * c - y * s + p.ou.0, x * s + y * c + p.ou.1)
+                        (x * ax.x + y * ay.x + p.ou.x, x * ax.y + y * ay.y + p.ou.y)
                     })
                     .collect(),
             );
@@ -214,7 +229,14 @@ fn codes(texte: &str) -> String {
     out + reste
 }
 
-pub fn simple(d: &Dessin, x: &Texte, tol: f64, polices: &mut Polices, r: &mut Rapport) -> Resultat<Vec<Polyligne>> {
+pub fn simple(
+    d: &Dessin,
+    x: &Texte,
+    m: Option<&M44>,
+    tol: f64,
+    polices: &mut Polices,
+    r: &mut Rapport,
+) -> Resultat<Vec<Polyligne>> {
     let texte = codes(&x.texte);
     if texte.trim().is_empty() || !(x.hauteur > 0.0) {
         return Ok(Vec::new());
@@ -233,6 +255,15 @@ pub fn simple(d: &Dessin, x: &Texte, tol: f64, polices: &mut Polices, r: &mut Ra
     // hors gauche / ligne de base, c'est le second point qui compte
     let second = x.second.filter(|_| (x.halign != 0 || x.valign != 0) && x.halign != 3 && x.halign != 5);
     let ou = second.unwrap_or(x.insertion);
+    // un texte en miroir (2 à l'envers, 4 tête en bas), ou posé sur un plan
+    // retourné : celui d'un bloc en miroir
+    let o = Ocs::new(x.ext);
+    let ax = V3::angle(x.rotation.to_radians());
+    let ay = v3(-ax.y, ax.x, 0.0);
+    let axes = (
+        o.monde(if x.miroir & 2 != 0 { -ax } else { ax }),
+        o.monde(if x.miroir & 4 != 0 { -ay } else { ay }),
+    );
     let p = Pose {
         lignes: vec![&texte],
         hauteur: x.hauteur,
@@ -242,13 +273,20 @@ pub fn simple(d: &Dessin, x: &Texte, tol: f64, polices: &mut Polices, r: &mut Ra
         simple: true,
         largeur: if x.largeur > 0.0 { x.largeur } else { 1.0 },
         oblique: x.oblique,
-        rotation: x.rotation,
-        ou: (ou.x, ou.y),
+        axes,
+        ou: o.monde(ou),
     };
-    pose(&p, &police(d, &x.style), tol, polices, r)
+    pose(p, &police(d, &x.style), m, tol, polices, r)
 }
 
-pub fn multiple(d: &Dessin, x: &TexteMultiple, tol: f64, polices: &mut Polices, r: &mut Rapport) -> Resultat<Vec<Polyligne>> {
+pub fn multiple(
+    d: &Dessin,
+    x: &TexteMultiple,
+    m: Option<&M44>,
+    tol: f64,
+    polices: &mut Polices,
+    r: &mut Rapport,
+) -> Resultat<Vec<Polyligne>> {
     let texte = nu(&x.texte);
     if texte.trim().is_empty() || !(x.hauteur > 0.0) {
         return Ok(Vec::new());
@@ -263,6 +301,19 @@ pub fn multiple(d: &Dessin, x: &TexteMultiple, tol: f64, polices: &mut Polices, 
         7.. => Rang::Bas,
         _ => Rang::Milieu,
     };
+    // le point et la direction d'un MTEXT sont déjà ceux du dessin, l'angle
+    // seul est celui du plan
+    let o = Ocs::new(x.ext);
+    let direction = x.direction.filter(|v| v.x.hypot(v.y) > 1e-12);
+    let axes = if o.transforme {
+        let tourne = x.rotation.map(|a| o.monde(V3::angle(a.to_radians())));
+        let ax = x.direction.map(|d| d.unite(1.0)).or(tourne).unwrap_or(v3(1.0, 0.0, 0.0));
+        (ax, o.uz.cross(ax))
+    } else {
+        // la direction, quand elle est donnée, l'emporte sur l'angle
+        let a = direction.map_or(x.rotation.unwrap_or(0.0).to_radians(), |v| v.y.atan2(v.x));
+        (V3::angle(a), v3(-a.sin(), a.cos(), 0.0))
+    };
     let p = Pose {
         lignes: texte.split('\n').collect(),
         hauteur: x.hauteur,
@@ -272,14 +323,10 @@ pub fn multiple(d: &Dessin, x: &TexteMultiple, tol: f64, polices: &mut Polices, 
         simple: false,
         largeur: 1.0,
         oblique: 0.0,
-        // la direction, quand elle est donnée, l'emporte sur l'angle
-        rotation: x
-            .direction
-            .filter(|v| v.x.hypot(v.y) > 1e-12)
-            .map_or(x.rotation.unwrap_or(0.0), |v| v.y.atan2(v.x).to_degrees()),
-        ou: (x.insertion.x, x.insertion.y),
+        axes,
+        ou: x.insertion,
     };
-    pose(&p, &police(d, &x.style), tol, polices, r)
+    pose(p, &police(d, &x.style), m, tol, polices, r)
 }
 
 #[cfg(test)]

@@ -67,11 +67,18 @@ pub fn lire(brut: &[u8], tolerance: f64) -> Traceur {
             break;
         }
     }
+    if b.decoupe {
+        b.abandonne();
+    }
     b.fin();
     b
 }
 
 fn operateur(b: &mut Traceur, op: &[u8], pile: &mut Vec<f64>) {
+    if b.decoupe && matches!(op, b"n" | b"N" | b"np" | b"newpath" | b"grestore" | b"Q" | b"restore") {
+        b.abandonne();
+        b.decoupe = false;
+    }
     let d = |n: usize| derniers(pile, n);
     match op {
         b"m" | b"mo" | b"moveto" => {
@@ -101,7 +108,11 @@ fn operateur(b: &mut Traceur, op: &[u8], pile: &mut Vec<f64>) {
         }
         b"image" | b"colorimage" | b"imagemask" => b.images += 1,
         b"f" | b"F" | b"ef" | b"eof" | b"s" | b"S" | b"b" | b"B" | b"n" | b"N" | b"@" | b"fill" | b"stroke"
-        | b"eofill" | b"closepath_stroke" | b"sf" | b"ef*" | b"np" | b"newpath" => b.fin(),
+        | b"eofill" | b"closepath_stroke" | b"sf" | b"ef*" => {
+            b.decoupe = false;
+            b.fin();
+        }
+        b"np" | b"newpath" => b.fin(),
         b"gsave" | b"q" | b"save" => b.garde(),
         b"grestore" | b"Q" | b"restore" => b.rend(),
         b"ct" | b"concat" | b"cm" | b"setmatrix" => {
@@ -124,7 +135,10 @@ fn operateur(b: &mut Traceur, op: &[u8], pile: &mut Vec<f64>) {
             b.ferme();
             return;
         }
-        b"clp" | b"eclp" | b"clip" | b"eoclip" | b"W" | b"W*" => b.decoupe(),
+        // un chemin de découpe borne ce qui suit, il n'est pas gravé
+        b"clp" | b"eclp" => b.abandonne(),
+        // ceux-là gardent le chemin : peint ensuite, il est gravé
+        b"clip" | b"eoclip" | b"W" | b"W*" => b.decoupe = true,
         _ => {}
     }
     pile.clear();

@@ -50,6 +50,10 @@ fn genre(brut: &[u8], p: &Path) -> &'static str {
     if riff || tete.starts_with(b"CDR") || tete.starts_with(b"\xd0\xcf\x11\xe0") {
         return "cdr";
     }
+    if tete.starts_with(b"\x00\x05\x16\x07") {
+        // le compagnon `._nom` que macOS pose à côté de chaque fichier
+        return "macos";
+    }
     match suffixe(p).as_str() {
         ".svg" => "svg",
         ".pdf" | ".ai" => "pdf",
@@ -157,6 +161,12 @@ pub fn lire(source: &Path, tolerance: f64, polices: &mut Polices) -> Resultat<(C
     }
     let mut r = Rapport { unites_mm: 1.0, ..Default::default() };
     let (polys, images) = match g {
+        "macos" => {
+            return Err(Erreur::new(
+                "ce fichier n'est pas le dessin, mais un fichier annexe de macOS qui porte presque le même nom. \
+                 Demandez le fichier d'origine, sans « _ » ni « ._ » devant son nom.",
+            ));
+        }
         "svg" => {
             let (p, s) = svg::lire(&brut, tolerance, polices)?;
             r.unites_mm = s.echelle_mm;

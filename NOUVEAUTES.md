@@ -256,3 +256,20 @@ TauDrive lui-même ne change pas dans cette version.
   pour les DXF et les SVG (EX-305).
 - Le texte invisible d'un document numérisé, posé pour la recherche, n'est
   plus gravé par-dessus l'image (EX-305).
+
+### v1.280.0 — DXF : blocs répétés, étirés et en miroir à leur place
+
+- **Un bloc DXF répété se grave en entier.** Un bloc posé en lignes et en
+  colonnes n'apportait que sa première copie, sans avertissement (EX-307).
+- **Dans un bloc étiré, textes, cotes et blocs tournés sont à leur place.**
+  Ils pouvaient être décalés de quelques millimètres, parfois de plusieurs
+  centimètres (EX-308).
+- Un texte DXF en miroir, ou pris dans un bloc en miroir, se grave en miroir,
+  du bon côté (EX-307). La cote d'un bloc en miroir aussi (EX-308).
+- Une spline fermée n'a plus deux bouts de courbe en trop (EX-309).
+- **EPS** : les découpes composées ne se gravent plus, et un tracé à la fois
+  découpe et dessin n'est plus perdu (EX-306).
+- Un fichier « ._ » laissé par macOS à côté du vrai dessin est reconnu et
+  nommé comme tel (EX-306).
+  **À vérifier** : un dessin déjà importé garde ses tracés ; réimportez un DXF
+  ou un EPS s'il contenait l'un de ces cas.
