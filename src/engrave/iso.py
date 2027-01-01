@@ -696,6 +696,29 @@ def _iso_de(p: Pass, rang, rendus: dict | None) -> str:
     return texte
 
 
+def _sans_job(job: pathlib.Path) -> pathlib.Path:
+    """Retire le CLJOB d'un export qu'on recommence, **avant** ses `.ISO`.
+
+    Il ne revient qu'une fois tous les `.ISO` écrits. Un export coupé en
+    route laissait sinon l'ancien programme devant des fichiers à moitié
+    neufs, ou tronqués : la machine l'aurait gravé.
+    """
+    job.unlink(missing_ok=True)
+    return job
+
+
+def _ecrire_job(job: pathlib.Path, texte: str) -> None:
+    """Écrit le CLJOB en entier, ou pas du tout."""
+    try:
+        job.write_text(texte, encoding='utf-8')
+    except OSError:
+        try:
+            job.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def export_piece(document: Document, out_dir: pathlib.Path, stem: str, *,
                  machine_iso_dir: str | None, optimize: bool,
                  group_by_recipe: bool, time_budget_s: float,
@@ -714,6 +737,7 @@ def export_piece(document: Document, out_dir: pathlib.Path, stem: str, *,
     written: list[pathlib.Path] = []
     machine_paths: list[str] = []
     base = machine_path(out_dir, machine_iso_dir)
+    job = _sans_job(out_dir / f'{stem}.CLJOB')
 
     for i, p in enumerate(passes, 1):
         name = f'{stem}_Z{i:04d}.ISO'
@@ -725,9 +749,7 @@ def export_piece(document: Document, out_dir: pathlib.Path, stem: str, *,
         written.append(path)
         machine_paths.append(f'{base}\\{name}')
 
-    job = out_dir / f'{stem}.CLJOB'
-    job.write_text(render_cljob(document, machine_paths, passes),
-                   encoding='utf-8')
+    _ecrire_job(job, render_cljob(document, machine_paths, passes))
     written.append(job)
     return written
 
@@ -741,15 +763,14 @@ def _ecrire_passes(document: Document, passes: list, out_dir: pathlib.Path,
     d'une série — voir `_iso_de`."""
     written: list[pathlib.Path] = []
     machine_paths: list[str] = []
+    job = _sans_job(out_dir / f'{stem}.CLJOB')
     for i, p in enumerate(passes, 1):
         name = f'{stem}_Z{i:04d}.ISO'
         path = out_dir / name
         path.write_text(_iso_de(p, (rang, i), rendus), encoding='ascii')
         written.append(path)
         machine_paths.append(f'{base}\\{name}')
-    job = out_dir / f'{stem}.CLJOB'
-    job.write_text(render_cljob(document, machine_paths, passes),
-                   encoding='utf-8')
+    _ecrire_job(job, render_cljob(document, machine_paths, passes))
     written.append(job)
     return written
 

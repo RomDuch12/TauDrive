@@ -8844,6 +8844,51 @@ def autotest() -> int:
         check('job déplacé : réparé à l\'identique d\'un export sur place '
               '(EX-340)', len(_jobs_rj) == 2 and not _mal_rj, f'{_mal_rj}')
 
+        # réexporté par-dessus : coupé en route, aucun job à graver ; plus
+        # court, les anciens jobs sont dits
+        from PySide6.QtWidgets import QMessageBox as _QMB_an
+        from engrave import iso as _iso_an
+        _dit_an, _mal_an = [], []
+        _garde_an = (_iso_an._iso_de, _QMB_an.warning)
+        with tempfile.TemporaryDirectory() as _tmp_an:
+            _d_an = pathlib.Path(_tmp_an) / 'lot'
+            _doc_an = Document(name='Lot')
+            for _k_an in (1, 3):
+                _doc_an.add(Rect(x=9 * _k_an, width=5, height=5,
+                                 recipe=PRESET_RECIPES[_k_an]))
+
+            def _coupe_an(p, rang, rendus):
+                if rang == 2:
+                    raise OSError(28, 'No space left on device')
+                return _garde_an[0](p, rang, rendus)
+            try:
+                _iso_an.export(_doc_an, _d_an)
+                _iso_an._iso_de = _coupe_an
+                try:
+                    _iso_an.export(_doc_an, _d_an)
+                    _mal_an.append('panne tue')
+                except OSError:
+                    pass
+                if list(_d_an.glob('*.CLJOB')):
+                    _mal_an.append('ancien job gardé')
+                _iso_an._iso_de = _garde_an[0]
+                _doc_an.copies = 4
+                _iso_an.export(_doc_an, _d_an)
+                _avant_an = window._jobs_dates(_d_an)
+                _doc_an.copies = 2
+                _iso_an.export(_doc_an, _d_an)
+                _QMB_an.warning = staticmethod(
+                    lambda *a, **k: _dit_an.append(a[2]))
+                window._dire_anciens(_d_an, _avant_an)
+                window._dire_anciens(_d_an, {})
+            finally:
+                _iso_an._iso_de, _QMB_an.warning = _garde_an
+        if (len(_dit_an) != 1 or not _dit_an[0].startswith('2 job')
+                or '_p0003' not in _dit_an[0] or '_p0002' in _dit_an[0]):
+            _mal_an.append(_dit_an)
+        check('export par-dessus un autre : ni programme périmé, ni ancien job '
+              'passé sous silence (EX-345)', not _mal_an, f'{_mal_an}')
+
         # un enregistrement coupé en route ne tronque pas l'ancien dessin
         from engrave import biblio as _bib_en
         _vrai_en, _mal_en = os.fsync, []

@@ -602,3 +602,13 @@ TauDrive lui-même ne change pas dans cette version.
   intact tant que le nouveau n'est pas écrit en entier. Même protection pour les
   montages (EX-344).
   **À vérifier** : rien à refaire.
+
+### v1.314.0 — réexporter sans laisser de programme périmé
+
+- Avec le nommage qui écrase le dossier, un export coupé en route laissait
+  l'ancien programme devant des fichiers à moitié neufs. Il est retiré d'abord,
+  et ne revient qu'une fois tout écrit (EX-345).
+- Une série plus courte que la précédente, ou arrêtée, laisse d'anciens jobs dans
+  le dossier : TauDrive les nomme, sans les effacer (EX-345).
+  **À vérifier** : dans un dossier déjà réexporté par-dessus, les jobs d'une
+  série antérieure plus longue.

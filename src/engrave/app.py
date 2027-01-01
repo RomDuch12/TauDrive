@@ -7340,6 +7340,7 @@ class MainWindow(QMainWindow):
                 return
 
         erreur = None
+        avant = self._jobs_dates(folder)
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             folder.mkdir(parents=True, exist_ok=True)
@@ -7351,6 +7352,7 @@ class MainWindow(QMainWindow):
                                    progress=progres)
         except iso.Interrompu as exc:
             self._serie_arretee(exc, folder)
+            self._dire_anciens(folder, avant)
             return
         except Exception as exc:
             erreur = exc
@@ -7359,6 +7361,7 @@ class MainWindow(QMainWindow):
         if erreur is not None:
             self._flash_status(f'Export échoué : {erreur}', False)
             QMessageBox.critical(self, 'Export', f'Échec : {erreur}')
+            self._dire_anciens(folder, avant)
             return
         session.remember_export(base)
         self._refresh_export_dirs()
@@ -7379,6 +7382,7 @@ class MainWindow(QMainWindow):
                                 journal.render(etat, ecarts, rang=rang,
                                                dossier=job_name,
                                                fichiers=len(files)))
+        self._dire_anciens(folder, avant)
         seen = iso.machine_path(folder, machine_dir)
         # Pas de fenêtre à refermer : un export réussi n'a rien à
         # annoncer qui vaille un clic. Le compte rendu va dans la barre
@@ -7392,6 +7396,36 @@ class MainWindow(QMainWindow):
             'Ouvrez le CLJOB depuis ClTerm.\n'
             'Ce chemin se corrige dans '
             'Paramètres ▸ Chemin vu par la machine.')
+
+    @staticmethod
+    def _jobs_dates(folder) -> dict:
+        """Les CLJOB d'un dossier d'export, et leur date d'écriture."""
+        from . import reparation
+        dates = {}
+        for c in reparation.chercher(folder):
+            try:
+                dates[c] = c.stat().st_mtime_ns
+            except OSError:
+                pass
+        return dates
+
+    def _dire_anciens(self, folder, avant: dict) -> None:
+        """Des jobs d'un export précédent restent dans le dossier réécrit.
+
+        Une série de cinq pièces sur une de dix : les cinq dernières, à
+        l'ancien dessin, attendaient la machine à côté des nouvelles.
+        """
+        apres = self._jobs_dates(folder) if avant else {}
+        restes = [c for c, date in avant.items() if apres.get(c) == date]
+        if restes:
+            noms = '\n'.join(str(c.relative_to(folder)) for c in restes[:6])
+            QMessageBox.warning(
+                self, 'Export',
+                f'{len(restes)} job(s) d\'un export précédent restent dans '
+                f'ce dossier :\n{folder}\n\n{noms}'
+                + ('\n…' if len(restes) > 6 else '')
+                + '\n\nIls portent l\'ancien dessin : retirez-les avant de '
+                  'graver la série.')
 
     def _serie_arretee(self, exc, folder) -> None:
         """Une série arrêtée en route : ce qui est écrit, et où."""
@@ -7582,6 +7616,7 @@ class MainWindow(QMainWindow):
         if destination is None:
             return
         base, folder, machine_dir, job_name = destination
+        avant = self._jobs_dates(folder)
         try:
             folder.mkdir(parents=True, exist_ok=True)
             with longtask.barre(self, 'Export de la série…') as progres:
@@ -7592,14 +7627,17 @@ class MainWindow(QMainWindow):
                     group_by_recipe=self.group_recipes, progress=progres)
         except iso.Interrompu as exc:
             self._serie_arretee(exc, folder)
+            self._dire_anciens(folder, avant)
             return
         except Exception as exc:
             self._flash_status(f'Export échoué : {exc}', False)
             QMessageBox.critical(self, 'Exporter en morceaux',
                                  f'Échec : {exc}')
+            self._dire_anciens(folder, avant)
             return
         session.remember_export(base)
         self._refresh_export_dirs()
+        self._dire_anciens(folder, avant)
         etat = journal.snapshot(self.document, optimize=self.optimize,
                                 group_by_recipe=self.group_recipes)
         tab = self.canvas
