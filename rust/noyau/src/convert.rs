@@ -172,6 +172,12 @@ pub fn lire(source: &Path, tolerance: f64, polices: &mut Polices) -> Resultat<(C
             r.unites_mm = s.echelle_mm;
             r.textes_ignores = s.textes;
             r.substitutions = s.substitutions;
+            if s.invisibles > 0 {
+                r.notes.push(format!(
+                    "{} élément(s) sans trait ni remplissage, invisible(s) dans le dessin : non importé(s)",
+                    s.invisibles
+                ));
+            }
             r.notes.extend(s.avertissement);
             if s.usages > 0 {
                 r.non_geres.insert("références « use »".into(), s.usages);

@@ -291,3 +291,20 @@ TauDrive lui-même ne change pas dans cette version.
   **À vérifier** : un dessin déjà importé garde ses tracés. À la réimportation
   d'un DXF qui contient de longs textes, regardez où les lignes se coupent,
   surtout si sa police est absente du poste.
+
+### v1.282.0 — les SVG comme un navigateur les affiche
+
+- **Les feuilles de style d'un SVG sont lues** (classes d'Illustrator et des
+  sites) : tailles, polices, éléments cachés. Un élément caché de cette façon
+  était gravé (EX-311).
+- **Ce qui ne se voit pas ne se grave plus** : le cadre invisible des icônes
+  du web, le plan de travail d'Illustrator. Le compte rendu d'import dit
+  combien d'éléments sont laissés de côté (EX-311).
+- **Textes SVG** : gras et italique, interlettrage, lettres placées une à
+  une, alignement vertical, blancs de début de ligne (EX-311).
+- Le premier dessin avec du texte s'ouvre plus vite : la liste des polices
+  se lit en 1,3 s au lieu de 3,7 s. TauConvert gagne autant à chaque fichier
+  qui contient du texte.
+  **À vérifier** : un dessin déjà importé garde ses tracés. Si vous comptiez
+  sur un tracé SVG sans couleur pour graver, donnez-lui un trait avant de le
+  réimporter.

@@ -5494,6 +5494,34 @@ def autotest() -> int:
               and abs((min(_xa) + max(_xa)) / 2 - 50.0) < 0.05,
               'deux lignes a y -20 et -35 · bloc centre sur 50')
 
+        # Feuille de style, graisse, places par lettre, invisibles (EX-311)
+        def _large_svg(_corps):
+            _q, _r = _lire_svg(_corps)
+            _x = [x for c in _q for x, _ in c]
+            return min(_x), max(_x), len(_q), _r['invisibles']
+        _txt_c = '<text x="10" y="40" {}>HHH</text>'
+        _maigre = _large_svg(_txt_c.format('font-family="Arial" font-size="10"'))
+        _fin_i = _large_svg(_txt_c.replace('HHH', 'iii').format(
+            'font-family="Arial" font-size="10"'))
+        _gras = _large_svg(
+            '<style>.t{font:bold 10px Arial} .nul{display:none}</style>'
+            + _txt_c.replace('HHH', 'iii').format('class="t"')
+            + '<rect class="nul" width="90" height="50"/>')
+        _lettres = _large_svg('<text x="10 30 50" y="40" font-family="Arial" '
+                              'font-size="10">HHH</text>')
+        _blancs = _large_svg(_txt_c.format(
+            'font-family="Arial" font-size="10"').replace('HHH', '\n  HHH\n'))
+        _icone = '<path d="M0 0h24v24H0z" fill="none"/>'
+        _ico = _large_svg(_icone + '<path d="M5 5h9v9z"/>')
+        _seule = _large_svg(_icone)
+        check('SVG : feuille de style, graisse, lettres placées, invisibles '
+              '(EX-311)',
+              _gras[1] > _fin_i[1] + 1.0 and _gras[2] == 6
+              and abs(_lettres[0] - _maigre[0]) < 1e-6
+              and 55 < _lettres[1] < 60 and _blancs == _maigre
+              and _ico[1:] == (14.0, 1, 1) and _seule[2:] == (1, 0),
+              f'gras {_gras[1]:.2f}, maigre {_fin_i[1]:.2f}')
+
         # la flèche d'une corde doit tenir dans la tolérance, quel que soit le
         # rayon : un compte fixe de segments rate toujours d'un côté
         _rond = [q for q, b in zip(_polys_svg, _bs)

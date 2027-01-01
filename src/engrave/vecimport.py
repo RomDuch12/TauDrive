@@ -1377,6 +1377,10 @@ def read(path: str | pathlib.Path, *, tolerance_mm: float = TOLERANCE_MM,
         for nom, nombre in note.get('police_substituee', {}).items():
             report.font_substitutions[nom] = (
                 report.font_substitutions.get(nom, 0) + nombre)
+        if note.get('invisibles'):
+            report.notes.append(
+                f"{note['invisibles']} élément(s) sans trait ni remplissage, "
+                'invisible(s) dans le dessin : non importé(s)')
         if note.get('avertissement'):
             report.notes.append(note['avertissement'])
     if not polys:

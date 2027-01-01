@@ -152,10 +152,12 @@ fn faces(chemin: &Path) -> Vec<(String, String)> {
 fn recense() -> Vec<(String, String)> {
     let mut fichiers: Vec<PathBuf> = Vec::new();
     let mut vus = HashSet::new();
-    let mut retenir = |p: PathBuf| {
+    // `existe` en dernier : c'est un accès au disque, et le registre redit
+    // presque tout ce que les dossiers ont déjà donné
+    let mut retenir = |p: PathBuf, existe: bool| {
         if SUFFIXES.contains(&suffixe(&p).as_str())
-            && p.is_file()
             && vus.insert(p.to_string_lossy().replace('/', "\\").to_lowercase())
+            && (existe || p.is_file())
         {
             fichiers.push(p);
         }
@@ -166,21 +168,28 @@ fn recense() -> Vec<(String, String)> {
     }
     for d in dossiers {
         for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
-            retenir(e.path());
+            retenir(e.path(), e.file_type().is_ok_and(|t| t.is_file()));
         }
     }
     for ruche in [Ruche::Machine, Ruche::Utilisateur] {
         for v in registre::valeurs(ruche, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") {
             let p = PathBuf::from(&v);
-            retenir(if p.is_absolute() { p } else { Path::new(r"C:\Windows\Fonts").join(p) });
+            retenir(if p.is_absolute() { p } else { Path::new(r"C:\Windows\Fonts").join(p) }, false);
         }
     }
     for v in registre::lire(Ruche::Utilisateur, REGLAGES, "fichiers") {
-        retenir(PathBuf::from(v));
+        retenir(PathBuf::from(v), false);
     }
     let mut noms = HashSet::new();
-    let mut liste: Vec<(String, String)> =
-        fichiers.iter().flat_map(|f| faces(f)).filter(|(nom, _)| noms.insert(nom.clone())).collect();
+    // des centaines de fichiers à ouvrir : répartis, mais rendus dans l'ordre
+    let fils = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let lot = fichiers.len().div_ceil(fils).max(1);
+    let lus: Vec<(String, String)> = std::thread::scope(|s| {
+        let lots: Vec<_> =
+            fichiers.chunks(lot).map(|l| s.spawn(move || l.iter().flat_map(|f| faces(f)).collect::<Vec<_>>())).collect();
+        lots.into_iter().flat_map(|l| l.join().unwrap_or_default()).collect()
+    });
+    let mut liste: Vec<(String, String)> = lus.into_iter().filter(|(nom, _)| noms.insert(nom.clone())).collect();
     liste.sort_by_cached_key(|(nom, _)| nom.to_lowercase());
     liste
 }

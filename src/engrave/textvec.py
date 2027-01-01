@@ -280,20 +280,24 @@ def available_fonts(fresh: bool = False) -> tuple[tuple[str, str], ...]:
 
     fichiers: dict[str, pathlib.Path] = {}
 
-    def retenir(chemin: pathlib.Path) -> None:
-        if chemin.suffix.lower() not in FONT_SUFFIXES:
+    def retenir(chemin: pathlib.Path, existe: bool = False) -> None:
+        cle = str(chemin).lower()
+        if chemin.suffix.lower() not in FONT_SUFFIXES or cle in fichiers:
             return
         try:
-            if not chemin.is_file():
+            # un accès au disque : le registre redit presque tout ce que
+            # les dossiers ont déjà donné
+            if not existe and not chemin.is_file():
                 return
         except OSError:
             return
-        fichiers.setdefault(str(chemin).lower(), chemin)
+        fichiers[cle] = chemin
 
     for dossier in font_dirs():
         try:
-            for chemin in dossier.iterdir():
-                retenir(chemin)
+            with os.scandir(dossier) as entrees:
+                for entree in entrees:
+                    retenir(pathlib.Path(entree.path), entree.is_file())
         except OSError as exc:
             avale(f'polices : {dossier} non parcouru', exc)
     for chemin in _registry_fonts():
@@ -302,8 +306,15 @@ def available_fonts(fresh: bool = False) -> tuple[tuple[str, str], ...]:
         retenir(chemin)
 
     seen: dict[str, str] = {}
-    for chemin in fichiers.values():
-        for nom, designation in faces(chemin):
+    # Des centaines de fichiers à ouvrir : l'antivirus les relit un à un, et
+    # le premier texte d'un dessin attendait plusieurs secondes. C'est de
+    # l'attente, pas du calcul : plusieurs fils la partagent, dans l'ordre.
+    from concurrent.futures import ThreadPoolExecutor
+    from fontTools.ttLib import TTCollection            # noqa: F401 - une fois
+    with ThreadPoolExecutor(16) as fils:
+        lues = list(fils.map(faces, fichiers.values()))
+    for polices in lues:
+        for nom, designation in polices:
             # à nom égal, on garde le premier rencontré
             seen.setdefault(nom, designation)
     _FONTS = tuple(sorted(seen.items(), key=lambda kv: kv[0].lower()))

@@ -7,7 +7,7 @@ use crate::polices::{eleve, Polices};
 use crate::trace::{applique, compose, Matrice, IDENTITE};
 use crate::{Erreur, Resultat};
 use roxmltree::Node;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
 
 const PX_MM: f64 = 25.4 / 96.0;
@@ -18,6 +18,8 @@ pub struct RapportSvg {
     pub textes: usize,
     pub images: usize,
     pub usages: usize,
+    /// Éléments sans trait ni remplissage, laissés de côté.
+    pub invisibles: usize,
     pub substitutions: BTreeMap<String, usize>,
     pub avertissement: Option<String>,
 }
@@ -357,27 +359,102 @@ struct Props {
     p: HashMap<&'static str, String>,
 }
 
-const HERITEES: [&str; 4] = ["font-family", "text-anchor", "visibility", "letter-spacing"];
-const PRESENTATION: [&str; 6] = ["font-size", "font-family", "text-anchor", "visibility", "letter-spacing", "display"];
+const HERITEES: [&str; 13] = [
+    "font-family",
+    "text-anchor",
+    "visibility",
+    "letter-spacing",
+    "font-weight",
+    "font-style",
+    "fill",
+    "stroke",
+    "fill-opacity",
+    "stroke-opacity",
+    "white-space",
+    "dominant-baseline",
+    "efface",
+];
+/// Celles qu'un enfant ne reçoit pas.
+const PROPRES: [&str; 4] = ["font-size", "display", "opacity", "font"];
+
+fn propriete(nom: &str) -> Option<&'static str> {
+    HERITEES.iter().chain(&PROPRES).find(|c| **c == nom && nom != "efface").copied()
+}
+
+fn nul(opacite: Option<&String>) -> bool {
+    opacite.and_then(|v| nombres(v).first().copied()).is_some_and(|n| n <= 0.0)
+}
+
+/// `italic bold 12px/1.2 Arial` : style, graisse, taille, famille.
+fn raccourci(v: &str) -> Option<[String; 4]> {
+    let bas = v.to_ascii_lowercase();
+    let taille = |m: &str| {
+        let n = m.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%');
+        !n.is_empty()
+            && n.chars().all(|c| c.is_ascii_digit() || c == '.')
+            && ["px", "pt", "pc", "mm", "cm", "in", "em", "rem", "%"].contains(&&m[n.len()..])
+    };
+    let mut debut = 0;
+    for mot in bas.split_ascii_whitespace() {
+        let ou = debut + bas[debut..].find(mot)?;
+        debut = ou + mot.len();
+        let seul = mot.split('/').next().unwrap_or("");
+        if !taille(seul) {
+            continue;
+        }
+        let mut reste = v[ou + seul.len()..].trim_start();
+        if let Some(r) = reste.strip_prefix('/') {
+            reste = r.trim_start().split_once(char::is_whitespace)?.1;
+        }
+        let avant: Vec<&str> = bas[..ou].split_ascii_whitespace().collect();
+        let choix = |f: &dyn Fn(&str) -> bool| avant.iter().find(|m| f(m)).map_or("normal", |m| m).to_string();
+        return Some([
+            choix(&|m| matches!(m, "italic" | "oblique")),
+            choix(&|m| matches!(m, "bold" | "bolder") || m.bytes().all(|c| c.is_ascii_digit())),
+            seul.to_string(),
+            reste.trim().to_string(),
+        ]);
+    }
+    None
+}
 
 impl Props {
-    fn de(e: Node, parent: Option<&Props>) -> Props {
+    fn de(e: Node, parent: Option<&Props>, styles: &Styles) -> Props {
         let base = parent.map_or(16.0, |p| p.taille);
         let mut p: HashMap<&'static str, String> = parent
             .map(|q| q.p.iter().filter(|(k, _)| HERITEES.contains(k)).map(|(k, v)| (*k, v.clone())).collect())
             .unwrap_or_default();
-        for cle in PRESENTATION {
-            if let Some(v) = e.attribute(cle) {
-                p.insert(cle, v.trim().to_string());
+        let mut pose = |cle: &'static str, v: &str| {
+            let v = v.replace("!important", "").trim().to_string();
+            if v.eq_ignore_ascii_case("inherit") && cle != "font-size" {
+                return;
+            }
+            if cle != "font" {
+                p.insert(cle, v);
+            } else if let Some([style, graisse, taille, famille]) = raccourci(&v) {
+                p.insert("font-style", style);
+                p.insert("font-weight", graisse);
+                p.insert("font-size", taille);
+                p.insert("font-family", famille);
+            }
+        };
+        if let Some(v) = e.attribute(("http://www.w3.org/XML/1998/namespace", "space")).filter(|v| !v.is_empty()) {
+            pose("white-space", if v == "preserve" { "pre" } else { "normal" });
+        }
+        for a in e.attributes().filter(|a| a.namespace().is_none() && a.name() != "font") {
+            if let Some(cle) = propriete(a.name()) {
+                pose(cle, a.value());
             }
         }
-        for decl in e.attribute("style").unwrap_or("").split(';') {
+        for decl in styles.de(e).split(';') {
             if let Some((cle, v)) = decl.split_once(':') {
-                let cle = cle.trim().to_lowercase();
-                if let Some(c) = PRESENTATION.iter().find(|c| **c == cle) {
-                    p.insert(c, v.trim().to_string());
+                if let Some(cle) = propriete(&cle.trim().to_lowercase()) {
+                    pose(cle, v);
                 }
             }
+        }
+        if nul(p.get("opacity")) {
+            p.insert("efface", "1".into()); // et tout ce qu'il contient
         }
         // une taille relative se résout ici, et descend résolue
         let taille = taille_police(p.remove("font-size").as_deref().unwrap_or(""), base);
@@ -396,8 +473,20 @@ impl Props {
         self.sans_affichage() || matches!(self.get("visibility").trim().to_lowercase().as_str(), "hidden" | "collapse")
     }
 
-    fn ancre(&self) -> String {
-        self.p.get("text-anchor").cloned().unwrap_or_else(|| "start".into())
+    /// Vrai si rien ne se voit : ni remplissage, ni trait, ou opacité nulle.
+    fn invisible(&self, tag: &str) -> bool {
+        let rien = |nom: &str, opacite: &str, defaut: bool| match self.p.get(nom) {
+            Some(v) if matches!(v.to_lowercase().as_str(), "none" | "transparent") => true,
+            Some(_) => nul(self.p.get(opacite)),
+            None => defaut,
+        };
+        let ligne = tag == "line";
+        self.p.contains_key("efface")
+            || ((ligne || rien("fill", "fill-opacity", false)) && rien("stroke", "stroke-opacity", !ligne))
+    }
+
+    fn garde_blancs(&self) -> bool {
+        self.get("white-space").starts_with("pre")
     }
 }
 
@@ -447,6 +536,259 @@ fn queue(e: Node) -> String {
         .filter_map(|c| if c.is_text() { c.text() } else { None })
         .collect()
 }
+
+/// Un sélecteur simple : type, classes, identifiants.
+struct Simple {
+    tag: String,
+    classes: Vec<String>,
+    ids: Vec<String>,
+}
+
+enum Maillon {
+    Simple(Simple),
+    Enfant,
+}
+
+struct Regle {
+    poids: (usize, usize, usize, usize),
+    suite: Vec<Maillon>,
+    corps: String,
+}
+
+/// Les feuilles de style, posées sur chaque élément. Portage de `_Styles`.
+#[derive(Default)]
+struct Styles {
+    par_element: HashMap<roxmltree::NodeId, String>,
+    /// Une règle de couleur n'a pas pu être lue : on ne sait plus ce qui se
+    /// voit.
+    incomplet: bool,
+}
+
+fn simple(mot: &str) -> Option<Simple> {
+    let fin = mot.find(['.', '#']).unwrap_or(mot.len());
+    let nom = |s: &str| s.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-');
+    let tag = &mot[..fin];
+    if !(tag == "*" || nom(tag)) {
+        return None;
+    }
+    let mut s = Simple { tag: if tag.is_empty() { "*" } else { tag }.into(), classes: Vec::new(), ids: Vec::new() };
+    let mut reste = &mot[fin..];
+    while let Some(c) = reste.chars().next() {
+        let f = reste[1..].find(['.', '#']).map_or(reste.len(), |n| n + 1);
+        let n = &reste[1..f];
+        if n.is_empty() || !nom(n) {
+            return None;
+        }
+        if c == '.' { &mut s.classes } else { &mut s.ids }.push(n.into());
+        reste = &reste[f..];
+    }
+    Some(s)
+}
+
+fn vise(e: Node, suite: &[Maillon]) -> bool {
+    let Some((Maillon::Simple(s), reste)) = suite.split_last() else { return false };
+    let classes: Vec<&str> = e.attribute("class").unwrap_or("").split_whitespace().collect();
+    if !(s.tag == "*" || s.tag == e.tag_name().name())
+        || !s.ids.iter().all(|i| e.attribute("id") == Some(i))
+        || !s.classes.iter().all(|c| classes.contains(&c.as_str()))
+    {
+        return false;
+    }
+    let (direct, reste) = match reste.split_last() {
+        None => return true,
+        Some((Maillon::Enfant, avant)) => (true, avant),
+        _ => (false, reste),
+    };
+    let mut parents = e.ancestors().skip(1).filter(Node::is_element).take(if direct { 1 } else { usize::MAX });
+    !reste.is_empty() && parents.any(|p| vise(p, reste))
+}
+
+fn sans_commentaires(t: &str) -> String {
+    let (mut out, mut reste) = (String::new(), t);
+    while let Some(i) = reste.find("/*") {
+        let Some(n) = reste[i + 2..].find("*/") else { break };
+        out.push_str(&reste[..i]);
+        out.push(' ');
+        reste = &reste[i + n + 4..];
+    }
+    (out + reste).replace("<!--", " ").replace("-->", " ")
+}
+
+impl Styles {
+    fn new(racine: Node) -> Styles {
+        let mut s = Styles::default();
+        let feuilles: Vec<String> = racine
+            .descendants()
+            .filter(|e| e.is_element() && e.tag_name().name() == "style")
+            .map(|e| e.descendants().filter(Node::is_text).filter_map(|n| n.text()).collect())
+            .collect();
+        let texte = feuilles.join("\n");
+        if texte.trim().is_empty() {
+            return s;
+        }
+        let mut regles = Vec::new();
+        s.lit(&sans_commentaires(&texte), &mut regles);
+        let mut par_cle: HashMap<String, Vec<&Regle>> = HashMap::new();
+        for r in &regles {
+            if let Some(Maillon::Simple(s)) = r.suite.last() {
+                let cle = match (s.ids.iter().min(), s.classes.iter().min()) {
+                    (Some(i), _) => format!("#{i}"),
+                    (_, Some(c)) => format!(".{c}"),
+                    _ => s.tag.clone(),
+                };
+                par_cle.entry(cle).or_default().push(r);
+            }
+        }
+        for e in racine.descendants().filter(Node::is_element) {
+            let mut cles = vec!["*".to_string(), e.tag_name().name().into(), format!("#{}", e.attribute("id").unwrap_or(""))];
+            let classes: HashSet<&str> = e.attribute("class").unwrap_or("").split_whitespace().collect();
+            cles.extend(classes.into_iter().map(|c| format!(".{c}")));
+            let mut siennes: Vec<&Regle> =
+                cles.iter().filter_map(|c| par_cle.get(c)).flatten().filter(|r| vise(e, &r.suite)).copied().collect();
+            if siennes.is_empty() {
+                continue;
+            }
+            siennes.sort_by_key(|r| r.poids);
+            let decl = || siennes.iter().flat_map(|r| r.corps.split(';'));
+            let fort = |d: &&str| d.contains("!important");
+            let tout: Vec<&str> = decl()
+                .filter(|d| !fort(d))
+                .chain(e.attribute("style").unwrap_or("").split(';'))
+                .chain(decl().filter(fort))
+                .collect();
+            s.par_element.insert(e.id(), tout.join(";"));
+        }
+        s
+    }
+
+    fn de<'a>(&'a self, e: Node<'a, '_>) -> &'a str {
+        self.par_element.get(&e.id()).map(String::as_str).or(e.attribute("style")).unwrap_or("")
+    }
+
+    fn lit(&mut self, texte: &str, regles: &mut Vec<Regle>) {
+        let colore = |c: &str| c.contains("fill") || c.contains("stroke");
+        let mut i = 0;
+        while let Some(a) = texte[i..].find('{').map(|n| n + i) {
+            let mut tete = &texte[i..a];
+            if let Some((avant, apres)) = tete.rsplit_once(';') {
+                self.incomplet |= avant.contains("@import"); // @import, @charset
+                tete = apres;
+            }
+            let tete = tete.trim();
+            let (mut niveau, mut b) = (1, texte.len());
+            for (n, c) in texte[a + 1..].char_indices() {
+                niveau += match c {
+                    '{' => 1,
+                    '}' => -1,
+                    _ => 0,
+                };
+                if niveau == 0 {
+                    b = a + 1 + n;
+                    break;
+                }
+            }
+            let corps = &texte[a + 1..b];
+            i = (b + 1).min(texte.len());
+            if tete.starts_with('@') {
+                let mots: Vec<&str> = tete.split_whitespace().collect();
+                if mots == ["@media", "screen"] || mots == ["@media", "all"] {
+                    self.lit(corps, regles);
+                } else if ["@media", "@supports", "@layer"].iter().any(|m| tete.starts_with(m)) {
+                    self.incomplet |= colore(corps);
+                }
+                continue;
+            }
+            for selecteur in tete.split(',') {
+                let suite: Option<Vec<Maillon>> = selecteur
+                    .replace('>', " > ")
+                    .split_whitespace()
+                    .map(|m| if m == ">" { Some(Maillon::Enfant) } else { simple(m).map(Maillon::Simple) })
+                    .collect();
+                let Some(suite) = suite.filter(|s| matches!(s.last(), Some(Maillon::Simple(_)))) else {
+                    self.incomplet |= colore(corps);
+                    continue;
+                };
+                let mut poids = (0, 0, 0, regles.len());
+                for m in &suite {
+                    if let Maillon::Simple(s) = m {
+                        poids.0 += s.ids.len();
+                        poids.1 += s.classes.len();
+                        poids.2 += usize::from(s.tag != "*");
+                    }
+                }
+                regles.push(Regle { poids, suite, corps: corps.to_string() });
+            }
+        }
+    }
+}
+
+/// Une famille générique de CSS, et ce qu'un navigateur met sous Windows.
+fn generique(nom: &str) -> Option<&'static str> {
+    Some(match nom.to_lowercase().as_str() {
+        "sans-serif" => "Arial",
+        "serif" => "Times New Roman",
+        "monospace" | "ui-monospace" => "Consolas",
+        "system-ui" | "ui-sans-serif" => "Segoe UI",
+        _ => return None,
+    })
+}
+
+/// Le texte d'un élément, caractère par caractère, avec les places données.
+#[derive(Default)]
+struct Ecrit {
+    lettres: Vec<(char, usize)>,
+    styles: Vec<Props>,
+    /// `x`, `y`, `dx`, `dy`, par rang de caractère.
+    places: [HashMap<usize, f64>; 4],
+}
+
+impl Ecrit {
+    fn texte(&mut self, brut: &str, style: usize) {
+        let garde = self.styles[style].garde_blancs();
+        for c in brut.chars() {
+            let blanc = matches!(c, ' ' | '\t' | '\r' | '\n');
+            if blanc && !garde && self.lettres.last().is_none_or(|l| l.0 == ' ') {
+                continue; // les blancs se résument
+            }
+            self.lettres.push((if blanc { ' ' } else { c }, style));
+        }
+    }
+
+    fn descend(&mut self, e: Node, parent: Option<&Props>, styles: &Styles, r: &mut RapportSvg) {
+        let p = Props::de(e, parent, styles);
+        if p.cache() {
+            return;
+        }
+        self.styles.push(p.clone());
+        let (style, debut) = (self.styles.len() - 1, self.lettres.len());
+        self.texte(&tete(e), style);
+        for t in e.children().filter(Node::is_element) {
+            match t.tag_name().name() {
+                "tspan" | "a" => self.descend(t, Some(&p), styles, r),
+                "textPath" => r.textes += 1, // le long d'un tracé : dit
+                _ => {}
+            }
+            self.texte(&queue(t), style);
+        }
+        for (place, nom) in self.places.iter_mut().zip(["x", "y", "dx", "dy"]) {
+            for (i, v) in nombres(e.attribute(nom).unwrap_or("")).into_iter().enumerate() {
+                if debut + i < self.lettres.len() {
+                    place.entry(debut + i).or_insert(v);
+                }
+            }
+        }
+    }
+}
+
+struct Bloc {
+    ancre: String,
+    debut: f64,
+    fin: f64,
+    suites: Vec<Suite>,
+}
+
+/// La police, la hauteur de capitale, l'entre-lettres et la base d'un style.
+type Style = (String, f64, f64, f64);
 
 struct Suite {
     texte: String,
@@ -525,85 +867,117 @@ struct Lecteur<'p> {
     rapport: RapportSvg,
     out: Vec<Polyligne>,
     tolerance: f64,
+    styles: Styles,
+    /// Tracés sans trait ni remplissage.
+    invisibles: Vec<Polyligne>,
 }
 
 impl Lecteur<'_> {
-    fn ajoute(&mut self, blocs: &mut [(Vec<Suite>, String)], curseur: &mut Point, texte: &str, p: &Props, taille: f64) -> Resultat<()> {
-        if texte.is_empty() {
-            return Ok(());
+    /// La première police installée de la liste `font-family`.
+    fn police(&mut self, p: &Props) -> Resultat<String> {
+        let poids = p.get("font-weight").trim().to_lowercase();
+        let penche = p.get("font-style").trim().to_lowercase();
+        let gras = matches!(poids.as_str(), "bold" | "bolder") || poids.parse::<u32>().is_ok_and(|n| n >= 600);
+        let italique = penche.starts_with("italic") || penche.starts_with("oblique");
+        let graisse = format!("{}{}", if gras { " Bold" } else { "" }, if italique { " Italic" } else { "" });
+        let mut noms: Vec<&str> = p
+            .get("font-family")
+            .split(',')
+            .map(|n| n.trim().trim_matches(|c| c == '\'' || c == '"').trim())
+            .filter(|n| !n.is_empty())
+            .collect();
+        if noms.is_empty() {
+            noms.push("sans-serif");
         }
-        // les blancs se résument à une espace, sans disparaître
-        let mut nu = texte.split_whitespace().collect::<Vec<_>>().join(" ");
-        if nu.is_empty() {
-            nu.push(' ');
-        } else {
-            if texte.starts_with(char::is_whitespace) {
-                nu.insert(0, ' ');
+        let mut secours = None;
+        for nom in &noms {
+            let commune = generique(nom);
+            let (police, exacte) = self.polices.variante(commune.unwrap_or(nom), &graisse)?;
+            if commune.is_some() {
+                secours = Some(police);
+                break;
             }
-            if texte.ends_with(char::is_whitespace) {
-                nu.push(' ');
+            if exacte {
+                return Ok(police);
             }
         }
-        let famille = Some(p.get("font-family")).filter(|f| !f.is_empty()).unwrap_or("sans-serif");
-        let nom = famille.split(',').next().unwrap_or("").trim().trim_matches(|c| c == '\'' || c == '"');
-        let nom = if nom.is_empty() { "Arial" } else { nom };
-        let (police, exacte) = self.polices.resoudre(nom)?;
-        if !exacte {
-            *self.rapport.substitutions.entry(nom.to_string()).or_insert(0) += 1;
+        let (police, _) = self.polices.variante(noms[0], &graisse)?;
+        if generique(noms[0]).is_none() {
+            *self.rapport.substitutions.entry(noms[0].to_string()).or_insert(0) += 1;
         }
+        Ok(secours.unwrap_or(police))
+    }
+
+    fn style(&mut self, p: &Props) -> Resultat<Style> {
+        let police = self.police(p)?;
+        let ecart = p.get("letter-spacing");
+        let ecart = if nombres(ecart).is_empty() { 0.0 } else { taille_police(ecart, p.taille) };
+        // ligne de base demandée : de combien descendre, en cadratins
+        let base = match p.get("dominant-baseline") {
+            "middle" => 0.26,
+            "central" => 0.35,
+            "hanging" => 0.73,
+            "text-before-edge" | "text-top" => 0.9,
+            _ => 0.0,
+        };
         // `font-size` est un cadratin ; le contour attend une capitale
-        let capitale = taille * self.polices.rapport_cadratin(&police)?;
-        let avance = self.polices.largeur(&nu, capitale, &police)?;
-        if let Some(b) = blocs.last_mut() {
-            b.0.push(Suite { texte: nu, x: curseur.0, y: curseur.1, capitale, police });
-        }
-        curseur.0 += avance;
-        Ok(())
+        let capitale = p.taille * self.polices.rapport_cadratin(&police)?;
+        Ok((police, capitale, ecart, p.taille * base))
     }
 
     fn texte(&mut self, e: Node, parent: Option<&Props>) -> Resultat<Vec<Polyligne>> {
-        let props = Props::de(e, parent);
-        if props.cache() {
+        let mut t = Ecrit::default();
+        t.descend(e, parent, &self.styles, &mut self.rapport);
+        if t.lettres.last().is_some_and(|l| l.0 == ' ' && !t.styles[l.1].garde_blancs()) {
+            t.lettres.pop();
+        }
+        if t.lettres.iter().all(|l| l.0.is_whitespace()) {
             return Ok(Vec::new());
         }
-        let premier = |n: Node, cle: &str| nombres(n.attribute(cle).unwrap_or("")).first().copied();
-        let mut curseur = (premier(e, "x").unwrap_or(0.0), premier(e, "y").unwrap_or(0.0));
-        let mut blocs: Vec<(Vec<Suite>, String)> = vec![(Vec::new(), props.ancre())];
-        self.ajoute(&mut blocs, &mut curseur, &tete(e), &props, props.taille)?;
-        for t in e.children().filter(Node::is_element) {
-            if t.tag_name().name() == "tspan" {
-                let tp = Props::de(t, Some(&props));
-                let (tx, ty) = (premier(t, "x"), premier(t, "y"));
-                if tx.is_some() || ty.is_some() {
-                    curseur = (tx.unwrap_or(curseur.0), ty.unwrap_or(curseur.1));
-                    if blocs.last().is_some_and(|b| b.0.is_empty()) {
-                        blocs.pop();
-                    }
-                    blocs.push((Vec::new(), tp.ancre()));
-                }
-                curseur.0 += premier(t, "dx").unwrap_or(0.0);
-                curseur.1 += premier(t, "dy").unwrap_or(0.0);
-                if !tp.cache() {
-                    let tout: String = t.descendants().filter(Node::is_text).filter_map(|n| n.text()).collect();
-                    self.ajoute(&mut blocs, &mut curseur, &tout, &tp, tp.taille)?;
-                }
+        let mut faits: HashMap<usize, Style> = HashMap::new();
+        let mut blocs: Vec<Bloc> = Vec::new();
+        let (mut cx, mut cy) = (0.0, 0.0);
+        let mut i = 0;
+        while i < t.lettres.len() {
+            let n = t.lettres[i].1;
+            if let std::collections::hash_map::Entry::Vacant(v) = faits.entry(n) {
+                v.insert(self.style(&t.styles[n])?);
             }
-            self.ajoute(&mut blocs, &mut curseur, &queue(t), &props, props.taille)?;
+            let (police, capitale, ecart, base) = &faits[&n];
+            let [x, y, dx, dy] = [0, 1, 2, 3].map(|k: usize| t.places[k].get(&i).copied());
+            (cx, cy) = (x.unwrap_or(cx), y.unwrap_or(cy));
+            if blocs.is_empty() || x.is_some() || y.is_some() {
+                let ancre = t.styles[n].get("text-anchor").trim().to_string();
+                blocs.push(Bloc { ancre, debut: cx, fin: cx, suites: Vec::new() });
+            }
+            (cx, cy) = (cx + dx.unwrap_or(0.0), cy + dy.unwrap_or(0.0));
+            let mut j = i + 1;
+            while j < t.lettres.len()
+                && t.lettres[j].1 == n
+                && *ecart == 0.0
+                && !t.places.iter().any(|p| p.contains_key(&j))
+            {
+                j += 1;
+            }
+            let mot: String = t.lettres[i..j].iter().map(|l| l.0).collect();
+            let avance = self.polices.largeur(&mot, *capitale, police)?;
+            if let Some(b) = blocs.last_mut() {
+                if !mot.trim().is_empty() {
+                    b.suites.push(Suite { texte: mot, x: cx, y: cy + base, capitale: *capitale, police: police.clone() });
+                }
+                cx += avance + ecart;
+                b.fin = cx;
+            }
+            i = j;
         }
         let mut out = Vec::new();
-        for (mut suites, ancre) in blocs {
-            suites.retain(|s| !s.texte.trim().is_empty());
-            let Some(debut) = suites.first().map(|s| s.x) else { continue };
-            let mut fin = f64::NEG_INFINITY;
-            for s in &suites {
-                fin = fin.max(s.x + self.polices.largeur(&s.texte, s.capitale, &s.police)?);
-            }
-            let decale = match ancre.trim() {
-                "middle" => -(fin - debut) / 2.0,
-                "end" => -(fin - debut),
+        for b in blocs {
+            let decale = match b.ancre.as_str() {
+                "middle" => (b.debut - b.fin) / 2.0,
+                "end" => b.debut - b.fin,
                 _ => 0.0,
             };
-            for s in &suites {
+            for s in &b.suites {
                 for poly in self.polices.contours(&s.texte, s.capitale, &s.police, self.tolerance)? {
                     // un glyphe monte, un SVG descend
                     out.push(poly.into_iter().map(|(px, py)| (px + s.x + decale, s.y - py)).collect());
@@ -629,7 +1003,7 @@ impl Lecteur<'_> {
             if ecarte(tag) {
                 continue;
             }
-            let p = Props::de(enfant, props);
+            let p = Props::de(enfant, props, &self.styles);
             // `display:none` masque l'élément et tout ce qu'il contient :
             // c'est ainsi qu'Inkscape cache un calque
             if p.sans_affichage() {
@@ -670,7 +1044,7 @@ impl Lecteur<'_> {
                     r.en_cours.push(nom);
                     if cible.tag_name().name() == "symbol" {
                         ici = compose(r.cadre(enfant, cible), ici);
-                        self.parcourt(cible, ici, Some(&Props::de(cible, Some(&p))), r)?;
+                        self.parcourt(cible, ici, Some(&Props::de(cible, Some(&p), &self.styles)), r)?;
                     } else {
                         // une boîte : sans elle, le type s'appellerait lui-même
                         let un: Box<dyn Iterator<Item = Node<'a, 'i>>> = Box::new(std::iter::once(cible));
@@ -681,7 +1055,10 @@ impl Lecteur<'_> {
                 }
                 _ => primitive(tag, enfant, self.tolerance),
             };
-            self.out
+            let cache = !self.styles.incomplet && p.invisible(tag) && !contours.is_empty();
+            self.rapport.invisibles += usize::from(cache);
+            let sortie = if cache { &mut self.invisibles } else { &mut self.out };
+            sortie
                 .extend(contours.into_iter().map(|c| c.into_iter().map(|q| applique(locale, q)).collect::<Polyligne>()));
         }
         Ok(())
@@ -757,8 +1134,16 @@ pub fn lire(brut: &[u8], tolerance_mm: f64, polices: &mut Polices) -> Resultat<(
         rapport: RapportSvg { echelle_mm: ech, avertissement: vieux_pixels(racine, ech), ..Default::default() },
         out: Vec::new(),
         tolerance: tolerance_mm / ech.max(1e-9),
+        styles: Styles::new(racine),
+        invisibles: Vec::new(),
     };
-    l.parcourt(racine, base, None, &mut Reemplois::de(racine))?;
+    let p = Props::de(racine, None, &l.styles);
+    l.parcourt(racine, base, Some(&p), &mut Reemplois::de(racine))?;
+    if l.out.is_empty() {
+        // rien ne se voit : mieux vaut tout montrer que refuser le fichier
+        l.out = std::mem::take(&mut l.invisibles);
+        l.rapport.invisibles = 0;
+    }
     l.out.retain(|p| p.len() >= 2);
     Ok((l.out, l.rapport))
 }
@@ -808,5 +1193,38 @@ mod tests {
     fn calque_masque_ecarte() {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg"><g style="display:none"><rect width="9" height="9"/></g><line x2="3"/></svg>"#;
         assert_eq!(lire(svg, 0.02, &mut Polices::new()).unwrap().0.len(), 1);
+    }
+
+    fn lit(corps: &str) -> (Vec<Polyligne>, RapportSvg) {
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{corps}</svg>"#);
+        lire(svg.as_bytes(), 0.02, &mut Polices::new()).unwrap()
+    }
+
+    #[test]
+    fn feuille_de_style() {
+        let style = "<style>/* x */ .n{display:none} g > .r{fill:none} #v{visibility:hidden} rect{fill:red}</style>";
+        let (p, r) = lit(&format!(
+            r#"{style}<g><rect class="n" width="9" height="9"/><rect class="r" width="8" height="8"/></g><rect id="v" width="7" height="7"/><rect class="r" width="6" height="6"/>"#
+        ));
+        assert_eq!((p.len(), r.invisibles), (1, 1));
+    }
+
+    #[test]
+    fn invisible_ecarte() {
+        let icone = r#"<path d="M0 0h24v24H0z" fill="none"/>"#;
+        let (p, r) = lit(&format!(r#"{icone}<path d="M5 5h9v9z"/><line x2="4"/>"#));
+        assert_eq!((p.len(), r.invisibles), (2, 1));
+        // rien d'autre : montré plutôt que refusé
+        let (p, r) = lit(icone);
+        assert_eq!((p.len(), r.invisibles), (1, 0));
+        // une règle illisible : on ne sait plus ce qui se voit
+        let (p, _) = lit(&format!("<style>path[d]{{stroke:red}}</style>{icone}<line x2=\"4\"/>"));
+        assert_eq!(p.len(), 2);
+    }
+
+    #[test]
+    fn police_raccourcie() {
+        assert_eq!(raccourci("italic bold 12px/1.2 Georgia, serif").unwrap(), ["italic", "bold", "12px", "Georgia, serif"]);
+        assert!(raccourci("inherit").is_none());
     }
 }

@@ -539,6 +539,7 @@ def read(raw: bytes, tolerance_mm: float = 0.02, *, ask=None
     echelle, note = _document_scale(racine)
     rapport = {'echelle_mm': echelle, 'note': note,
                'textes': 0, 'images': 0, 'usages': 0, 'masques': 0,
+               'invisibles': 0,
                'police_substituee': {},
                'avertissement': _vieux_pixels(racine, echelle)}
 
@@ -553,8 +554,13 @@ def read(raw: bytes, tolerance_mm: float = 0.02, *, ask=None
         base = mat_mul((1.0, 0.0, 0.0, 1.0, -boite[0], -boite[1]), base)
 
     polys: list[G.Polyline] = []
+    reemplois = _Reemplois(racine)
+    reemplois.trie = not _Styles(racine).incomplet
     _walk(racine, base, tolerance_mm / max(echelle, 1e-9), polys, rapport,
-         ask_une_fois, None, _Reemplois(racine))
+          ask_une_fois, _props(racine), reemplois)
+    if not polys:
+        # rien ne se voit : mieux vaut tout montrer que refuser le fichier
+        polys, rapport['invisibles'] = reemplois.invisibles, 0
     return ([p for p in polys if len(p) >= 2], rapport)
 
 
@@ -565,10 +571,19 @@ def _tag(element) -> str:
 
 #: Propriétés qu'un enfant reçoit de ses parents s'il ne les donne pas.
 _HERITEES = ('font-size', 'font-family', 'text-anchor', 'visibility',
-             'letter-spacing')
+             'letter-spacing', 'font-weight', 'font-style', 'fill',
+             'stroke', 'fill-opacity', 'stroke-opacity', 'white-space',
+             'dominant-baseline', 'efface')
 
 #: Propriétés de présentation lues sur un élément.
-_PRESENTATION = _HERITEES + ('display',)
+_PRESENTATION = _HERITEES[:-1] + ('display', 'opacity', 'font')
+
+#: `xml:space`, l'ancêtre de `white-space`.
+_XML_SPACE = '{http://www.w3.org/XML/1998/namespace}space'
+
+#: `font: italic bold 12px/1.2 Arial`, tout en un.
+_RE_FONT = re.compile(r'^(.*?)([\d.]+(?:px|pt|pc|mm|cm|in|em|rem|%))'
+                      r'(?:\s*/\s*\S+)?\s+(.+)$', re.IGNORECASE | re.DOTALL)
 
 #: Unités absolues d'une taille de police, en pixels CSS — l'unité
 #: utilisateur d'un SVG.
@@ -595,22 +610,179 @@ def _props(element, parent: dict | None = None) -> dict:
     # relative posée ici
     base = _font_size(props.get('font-size'), 16.0)
     props.pop('font-size', None)
+
+    def pose(cle: str, valeur: str) -> None:
+        valeur = valeur.replace('!important', '').strip()
+        if valeur.lower() == 'inherit' and cle != 'font-size':
+            return
+        if cle != 'font':
+            props[cle] = valeur
+            return
+        tout = _RE_FONT.match(valeur)
+        if tout:
+            props['font-size'] = tout.group(2)
+            props['font-family'] = tout.group(3)
+            mots = tout.group(1).lower().split()
+            props['font-style'] = next(
+                (m for m in mots if m in ('italic', 'oblique')), 'normal')
+            props['font-weight'] = next(
+                (m for m in mots if m in ('bold', 'bolder') or m.isdigit()),
+                'normal')
+
+    if element.get(_XML_SPACE):
+        props['white-space'] = ('pre' if element.get(_XML_SPACE) == 'preserve'
+                                else 'normal')
     for cle in _PRESENTATION:
         valeur = element.get(cle)
-        if valeur is not None:
-            props[cle] = valeur.strip()
+        if valeur is not None and cle != 'font':
+            pose(cle, valeur)
     for declaration in (element.get('style') or '').split(';'):
         if ':' in declaration:
             cle, valeur = declaration.split(':', 1)
             cle = cle.strip().lower()
             if cle in _PRESENTATION:
-                props[cle] = valeur.strip()
+                pose(cle, valeur)
+    if _nul(props.get('opacity', '')):
+        props['efface'] = '1'             # et tout ce qu'il contient
     # Une taille relative (« 1.25em », « 50% ») se résout **ici**, sur
     # celle du parent, et descend résolue. Héritée telle quelle, elle se
     # résolvait une seconde fois chez l'enfant — un `tspan` sortait 25 %
     # trop grand — ou contre 16 au lieu de la taille du groupe.
     props['font-size'] = repr(_font_size(props.get('font-size'), base))
     return props
+
+
+def _nul(opacite: str) -> bool:
+    nombres = _numbers(opacite)
+    return bool(nombres) and nombres[0] <= 0
+
+
+def _invisible(tag: str, props: dict) -> bool:
+    """Vrai si rien ne se voit : ni remplissage, ni trait, ou opacité nulle.
+
+    Les icônes du web portent un cadre `<path d="M0 0h24v24H0z"
+    fill="none"/>`, Illustrator le rectangle du plan de travail : gravés,
+    ils entouraient le dessin d'un trait que personne ne voit. Une `<line>`
+    sans couleur est gardée : rien n'y dit qu'on la veut cachée."""
+    if props.get('efface'):
+        return True
+
+    def rien(nom: str, defaut: bool) -> bool:
+        valeur = props.get(nom)
+        return (defaut if valeur is None
+                else valeur.lower() in ('none', 'transparent')
+                or _nul(props.get(nom + '-opacity', '')))
+    return (tag == 'line' or rien('fill', False)) and rien('stroke',
+                                                          tag != 'line')
+
+
+class _Styles:
+    """Les feuilles de style d'un SVG, posées sur chaque élément.
+
+    Illustrator et les sites écrivent `class="st0"` et rangent couleurs,
+    tailles et `display:none` dans `<style>`. Chaque règle qui vise un
+    élément est recopiée en tête de son attribut `style`, dans l'ordre CSS :
+    le reste du lecteur n'a pas à le savoir. Sélecteurs lus : type, `*`,
+    classe, identifiant, et leur descendance. `incomplet` : une règle de
+    couleur n'a pas pu être lue, et l'on ne sait plus ce qui se voit."""
+
+    _SIMPLE = re.compile(r'(\*|[\w-]+)?((?:[.#][\w-]+)*)$')
+
+    def __init__(self, racine) -> None:
+        self.par_cle: dict = {}
+        self.nombre = 0
+        self.incomplet = False
+        texte = '\n'.join(''.join(e.itertext()) for e in racine.iter()
+                          if _tag(e) == 'style')
+        if not texte.strip():
+            return
+        texte = re.sub(r'/\*.*?\*/|<!--|-->', ' ', texte, flags=re.DOTALL)
+        self._lit(texte)
+        parents = {c: p for p in racine.iter() for c in p}
+        for e in racine.iter():
+            self._pose(e, parents)
+
+    def _lit(self, texte: str) -> None:
+        i = 0
+        while True:
+            a = texte.find('{', i)
+            if a < 0:
+                break
+            tete = texte[i:a]
+            if ';' in tete:                      # @import, @charset
+                self.incomplet |= '@import' in tete
+                tete = tete.rsplit(';', 1)[1]
+            tete, niveau, b = tete.strip(), 1, a + 1
+            while b < len(texte) and niveau:
+                niveau += {'{': 1, '}': -1}.get(texte[b], 0)
+                b += 1
+            corps, i = texte[a + 1:b - 1 if not niveau else b], b
+            if tete.startswith('@'):
+                if tete.split() in (['@media', 'screen'], ['@media', 'all']):
+                    self._lit(corps)
+                elif tete.startswith(('@media', '@supports', '@layer')):
+                    self.incomplet |= 'fill' in corps or 'stroke' in corps
+                continue
+            for selecteur in tete.split(','):
+                self._range(selecteur, corps)
+
+    def _range(self, selecteur: str, corps: str) -> None:
+        suite = []
+        for mot in selecteur.replace('>', ' > ').split():
+            m = self._SIMPLE.match(mot)
+            if mot == '>':
+                suite.append('>')
+            elif m:
+                noms = re.findall(r'[.#][\w-]+', m.group(2))
+                suite.append((m.group(1) or '*',
+                              frozenset(n[1:] for n in noms if n[0] == '.'),
+                              frozenset(n[1:] for n in noms if n[0] == '#')))
+            else:
+                suite = []
+                break
+        if not suite or suite[-1] == '>':
+            self.incomplet |= 'fill' in corps or 'stroke' in corps
+            return
+        simples = [s for s in suite if s != '>']
+        poids = (sum(len(s[2]) for s in simples),
+                 sum(len(s[1]) for s in simples),
+                 sum(s[0] != '*' for s in simples), self.nombre)
+        self.nombre += 1
+        tag, classes, ids = suite[-1]
+        cle = ('#' + min(ids) if ids else '.' + min(classes) if classes
+               else tag)
+        self.par_cle.setdefault(cle, []).append((poids, suite, corps))
+
+    def _vise(self, e, suite: list, parents: dict) -> bool:
+        tag, classes, ids = suite[-1]
+        if (tag not in ('*', _tag(e)) or not ids <= {e.get('id')}
+                or not classes <= set((e.get('class') or '').split())):
+            return False
+        reste = suite[:-1]
+        if not reste:
+            return True
+        direct = reste[-1] == '>'
+        reste = reste[:-1] if direct else reste
+        parent = parents.get(e)
+        while reste and parent is not None:
+            if self._vise(parent, reste, parents):
+                return True
+            parent = None if direct else parents.get(parent)
+        return False
+
+    def _pose(self, e, parents: dict) -> None:
+        cles = ['*', _tag(e), '#' + (e.get('id') or '')]
+        cles += {'.' + c for c in (e.get('class') or '').split()}
+        regles = sorted((r for c in cles for r in self.par_cle.get(c, ())
+                         if self._vise(e, r[1], parents)),
+                        key=lambda r: r[0])
+        if not regles:
+            return
+        decl = [d for r in regles for d in r[2].split(';')]
+        propre = (e.get('style') or '').split(';')
+        fort = [d for d in decl if '!important' in d]
+        e.set('style', ';'.join(
+            [d for d in decl if '!important' not in d] + propre + fort))
 
 
 def _hidden(props: dict) -> bool:
@@ -646,105 +818,153 @@ def _font_size(valeur: str, parent: float = 16.0) -> float:
     return n
 
 
+#: Familles génériques de CSS, et ce qu'un navigateur met sous Windows.
+_GENERIQUES = {'sans-serif': 'Arial', 'serif': 'Times New Roman',
+               'monospace': 'Consolas', 'system-ui': 'Segoe UI',
+               'ui-sans-serif': 'Segoe UI', 'ui-monospace': 'Consolas'}
+
+#: Ligne de base demandée : de combien descendre, en cadratins.
+_BASES = {'middle': 0.26, 'central': 0.35, 'hanging': 0.73,
+          'text-before-edge': 0.9, 'text-top': 0.9}
+
+
+def _police_css(props: dict, ask, rapport: dict) -> str:
+    """La première police installée de la liste `font-family`.
+
+    Une police nommée puis absente se demande, comme ailleurs ; sans
+    réponse, la famille générique de la liste la remplace, et le bilan le
+    dit."""
+    from . import fontmap
+    poids = props.get('font-weight', '').strip().lower()
+    penche = props.get('font-style', '').strip().lower()
+    graisse = (' Bold' * (poids in ('bold', 'bolder')
+                          or (poids.isdigit() and int(poids) >= 600))
+               + ' Italic' * penche.startswith(('italic', 'oblique')))
+    noms = [n.strip().strip('\'"').strip()
+            for n in props.get('font-family', '').split(',')]
+    noms = [n for n in noms if n] or ['sans-serif']
+    secours = None
+    for nom in noms:
+        generique = _GENERIQUES.get(nom.lower())
+        police, exact = fontmap.resolve(generique or nom, graisse=graisse)
+        if exact and generique is None:
+            return police
+        if generique:
+            secours = police
+            break
+    if noms[0].lower() in _GENERIQUES:
+        return secours
+    police, exact = fontmap.resolve(noms[0], ask=ask, graisse=graisse)
+    if exact:
+        return police
+    rapport['police_substituee'][noms[0]] = (
+        rapport['police_substituee'].get(noms[0], 0) + 1)
+    return secours or police
+
+
 def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
                     props: dict | None = None) -> list[G.Polyline]:
     """Contours d'un `<text>`, dans le repère local de l'élément.
 
-    Chaque `<tspan>` est rendu **à sa place** : Inkscape écrit un texte de
-    plusieurs lignes comme autant de `tspan` portant chacun son `x` et son
-    `y`. Ils étaient mis bout à bout sur une seule ligne. Un `x` ou un
-    `y` donné ouvre un nouveau bloc, que `text-anchor` cale à part ;
-    `dx` et `dy` décalent ; sans position, la suite continue derrière.
+    Le texte se lit caractère par caractère, comme le veut la norme : `x`,
+    `y`, `dx` et `dy` sont des listes, une valeur par caractère, et un
+    `tspan` l'emporte sur son parent. Un `x` ou un `y` donné ouvre un
+    nouveau bloc, que `text-anchor` cale à part ; sans position, la suite
+    continue derrière. Les caractères voisins de même style sont tracés
+    ensemble.
 
     **Les glyphes sont retournés** : un contour de police monte, un SVG
     descend, et le repère entier est retourné à la fin. Ajoutés tels
     quels, les glyphes sortaient la tête en bas, pendus sous leur ligne
     de base.
     """
-    from . import fontmap, textvec
+    from . import textvec
 
-    props = _props(enfant, props)
-    if _hidden(props):
-        return []
-    taille_texte = _font_size(props.get('font-size'), 16.0)
-    xs = _numbers(enfant.get('x', '')) or [0.0]
-    ys = _numbers(enfant.get('y', '')) or [0.0]
-    curseur = [xs[0], ys[0]]
+    lettres: list[tuple[str, int]] = []          # (caractère, style)
+    styles: list[dict] = []
+    places: dict = {'x': {}, 'y': {}, 'dx': {}, 'dy': {}}
 
-    #: blocs : chacun une liste de (texte, x, y, taille, famille), et
-    #: l'ancre du bloc
-    blocs: list[tuple[list, str]] = [([], props.get('text-anchor',
-                                                     'start'))]
+    def texte(brut: str, style: int) -> None:
+        garde = styles[style].get('white-space', '').startswith('pre')
+        for c in brut or '':
+            if c in ' \t\r\n':
+                if not garde and (not lettres or lettres[-1][0] == ' '):
+                    continue                     # les blancs se résument
+                c = ' '
+            lettres.append((c, style))
 
-    def ajoute(texte: str, p: dict, taille: float) -> None:
-        if not texte:
+    def descend(element, parent: dict | None) -> None:
+        p = _props(element, parent)
+        if _hidden(p):
             return
-        # les blancs se résument à une espace, sans disparaître : « Bonjour <tspan>le</tspan> » garde la sienne
-        nu = ' '.join(texte.split())
-        if nu and texte[:1].isspace():
-            nu = ' ' + nu
-        if nu and texte[-1:].isspace():
-            nu = nu + ' '
-        texte = nu or ' '
-        famille = (p.get('font-family', '') or 'sans-serif').split(',')[0]
-        nom = famille.strip().strip('\'"') or 'Arial'
-        police, exact = fontmap.resolve(nom, ask=ask)
-        if not exact:
-            rapport['police_substituee'][nom] = (
-                rapport['police_substituee'].get(nom, 0) + 1)
-        # `font-size` est un cadratin ; `outline` attend une hauteur de
-        # capitale. Sans la conversion, le texte sortait 40 % trop grand.
-        capitale = taille * textvec.em_ratio(police)
-        blocs[-1][0].append((texte, curseur[0], curseur[1], capitale,
-                             police))
-        curseur[0] += textvec.advance_width(texte, capitale, police)
+        styles.append(p)
+        style, debut = len(styles) - 1, len(lettres)
+        texte(element.text, style)
+        for e in element:
+            if _tag(e) in ('tspan', 'a'):
+                descend(e, p)
+            elif _tag(e) == 'textPath':
+                rapport['textes'] += 1           # le long d'un tracé : dit
+            texte(e.tail, style)
+        for nom, valeurs in places.items():
+            for i, v in enumerate(_numbers(element.get(nom, ''))):
+                if debut + i < len(lettres):
+                    valeurs.setdefault(debut + i, v)
 
-    def nouveau_bloc(ancre: str) -> None:
-        if blocs[-1][0]:
-            blocs.append(([], ancre))
-        else:
-            blocs[-1] = ([], ancre)
+    descend(enfant, props)
+    if lettres and lettres[-1][0] == ' ' and not styles[
+            lettres[-1][1]].get('white-space', '').startswith('pre'):
+        lettres.pop()
+    if not any(c.strip() for c, _ in lettres):
+        return []
 
-    ajoute(enfant.text or '', props, taille_texte)
-    for tspan in enfant:
-        if _tag(tspan) != 'tspan':
-            if tspan.tail:
-                ajoute(tspan.tail, props, taille_texte)
-            continue
-        tp = _props(tspan, props)
-        taille_tspan = _font_size(tp.get('font-size'), taille_texte)
-        tx = _numbers(tspan.get('x', ''))
-        ty = _numbers(tspan.get('y', ''))
-        if tx or ty:
-            if tx:
-                curseur[0] = tx[0]
-            if ty:
-                curseur[1] = ty[0]
-            nouveau_bloc(tp.get('text-anchor', 'start'))
-        dx = _numbers(tspan.get('dx', ''))
-        dy = _numbers(tspan.get('dy', ''))
-        if dx:
-            curseur[0] += dx[0]
-        if dy:
-            curseur[1] += dy[0]
-        if not _hidden(tp):
-            ajoute(''.join(tspan.itertext()), tp, taille_tspan)
-        if tspan.tail:
-            ajoute(tspan.tail, props, taille_texte)
+    faits: dict = {}
+
+    def style_de(n: int) -> tuple:
+        """`(police, hauteur de capitale, entre-lettres, base)`."""
+        if n not in faits:
+            p = styles[n]
+            taille = _font_size(p.get('font-size'), 16.0)
+            police = _police_css(p, ask, rapport)
+            ecart = p.get('letter-spacing', '')
+            ecart = _font_size(ecart, taille) if _numbers(ecart) else 0.0
+            # `font-size` est un cadratin ; `outline` attend une hauteur de
+            # capitale. Sans la conversion, le texte sortait 40 % trop grand.
+            faits[n] = (police, taille * textvec.em_ratio(police), ecart,
+                        taille * _BASES.get(p.get('dominant-baseline', ''),
+                                            0.0))
+        return faits[n]
+
+    # blocs : [ancre, début, fin, [(texte, x, y, capitale, police)]]
+    blocs: list[list] = []
+    cx = cy = 0.0
+    i = 0
+    while i < len(lettres):
+        n = lettres[i][1]
+        police, capitale, ecart, base = style_de(n)
+        pose = [places[k].get(i) for k in ('x', 'y', 'dx', 'dy')]
+        cx, cy = (c if v is None else v for c, v in zip((cx, cy), pose))
+        if not blocs or pose[0] is not None or pose[1] is not None:
+            blocs.append([styles[n].get('text-anchor', 'start').strip(),
+                          cx, cx, []])
+        cx, cy = cx + (pose[2] or 0.0), cy + (pose[3] or 0.0)
+        j = i + 1
+        while (j < len(lettres) and lettres[j][1] == n and not ecart
+               and not any(j in v for v in places.values())):
+            j += 1
+        mot = ''.join(c for c, _ in lettres[i:j])
+        if mot.strip():
+            blocs[-1][3].append((mot, cx, cy + base, capitale, police))
+        cx += textvec.advance_width(mot, capitale, police) + ecart
+        blocs[-1][2] = cx
+        i = j
 
     out: list[G.Polyline] = []
-    for runs, ancre in blocs:
-        runs = [r for r in runs if r[0].strip()] or []
-        if not runs:
-            continue
-        debut = runs[0][1]
-        fin = max(r[1] + textvec.advance_width(r[0], r[3], r[4])
-                  for r in runs)
-        largeur = fin - debut
-        decale = (-largeur / 2 if ancre.strip() == 'middle'
-                  else -largeur if ancre.strip() == 'end' else 0.0)
-        for texte, x, y, capitale, police in runs:
-            for poly in textvec.outline(texte, capitale, police,
+    for ancre, debut, fin, suites in blocs:
+        decale = {'middle': (debut - fin) / 2, 'end': debut - fin}.get(
+            ancre, 0.0)
+        for mot, x, y, capitale, police in suites:
+            for poly in textvec.outline(mot, capitale, police,
                                         tolerance_mm=tolerance):
                 out.append([(px + x + decale, y - py) for px, py in poly])
     return out
@@ -774,6 +994,9 @@ class _Reemplois:
                 self.par_id.setdefault(e.get('id'), e)
         self.en_cours: list[str] = []
         self.reste = 100_000
+        #: faux si l'on ne sait pas ce qui se voit : tout est gardé
+        self.trie = True
+        self.invisibles: list = []
         boite = _numbers(racine.get('viewBox', ''))
         self.vue = tuple(boite[2:4]) if len(boite) >= 4 else (0.0, 0.0)
 
@@ -836,6 +1059,10 @@ def _walk(element, matrice, tolerance: float, out: list, rapport: dict,
             _walk(enfant, locale, tolerance, out, rapport, ask, mes_props,
                   reemplois)
             continue
+        sortie = out
+        if (reemplois is not None and reemplois.trie and tag != 'use'
+                and _invisible(tag, mes_props)):
+            sortie = reemplois.invisibles
         if _hidden(mes_props) and tag != 'text':
             rapport['masques'] = rapport.get('masques', 0) + 1
             continue
@@ -845,8 +1072,9 @@ def _walk(element, matrice, tolerance: float, out: list, rapport: dict,
             if not contours:
                 rapport['textes'] += 1
             else:
+                rapport['invisibles'] += sortie is not out
                 for poly in contours:
-                    out.append([mat_apply(locale, px, py) for px, py in poly])
+                    sortie.append([mat_apply(locale, px, py) for px, py in poly])
             continue
         if tag == 'tspan':
             rapport['textes'] += 1
@@ -876,8 +1104,10 @@ def _walk(element, matrice, tolerance: float, out: list, rapport: dict,
                   reemplois)
             reemplois.en_cours.pop()
             continue
-        for poly in shape_polylines(tag, enfant.attrib, tolerance):
-            out.append([mat_apply(locale, x, y) for x, y in poly])
+        formes = shape_polylines(tag, enfant.attrib, tolerance)
+        rapport['invisibles'] += bool(formes) and sortie is not out
+        for poly in formes:
+            sortie.append([mat_apply(locale, x, y) for x, y in poly])
 
 
 #: Inkscape a compté 90 pixels par pouce jusqu'à la version 0.92.
