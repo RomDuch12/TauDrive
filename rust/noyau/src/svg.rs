@@ -359,11 +359,12 @@ struct Props {
     p: HashMap<&'static str, String>,
 }
 
-const HERITEES: [&str; 13] = [
+const HERITEES: [&str; 14] = [
     "font-family",
     "text-anchor",
     "visibility",
     "letter-spacing",
+    "font-kerning",
     "font-weight",
     "font-style",
     "fill",
@@ -869,7 +870,7 @@ struct Bloc {
 }
 
 /// La police, la hauteur de capitale, l'entre-lettres et la base d'un style.
-type Style = (String, f64, f64, f64);
+type Style = (String, f64, f64, f64, bool);
 
 struct Suite {
     /// Le tracé suivi : `x` est alors une distance, `y` un écart.
@@ -880,6 +881,7 @@ struct Suite {
     y: f64,
     capitale: f64,
     police: String,
+    serre: bool,
 }
 
 /// Les éléments qu'un `use` peut appeler, et ceux en cours. `reste` borne
@@ -1006,7 +1008,8 @@ impl Lecteur<'_> {
         };
         // `font-size` est un cadratin ; le contour attend une capitale
         let capitale = p.taille * self.polices.rapport_cadratin(&police)?;
-        Ok((police, capitale, ecart, p.taille * base))
+        let serre = !p.get("font-kerning").trim().eq_ignore_ascii_case("none");
+        Ok((police, capitale, ecart, p.taille * base, serre))
     }
 
     fn texte<'a, 'i>(
@@ -1034,7 +1037,7 @@ impl Lecteur<'_> {
             if let std::collections::hash_map::Entry::Vacant(v) = faits.entry(n) {
                 v.insert(self.style(&t.styles[n])?);
             }
-            let (police, capitale, ecart, base) = &faits[&n];
+            let (police, capitale, ecart, base, serre) = &faits[&n];
             let [mut x, mut y, dx, dy] = [0, 1, 2, 3].map(|k: usize| t.places[k].get(&i).copied());
             let (voie, quitte) = (t.suivies[n], suivie);
             suivie = voie;
@@ -1067,7 +1070,17 @@ impl Lecteur<'_> {
                 j += 1;
             }
             let mot: String = t.lettres[i..j].iter().map(|l| l.0).collect();
-            let avance = self.polices.largeur(&mot, *capitale, police)?;
+            let mut avance = self.polices.largeur(&mot, *capitale, police, *serre)?;
+            // la paire se lit aussi d'un `tspan` au suivant
+            if let Some(&(c, m)) = t.lettres.get(j).filter(|l| *serre && t.suivies[l.1] == voie) {
+                let apres = match faits.get(&m) {
+                    Some(s) => s.clone(),
+                    None => self.style(&t.styles[m])?,
+                };
+                if (&apres.0, apres.1) == (police, *capitale) && !t.places[..2].iter().any(|p| p.contains_key(&j)) {
+                    avance += self.polices.crenage(t.lettres[j - 1].0, c, *capitale, police)?;
+                }
+            }
             if let Some(b) = blocs.last_mut() {
                 if !mot.trim().is_empty() {
                     b.suites.push(Suite {
@@ -1078,6 +1091,7 @@ impl Lecteur<'_> {
                         y: cy + base,
                         capitale: *capitale,
                         police: police.clone(),
+                        serre: *serre,
                     });
                 }
                 cx += avance + ecart;
@@ -1103,7 +1117,7 @@ impl Lecteur<'_> {
                         None => continue,
                     },
                 };
-                for poly in self.polices.contours(&s.texte, s.capitale, &s.police, self.tolerance)? {
+                for poly in self.polices.contours(&s.texte, s.capitale, &s.police, self.tolerance, s.serre)? {
                     // un glyphe monte, un SVG descend
                     let ((ox, oy), (c, d)) = pose;
                     out.push(match s.voie {
@@ -1353,6 +1367,19 @@ mod tests {
         // une règle illisible : on ne sait plus ce qui se voit
         let (p, _) = lit(&format!("<style>path[d]{{stroke:red}}</style>{icone}<line x2=\"4\"/>"));
         assert_eq!(p.len(), 2);
+    }
+
+    #[test]
+    fn crenage() {
+        let large = |style: &str, texte: &str| {
+            let t = format!(r#"<text font-family="Arial" font-size="40" style="{style}">{texte}</text>"#);
+            let (p, _) = lit(&t);
+            p.iter().flatten().map(|q| q.0).fold(f64::NEG_INFINITY, f64::max)
+        };
+        let (serre, large_) = (large("", "AVAV"), large("font-kerning:none", "AVAV"));
+        assert!(serre < large_ - 1.5, "{serre} {large_}");
+        // la paire se lit aussi d'un `tspan` au suivant
+        assert!((large("", "A<tspan>V</tspan>AV") - serre).abs() < 1e-9);
     }
 
     #[test]

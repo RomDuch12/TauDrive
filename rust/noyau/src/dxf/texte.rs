@@ -336,7 +336,7 @@ fn pose(
         specs.push((f.police.clone(), spec));
     }
     let spec = |f: &Lettrage| specs.iter().find(|s| s.0 == f.police).map_or("", |s| s.1.as_str());
-    let mut mesure = |(t, f): &Morceau| Ok(polices.largeur(t, f.hauteur, spec(f))? * f.largeur);
+    let mut mesure = |(t, f): &Morceau| Ok(polices.largeur(t, f.hauteur, spec(f), false)? * f.largeur);
     let mut lignes = Vec::new();
     for l in p.lignes {
         lignes.extend(habille(l, p.limite, &mut mesure)?);
@@ -382,7 +382,7 @@ fn pose(
         for ((texte, f), avance) in l.iter().zip(&largeurs[i]) {
             if !texte.trim().is_empty() {
                 let cisaille = f.penche.to_radians().tan();
-                for poly in polices.contours(texte, f.hauteur, spec(f), tolerance)? {
+                for poly in polices.contours(texte, f.hauteur, spec(f), tolerance, false)? {
                     let place = |(x, y): (f64, f64)| {
                         let (x, y) = (x * f.largeur + y * cisaille + x0 + dx, y + bases[i] + f.hausse + dy);
                         (x * ax.x + y * ay.x + p.ou.x, x * ax.y + y * ay.y + p.ou.y)

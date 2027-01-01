@@ -5595,6 +5595,26 @@ def autotest() -> int:
               and _ico[1:] == (14.0, 1, 1) and _seule[2:] == (1, 0),
               f'gras {_gras[1]:.2f}, maigre {_fin_i[1]:.2f}')
 
+        # un sélecteur fautif ne vise rien, et n'arrête pas la lecture
+        check('SVG : un selecteur CSS fautif n arrete pas la lecture (EX-316)',
+              len(_lire_svg('<style>#a > > rect{display:none}</style>'
+                            '<g id="a"><rect width="9" height="9"/></g>')[0])
+              == 1)
+
+        # Crénage du texte importé (EX-316) : « AVAV » se resserre, d'un
+        # `tspan` à l'autre aussi ; le texte de TauDrive ne bouge pas
+        _cre = [max(x for c in _lire_svg(
+            f'<text font-family="Arial" font-size="40" {a}>{t}</text>')[0]
+            for x, _ in c) for a, t in (
+                ('', 'AVAV'), ('style="font-kerning:none"', 'AVAV'),
+                ('', 'A<tspan>V</tspan>AV'))]
+        from engrave import textvec as _tv_cre
+        check('SVG : lettres rapprochees comme a l ecran (EX-316)',
+              abs(_cre[1] - _cre[0] - 3 * _tv_cre.kerning(
+                  'A', 'V', 40 * _tv_cre.em_ratio(''), '') * -1) < 0.05
+              and _cre[1] - _cre[0] > 5 and abs(_cre[2] - _cre[0]) < 1e-6,
+              f'{_cre[1]:.2f} -> {_cre[0]:.2f}')
+
         # Texte le long d'un tracé (EX-315) : un demi-cercle de rayon 40,
         # lettres dehors, calées au milieu
         _arc_t = ('<path id="p" d="M10 60A40 40 0 0 1 90 60" fill="none"/>'

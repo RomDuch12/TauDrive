@@ -349,3 +349,13 @@ TauDrive lui-même ne change pas dans cette version.
 - TauConvert le lit aussi.
   **À vérifier** : un dessin déjà importé garde ses tracés ; réimportez-le
   pour retrouver ce texte.
+
+### v1.287.0 — le texte SVG à sa vraie largeur
+
+- **Les lettres d'un SVG importé se rapprochent comme à l'écran** (« AV »,
+  « To ») : un texte sortait jusqu'à 9 % trop large et débordait de son cadre.
+  TauConvert suit (EX-316).
+- Un fichier dont la feuille de style contient un sélecteur fautif s'ouvre.
+- Le texte écrit dans TauDrive ne change pas.
+  **À vérifier** : un texte SVG réimporté est un peu plus étroit qu'avant ;
+  comparez-le à votre logiciel de dessin sur une pièce connue.

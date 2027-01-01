@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use ttf_parser::gpos::{PairAdjustment, PositioningSubtable};
 use ttf_parser::{Face, GlyphId, OutlineBuilder, PlatformId};
 
 const DOSSIER: &str = "C:/Windows/Fonts";
@@ -207,6 +208,63 @@ struct Police {
     /// Hauteur de capitale mesurée sur le dessin ; 0 si introuvable.
     capitale: f64,
     glyphes: RefCell<Glyphes>,
+    /// Rangs des lookups de crénage de `GPOS` ; rien si la police n'en a pas.
+    crenage: Option<Vec<u16>>,
+    /// Les tables `kern` lisibles, pour une police sans `GPOS`.
+    vieux: Vec<ttf_parser::kern::Subtable0<'static>>,
+    paires: RefCell<HashMap<(u16, u16), f64>>,
+}
+
+/// Les lookups du trait `kern`, pour l'écriture latine.
+fn lookups_crenage(face: &Face) -> Option<Vec<u16>> {
+    let t = face.tables().gpos?;
+    let langue = [b"latn", b"DFLT", b"dflt"]
+        .iter()
+        .find_map(|n| t.scripts.find(ttf_parser::Tag::from_bytes(n)))?
+        .default_language?;
+    let traits: Vec<_> = langue
+        .feature_indices
+        .into_iter()
+        .filter_map(|i| t.features.get(i))
+        .filter(|f| f.tag == ttf_parser::Tag::from_bytes(b"kern"))
+        .collect();
+    if traits.is_empty() {
+        return None;
+    }
+    let mut rangs: Vec<u16> = traits.iter().flat_map(|f| f.lookup_indices).collect();
+    rangs.sort_unstable();
+    rangs.dedup();
+    Some(rangs)
+}
+
+/// Les tables `kern` horizontales, si leurs paires sont dans l'ordre : un
+/// navigateur les cherche par dichotomie et ne tire rien des autres.
+fn vieux_crenage(face: &Face<'static>) -> Vec<ttf_parser::kern::Subtable0<'static>> {
+    let Some(t) = face.tables().kern else { return Vec::new() };
+    t.subtables
+        .into_iter()
+        .filter(|s| s.horizontal && !s.variable && !s.has_cross_stream)
+        .filter_map(|s| match s.format {
+            ttf_parser::kern::Format::Format0(t) => Some(t),
+            _ => None,
+        })
+        .filter(|t| t.pairs.into_iter().zip(t.pairs.into_iter().skip(1)).all(|(a, b)| a.pair <= b.pair))
+        .collect()
+}
+
+/// Ce qu'une sous-table dit d'une paire ; rien : à la suivante de le dire.
+fn paire_gpos(s: &PositioningSubtable, a: GlyphId, b: GlyphId) -> Option<f64> {
+    let PositioningSubtable::Pair(p) = s else { return None };
+    let (premier, _) = match p {
+        PairAdjustment::Format1 { coverage, sets } => sets.get(coverage.get(a)?)?.get(b)?,
+        PairAdjustment::Format2 { coverage, classes, matrix } => {
+            coverage.get(a)?;
+            // classe 0 : « tous les autres », la suite a son mot à dire
+            let c2 = classes.1.get(b);
+            matrix.get((classes.0.get(a), c2)).filter(|_| c2 != 0)?
+        }
+    };
+    Some(f64::from(premier.x_advance))
 }
 
 pub(crate) struct Crayon {
@@ -383,6 +441,9 @@ impl Police {
         let mut p = Police {
             upem: f64::from(face.units_per_em()),
             table: table_caracteres(&face),
+            crenage: lookups_crenage(&face),
+            vieux: vieux_crenage(&face),
+            paires: RefCell::default(),
             face,
             capitale: 0.0,
             glyphes: RefCell::default(),
@@ -424,6 +485,25 @@ impl Police {
 
     fn echelle(&self, taille: f64) -> f64 {
         taille / self.hauteur().unwrap_or_else(|| f64::from(self.face.ascender()))
+    }
+
+    /// Rapprochement de deux glyphes voisins, en unités de la police.
+    fn crenage(&self, a: Option<GlyphId>, b: Option<GlyphId>) -> f64 {
+        let (Some(a), Some(b)) = (a, b) else { return 0.0 };
+        *self.paires.borrow_mut().entry((a.0, b.0)).or_insert_with(|| {
+            if let (Some(rangs), Some(t)) = (&self.crenage, self.face.tables().gpos) {
+                return rangs
+                    .iter()
+                    .filter_map(|&n| t.lookups.get(n))
+                    .filter_map(|l| {
+                        (0..l.subtables.len())
+                            .filter_map(|i| l.subtables.get::<PositioningSubtable>(i))
+                            .find_map(|s| paire_gpos(&s, a, b))
+                    })
+                    .sum();
+            }
+            self.vieux.iter().filter_map(|t| t.glyphs_kerning(a, b)).map(f64::from).sum()
+        })
     }
 
     fn avance(&self, g: GlyphId) -> f64 {
@@ -557,18 +637,38 @@ impl Polices {
         Ok(p.hauteur().filter(|_| p.upem > 0.0).map_or(0.7, |c| c / p.upem))
     }
 
-    /// Largeur d'avance d'une ligne.
-    pub fn largeur(&mut self, texte: &str, taille: f64, spec: &str) -> Resultat<f64> {
+    /// Rapprochement (négatif) ou écart entre deux caractères voisins.
+    pub fn crenage(&mut self, a: char, b: char, taille: f64, spec: &str) -> Resultat<f64> {
+        let p = self.police(spec)?;
+        Ok(p.crenage(p.glyphe(a), p.glyphe(b)) * p.echelle(taille))
+    }
+
+    /// Largeur d'avance d'une ligne. `serre` : selon les paires de la police.
+    pub fn largeur(&mut self, texte: &str, taille: f64, spec: &str, serre: bool) -> Resultat<f64> {
         if texte.is_empty() {
             return Ok(0.0);
         }
         let p = self.police(spec)?;
-        let total: f64 = texte.chars().map(|c| p.glyphe(c).map_or(p.upem * 0.3, |g| p.avance(g))).sum();
+        let (mut total, mut avant) = (0.0, None);
+        for g in texte.chars().map(|c| p.glyphe(c)) {
+            if serre {
+                total += p.crenage(avant, g);
+            }
+            avant = g;
+            total += g.map_or(p.upem * 0.3, |g| p.avance(g));
+        }
         Ok(total * p.echelle(taille))
     }
 
     /// Contours d'une ligne, sur sa ligne de base, début en x = 0.
-    pub fn contours(&mut self, texte: &str, taille: f64, spec: &str, tolerance: f64) -> Resultat<Vec<Polyligne>> {
+    pub fn contours(
+        &mut self,
+        texte: &str,
+        taille: f64,
+        spec: &str,
+        tolerance: f64,
+        serre: bool,
+    ) -> Resultat<Vec<Polyligne>> {
         if texte.is_empty() || !(taille > 0.0) {
             return Ok(Vec::new());
         }
@@ -577,8 +677,14 @@ impl Polices {
         let tol = (tolerance / echelle).max(1e-3);
         let mut x = 0.0;
         let mut glyphes = Vec::new();
+        let mut avant = None;
         for c in texte.chars() {
-            let Some(g) = p.glyphe(c) else {
+            let trouve = p.glyphe(c);
+            if serre {
+                x += p.crenage(avant, trouve);
+            }
+            avant = trouve;
+            let Some(g) = trouve else {
                 x += p.upem * 0.3; // caractère absent : espace
                 continue;
             };

@@ -574,7 +574,7 @@ def _tag(element) -> str:
 _HERITEES = ('font-size', 'font-family', 'text-anchor', 'visibility',
              'letter-spacing', 'font-weight', 'font-style', 'fill',
              'stroke', 'fill-opacity', 'stroke-opacity', 'white-space',
-             'dominant-baseline', 'efface')
+             'dominant-baseline', 'font-kerning', 'efface')
 
 #: Propriétés de présentation lues sur un élément.
 _PRESENTATION = _HERITEES[:-1] + ('display', 'opacity', 'font')
@@ -755,6 +755,8 @@ class _Styles:
         self.par_cle.setdefault(cle, []).append((poids, suite, corps))
 
     def _vise(self, e, suite: list, parents: dict) -> bool:
+        if suite[-1] == '>':                     # « a > > b » ne vise rien
+            return False
         tag, classes, ids = suite[-1]
         if (tag not in ('*', _tag(e)) or not ids <= {e.get('id')}
                 or not classes <= set((e.get('class') or '').split())):
@@ -976,7 +978,7 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
     faits: dict = {}
 
     def style_de(n: int) -> tuple:
-        """`(police, hauteur de capitale, entre-lettres, base)`."""
+        """`(police, hauteur de capitale, entre-lettres, base, crénée)`."""
         if n not in faits:
             p = styles[n]
             taille = _font_size(p.get('font-size'), 16.0)
@@ -987,18 +989,19 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
             # capitale. Sans la conversion, le texte sortait 40 % trop grand.
             faits[n] = (police, taille * textvec.em_ratio(police), ecart,
                         taille * _BASES.get(p.get('dominant-baseline', ''),
-                                            0.0))
+                                            0.0),
+                        p.get('font-kerning', '').strip().lower() != 'none')
         return faits[n]
 
     # blocs : [ancre, début, fin, [(texte, x, y, capitale, police, voie,
-    # avance)]] ; le long d'un tracé, x est une distance et y un écart
+    # avance, crénée)]] ; le long d'un tracé, x est une distance et y un écart
     blocs: list[list] = []
     cx = cy = 0.0
     suivie = None
     i = 0
     while i < len(lettres):
         n = lettres[i][1]
-        police, capitale, ecart, base = style_de(n)
+        police, capitale, ecart, base, serre = style_de(n)
         pose = [places[k].get(i) for k in ('x', 'y', 'dx', 'dy')]
         voie, quitte = voies[n], suivie
         suivie = voie
@@ -1023,10 +1026,16 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
                and not any(j in v for v in places.values())):
             j += 1
         mot = ''.join(c for c, _ in lettres[i:j])
-        avance = textvec.advance_width(mot, capitale, police)
+        avance = textvec.advance_width(mot, capitale, police, kern=serre)
+        if (serre and j < len(lettres) and voies[lettres[j][1]] is voie
+                and j not in places['x'] and j not in places['y']
+                and style_de(lettres[j][1])[:2] == (police, capitale)):
+            # la paire se lit aussi d'un `tspan` au suivant
+            avance += textvec.kerning(mot[-1], lettres[j][0], capitale,
+                                      police)
         if mot.strip():
             blocs[-1][3].append((mot, cx, cy + base, capitale, police, voie,
-                                 avance))
+                                 avance, serre))
         cx += avance + ecart
         blocs[-1][2] = cx
         i = j
@@ -1035,7 +1044,7 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
     for ancre, debut, fin, suites in blocs:
         decale = {'middle': (debut - fin) / 2, 'end': debut - fin}.get(
             ancre, 0.0)
-        for mot, x, y, capitale, police, voie, avance in suites:
+        for mot, x, y, capitale, police, voie, avance, serre in suites:
             pose = None
             if voie is not None:
                 # chaque lettre se pose par son milieu, et tourne avec le
@@ -1044,7 +1053,8 @@ def _text_polylines(enfant, tolerance: float, ask, rapport: dict,
                 if pose is None:
                     continue
             for poly in textvec.outline(mot, capitale, police,
-                                        tolerance_mm=tolerance):
+                                        tolerance_mm=tolerance,
+                                        kern=serre):
                 if pose is not None:
                     ox, oy, c, s = pose
                     out.append([(ox + (px - avance / 2) * c - (y - py) * s,

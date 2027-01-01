@@ -624,14 +624,122 @@ def _glyph_contours(font_path: str, glyph_set, name: str,
     return contours
 
 
+def _paires_gpos(font) -> list | None:
+    """Les lookups de crénage de `GPOS`, ou `None` si la police n'en a pas.
+
+    Chacun est la liste de ses sous-tables `PairPos`, dans l'ordre.
+    """
+    table = font['GPOS'].table if 'GPOS' in font else None
+    if (table is None or not table.ScriptList or not table.FeatureList
+            or not table.LookupList):
+        return None
+    scripts = {s.ScriptTag: s.Script for s in table.ScriptList.ScriptRecord}
+    script = next((scripts[t] for t in ('latn', 'DFLT', 'dflt')
+                   if t in scripts), None)
+    langue = script.DefaultLangSys if script else None
+    if langue is None:
+        return None
+    traits = [table.FeatureList.FeatureRecord[i] for i in langue.FeatureIndex]
+    rangs = {n for t in traits if t.FeatureTag == 'kern'
+             for n in t.Feature.LookupListIndex}
+    if not any(t.FeatureTag == 'kern' for t in traits):
+        return None
+    lookups = []
+    for n in sorted(rangs):
+        # le type 9 n'est qu'une adresse plus longue
+        sous = [getattr(s, 'ExtSubTable', s)
+                for s in table.LookupList.Lookup[n].SubTable]
+        lookups.append([(s, frozenset(s.Coverage.glyphs)) for s in sous
+                        if type(s).__name__ == 'PairPos'])
+    return lookups
+
+
+def _paire_gpos(lookups: list, a: str, b: str) -> float:
+    total = 0.0
+    for sous in lookups:
+        for s, couverts in sous:
+            if a not in couverts:
+                continue
+            if s.Format == 1:
+                paires = s.PairSet[s.Coverage.glyphs.index(a)]
+                v = next((p for p in paires.PairValueRecord
+                          if p.SecondGlyph == b), None)
+            else:
+                c1 = s.ClassDef1.classDefs.get(a, 0)
+                c2 = s.ClassDef2.classDefs.get(b, 0)
+                # classe 0 : « tous les autres », la suite a son mot à dire
+                v = (s.Class1Record[c1].Class2Record[c2]
+                     if c2 and c1 < len(s.Class1Record)
+                     and c2 < s.Class2Count else None)
+            if v is not None:
+                total += getattr(v.Value1, 'XAdvance', 0) or 0
+                break
+    return total
+
+
+#: police → (lookups GPOS, tables `kern`, paires déjà cherchées)
+_crenages: dict[str, tuple] = {}
+
+
+def _triee(font, paires: dict) -> bool:
+    """Vrai si la table `kern` est dans l'ordre que la norme impose.
+
+    Celle d'Elephant ne l'est pas : un navigateur, qui la cherche par
+    dichotomie, n'y trouve rien et écrit sans crénage. Nous aussi.
+    """
+    rangs = [(font.getGlyphID(a), font.getGlyphID(b)) for a, b in paires]
+    return all(u <= v for u, v in zip(rangs, rangs[1:]))
+
+
+def _crenage(font_path: str, a: str | None, b: str | None) -> float:
+    """Rapprochement de deux glyphes voisins, en unités de la police."""
+    if a is None or b is None:
+        return 0.0
+    if font_path not in _crenages:
+        font = _load(font_path)[0]
+        try:
+            gpos = _paires_gpos(font)
+        except Exception as e:                     # noqa: BLE001
+            avale('police : crénage GPOS illisible', e)
+            gpos = None
+        vieux: list[dict] = []
+        if gpos is None and 'kern' in font:
+            try:
+                # bits bas : horizontal, sans minimum ni travers ; chez Apple
+                # l'horizontal se dit 0
+                vieux = [t.kernTable for t in font['kern'].kernTables
+                         if getattr(t, 'format', None) == 0
+                         and (t.coverage & 0xE0 == 0 if t.apple
+                              else t.coverage & 7 == 1)
+                         and _triee(font, t.kernTable)]
+            except Exception as e:                 # noqa: BLE001
+                avale('police : table kern illisible', e)
+        _crenages[font_path] = (gpos, vieux, {})
+    gpos, vieux, faites = _crenages[font_path]
+    if (a, b) not in faites:
+        faites[a, b] = (_paire_gpos(gpos, a, b) if gpos is not None
+                        else float(sum(t.get((a, b), 0) for t in vieux)))
+    return faites[a, b]
+
+
+def kerning(a: str, b: str, size_mm: float, font_path: str = '') -> float:
+    """Rapprochement (négatif) ou écart entre deux caractères voisins."""
+    font_path = font_path or default_font_path()
+    font, upem, cmap = _load(font_path)
+    return (_crenage(font_path, _glyph_for(cmap, a), _glyph_for(cmap, b))
+            * _scale_for(font, upem, size_mm, measured_cap(font_path)))
+
+
 def outline(text: str, size_mm: float, font_path: str = '',
             tolerance_mm: float = 0.02,
-            measured: bool = True) -> list[Polyline]:
+            measured: bool = True, kern: bool = False) -> list[Polyline]:
     """Contours d'**une ligne**, posée sur la ligne de base, début en x = 0.
 
     Le placement — alignement, interligne — relève de `layout`.
     `measured` : hauteur de capitale mesurée quand la police ne la
-    déclare pas — voir `_scale_for`.
+    déclare pas — voir `_scale_for`. `kern` : lettres rapprochées selon les
+    paires de la police, comme le dessin importé les montrait ; le texte de
+    TauDrive ne l'est pas, sa gravure ne doit pas bouger.
     """
     # une taille nulle ou négative — un document abîmé — ne dessine rien,
     # au lieu d'arrêter le calcul sur une division par zéro
@@ -648,8 +756,12 @@ def outline(text: str, size_mm: float, font_path: str = '',
 
     glyphes: list[list[Polyline]] = []
     pen_x = 0.0
+    avant = None
     for ch in text:
         name = _glyph_for(cmap, ch)
+        if kern:
+            pen_x += _crenage(font_path, avant, name)
+        avant = name
         if name is None or name not in glyph_set:
             pen_x += upem * 0.3           # caractère absent : espace
             continue
@@ -711,7 +823,7 @@ def _lier(glyphes: list[list[Polyline]]) -> list[Polyline]:
 
 
 def advance_width(text: str, size_mm: float, font_path: str = '',
-                  measured: bool = True) -> float:
+                  measured: bool = True, kern: bool = False) -> float:
     """Largeur d'avance d'une ligne, sans la dessiner."""
     if not text:
         return 0.0
@@ -721,8 +833,12 @@ def advance_width(text: str, size_mm: float, font_path: str = '',
                        measured_cap(font_path) if measured else 0.0)
     hmtx = font['hmtx']
     total = 0.0
+    avant = None
     for ch in text:
         name = _glyph_for(cmap, ch)
+        if kern:
+            total += _crenage(font_path, avant, name)
+        avant = name
         total += upem * 0.3 if name is None or name not in hmtx.metrics \
             else hmtx[name][0]
     return total * scale

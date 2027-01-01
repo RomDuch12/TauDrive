@@ -218,7 +218,7 @@ impl Traceur {
         let capitale = taille * polices.rapport_cadratin(&police)?;
         let echelle = if esp.tz == 0.0 { 1.0 } else { esp.tz / 100.0 };
         let espaces = texte.matches(' ').count() as f64;
-        let propre = polices.largeur(texte, capitale, &police)?;
+        let propre = polices.largeur(texte, capitale, &police, false)?;
         let mut serre = 1.0;
         if rendu.voulue > 0.0 && propre > 0.0 {
             serre = rendu.voulue * taille / propre;
@@ -236,7 +236,7 @@ impl Traceur {
         }
         // la tolérance vaut sur la pièce, pas dans le repère du texte
         let tol = tolerance_avant(self.tolerance / PT_MM, compose(tm, self.ctm));
-        let mut contours = polices.contours(texte, capitale, &police, tol)?;
+        let mut contours = polices.contours(texte, capitale, &police, tol, false)?;
         if contours.is_empty() {
             return Ok(avance);
         }
@@ -251,11 +251,11 @@ impl Traceur {
             for c in texte.chars() {
                 let lettre: &str = c.encode_utf8(&mut tampon);
                 if !c.is_whitespace() {
-                    for poly in polices.contours(lettre, capitale, &police, tol)? {
+                    for poly in polices.contours(lettre, capitale, &police, tol, false)? {
                         contours.push(poly.into_iter().map(|(px, py)| (px * serre + x, py)).collect());
                     }
                 }
-                x += polices.largeur(lettre, capitale, &police)? * serre + esp.tc + if c == ' ' { esp.tw } else { 0.0 };
+                x += polices.largeur(lettre, capitale, &police, false)? * serre + esp.tc + if c == ' ' { esp.tw } else { 0.0 };
             }
         }
         self.pose(contours, compose([echelle, 0.0, 0.0, 1.0, 0.0, esp.ts], tm));
