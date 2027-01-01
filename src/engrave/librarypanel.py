@@ -777,9 +777,9 @@ class DrawingLibrary(QWidget):
         if not formes or entry is None:
             return
         from . import geometry as G
-        from .toolpath import group_zones, shape_polylines
-        # posées, elles seront groupées : on les montre ainsi
-        zones = group_zones(formes, ensemble=True)
+        from .toolpath import shape_polylines
+        # montrées comme elles seront posées
+        zones = drawings.zones_posees(entry, formes)
         polys = [p for forme in formes
                  for p in shape_polylines(forme, zone=zones.get(forme.id))]
         if not polys:
@@ -845,11 +845,12 @@ class DrawingLibrary(QWidget):
         import copy as _copy
 
         from .model import _new_id
-        neuves, liens = [], {}
+        neuves, liens, groupes = [], {}, {}
         for forme in self._full[1]:
             fraiche = _copy.deepcopy(forme)
             fraiche.id = liens[forme.id] = _new_id()
-            fraiche.group = ''
+            if forme.group:
+                fraiche.group = groupes.setdefault(forme.group, _new_id())
             neuves.append(fraiche)
         # le texte lisible d'une plaque suit **son** code, celui qu'on
         # vient de poser : le lien gardait l'identifiant du fichier, et

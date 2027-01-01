@@ -668,3 +668,14 @@ TauDrive lui-même ne change pas dans cette version.
   outil vide, ou impulsion, fréquence, puissance, vitesse différentes (EX-352).
   **À vérifier** : désigner le magasin actuel de la machine, puis exporter un
   travail habituel et lire les écarts annoncés.
+
+### v1.321.0 — une plaque copiée garde son texte d'accord avec son code
+
+- *Coller*, *Dupliquer l'onglet* et *Traitement* laissaient le texte de la plaque
+  copiée attaché au code d'origine : changer le numéro de l'une changeait le texte
+  de l'autre. Chaque copie suit maintenant son propre code (EX-353).
+- *Coller* garde l'ordre de gravure de l'original (EX-353).
+- Une plaque prise dans la bibliothèque grave ce qu'elle gravait : un texte rempli
+  sur un fond rempli s'y creusait (EX-354).
+  **À vérifier** : les plaques codées collées avec une version précédente, dans
+  les dessins déjà enregistrés — leur texte peut encore suivre l'autre code.

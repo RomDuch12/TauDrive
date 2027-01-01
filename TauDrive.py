@@ -1390,6 +1390,91 @@ def autotest() -> int:
               not _coup_rn and _hist_rn.depth() == (0, 2)
               and len(_hist_rn.redo().shapes) == 1, f'{_hist_rn.depth()}')
 
+        # une copie de plaque codée : son texte suit son code, par tous les
+        # chemins, et l'ordre de gravure reste
+        from engrave.model import Code as _Code_cp
+        _mal_cp, _onglets_cp = [], window.tabs.count()
+        _devant_cp = window.tabs.currentWidget()
+        _choix_cp = window.canvas.selected_ids()
+        _presse_cp = getattr(window, '_clipboard', None)
+
+        def _plaque_cp():
+            window.new_tab()
+            d = window.document
+            c = d.add(_Code_cp(data='A1'))
+            d.add(Rect(width=30, height=12))
+            d.add(Text(text='A1', size_mm=2, follows=c.id))
+            window.canvas.reload()
+            window._refresh_list()
+            window.canvas.select_many([s.id for s in d.shapes])
+
+        def _juge_cp(nom, formes):
+            if ([type(s) for s in formes] != [_Code_cp, Rect, Text]
+                    or formes[2].follows != formes[0].id):
+                _mal_cp.append(nom)
+        _plaque_cp()
+        window._duplicate()
+        _juge_cp('dupliquer', window.document.shapes[3:])
+        _plaque_cp()
+        window._copy()
+        window._paste()
+        _juge_cp('coller', window.document.shapes[3:])
+        _juge_cp('original', window.document.shapes[:3])
+        window.new_tab()
+        window._paste()
+        _juge_cp('coller ailleurs', window.document.shapes)
+        window._duplicate_tab()
+        _juge_cp('dupliquer l\'onglet', window.document.shapes)
+        while window.tabs.count() > _onglets_cp:
+            window._close_tab(window.tabs.count() - 1)
+        window._clipboard = _presse_cp
+        check('copies : le texte d\'une plaque suit le code de sa copie '
+              '(EX-353)', not _mal_cp, f'{_mal_cp}')
+
+        # une plaque prise dans la bibliothèque grave ce qu'elle gravait
+        from engrave import drawings as _bib_ge
+        from engrave import toolpath as _tp_ge
+        import dataclasses as _dc_ge
+        _mal_ge, _dos_ge = [], _bib_ge.user_dir
+        _rec_ge = _dc_ge.replace(PRESET_RECIPES[1], hatch_mm=0.2)
+        with tempfile.TemporaryDirectory() as _tmp_ge:
+            try:
+                _bib_ge.user_dir = lambda: pathlib.Path(_tmp_ge)
+                for _cas_ge in ('séparées', 'groupées', 'écartées'):
+                    _doc_ge = Document(name=_cas_ge)
+                    _doc_ge.add(Rect(width=30, height=12, recipe=_rec_ge))
+                    _doc_ge.add(Text(text='AB', size_mm=5, recipe=_rec_ge,
+                                     x=40 if _cas_ge == 'écartées' else 0))
+                    if _cas_ge == 'groupées':
+                        _doc_ge.group([s.id for s in _doc_ge.shapes])
+                    _ent_ge = _bib_ge.add_shapes(_doc_ge.shapes, _cas_ge)
+                    _vus_ge = _bib_ge.preview(_ent_ge)[0]
+                    window.new_tab()
+                    window._library_insert(_ent_ge)
+                    _la_ge = window.document
+
+                    def _long_ge(d):
+                        return _tp_ge.total_length_mm(
+                            _tp_ge.build_passes(d, optimize=False))
+                    if abs(_long_ge(_la_ge) - _long_ge(_doc_ge)) > 1e-3:
+                        _mal_ge.append(f'{_cas_ge} : gravure')
+                    _z_ge = _tp_ge.group_zones(_la_ge.shapes)
+                    if len(_vus_ge) != sum(
+                            len(_tp_ge.shape_polylines(s, zone=_z_ge.get(s.id)))
+                            for s in _la_ge.shapes):
+                        _mal_ge.append(f'{_cas_ge} : aperçu')
+                    if (bool(_la_ge.shapes[0].group)
+                            != (_cas_ge != 'séparées')
+                            or len(window.canvas.selected_ids()) != 2):
+                        _mal_ge.append(f'{_cas_ge} : groupe')
+                    window._close_tab(window.tabs.count() - 1)
+            finally:
+                _bib_ge.user_dir = _dos_ge
+        window.tabs.setCurrentWidget(_devant_cp)
+        window.canvas.select_many(_choix_cp)
+        check('bibliothèque : une plaque posée grave ce qu\'elle gravait '
+              '(EX-354)', not _mal_ge, f'{_mal_ge}')
+
         # exporter par-dessus un fichier : une panne laisse l'ancien intact
         from engrave import biblio as _bib_ex, couples as _cpl_ex
         from engrave import settingsio as _sio_ex

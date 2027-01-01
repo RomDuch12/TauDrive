@@ -48,7 +48,8 @@ def cache_dir() -> pathlib.Path:
 #: Version des vignettes, dans leur clé : changée quand ce qu'elles
 #: retiennent se calcule autrement. 2 : un DXF à sa vraie taille (EX-251)
 #: — une vignette d'avant annonçait encore 150 m pour un dessin de 150 mm.
-FORMAT = 2
+#: 3 : une plaque remplie telle qu'elle sera posée (EX-354).
+FORMAT = 3
 
 
 def key_for(path: str | pathlib.Path) -> str:

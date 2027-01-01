@@ -1035,6 +1035,20 @@ class Document:
             else:
                 copie.group = ''
 
+    @staticmethod
+    def relink_copies(copies, liens: dict[str, str]) -> None:
+        """**Le texte d'une plaque suit le code de la copie**, pas celui de
+        l'original. `liens` : identifiant de l'original → de la copie.
+
+        Sans cela, retaper la donnée de l'original changeait aussi le texte
+        lisible de la copie, et deux plaques partaient avec des numéros
+        qui se contredisent.
+        """
+        for copie in copies:
+            suivi = getattr(copie, 'follows', '')
+            if suivi and suivi in liens:
+                copie.follows = liens[suivi]
+
     def ungroup(self, shape_ids) -> int:
         """Défait les groupes touchés par la sélection. Rend le nombre de
         formes libérées."""

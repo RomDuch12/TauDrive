@@ -419,6 +419,26 @@ def load(entry: Entry, recipe=None, units_mm: float | None = None,
     return list(shapes)
 
 
+def en_bloc(entry: Entry, shapes) -> bool:
+    """Ce dessin se pose-t-il groupé ?
+
+    Un groupe est l'unité du pair-impair : un texte rempli posé sur un fond
+    rempli s'y creuse. C'est ce qu'on attend d'un DXF ; une plaque rangée
+    avec ses process, elle, doit graver ce qu'elle gravait. Elle garde
+    alors les groupes qu'elle avait.
+    """
+    if entry.suffix() != '.taudrive':
+        return True
+    from .toolpath import group_zones
+    return group_zones(shapes) == group_zones(shapes, ensemble=True)
+
+
+def zones_posees(entry: Entry, shapes) -> dict:
+    """Le remplissage des formes telles qu'elles seront posées."""
+    from .toolpath import group_zones
+    return group_zones(shapes, ensemble=en_bloc(entry, shapes))
+
+
 def preview(entry: Entry, recipe=None, progress=None):
     """Contours **exacts** d'un dessin. Vide s'il est illisible.
 
@@ -428,15 +448,14 @@ def preview(entry: Entry, recipe=None, progress=None):
     """
     from . import geometry as G
     from .dxfimport import Cancelled
-    from .toolpath import group_zones, shape_polylines
+    from .toolpath import shape_polylines
     try:
         shapes = load(entry, recipe=recipe, progress=progress)
     except Cancelled:
         raise
     except Exception:
         return [], None
-    # posées, ses formes seront groupées : l'aperçu les remplit de même
-    zones = group_zones(shapes, ensemble=True)
+    zones = zones_posees(entry, shapes)
     polys = [p for shape in shapes
              for p in shape_polylines(shape, zone=zones.get(shape.id))]
     return polys, (G.bounds(polys) if polys else None)

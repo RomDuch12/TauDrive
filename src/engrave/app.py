@@ -5517,7 +5517,7 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
-        copies, paires = [], []
+        copies, paires, liens = [], [], {}
         for forme in originaux:
             try:
                 copie = serialize.shape_from_dict(
@@ -5528,12 +5528,14 @@ class MainWindow(QMainWindow):
             copie.group = ''
             copies.append(self.document.add(copie))
             paires.append((copie, forme.group))
+            liens[forme.id] = copie.id
         if not copies:
             QMessageBox.warning(self, 'Traitement', 'Copie impossible.')
             return
         # les groupes de l'original, sous des noms neufs — voir
         # `Document.regroup_copies`
         self.document.regroup_copies(paires)
+        self.document.relink_copies(copies, liens)
 
         treatment.apply(copies, **dialog.values())
         treatment.separate(originaux)
@@ -5668,16 +5670,23 @@ class MainWindow(QMainWindow):
         for shape in shapes:
             self.document.add(shape)
         # un dessin de bibliothèque est un tout : il se déplace et se
-        # redimensionne d'un bloc, comme un DXF importé
-        if len(shapes) > 1:
+        # redimensionne d'un bloc, comme un DXF importé — sauf si le
+        # grouper changeait ce qu'il grave
+        bloc = drawings.en_bloc(entry, shapes)
+        if bloc and len(shapes) > 1:
             self.document.group([s.id for s in shapes])
         self._leave_library()
         self.canvas.reload()
         self._refresh_list()
-        self.canvas.select(shapes[0].id)
+        if bloc:
+            self.canvas.select(shapes[0].id)
+        else:
+            self.canvas.select_many([s.id for s in shapes])
         self._touch()
         self.statusBar().showMessage(
-            f'« {entry.name} » posé — F2 pour le mettre à la cote', 6000)
+            f'« {entry.name} » posé — F2 pour le mettre à la cote'
+            + ('' if bloc else '. Ses formes restent séparées : les grouper '
+               'changerait leur remplissage'), 6000 if bloc else 9000)
 
     def _duplicate(self) -> None:
         """Duplique la sélection **à côté**, pas par-dessus.
@@ -5709,14 +5718,7 @@ class MainWindow(QMainWindow):
             if copie is not None:
                 copies.append(copie)
                 liens[shape_id] = copie.id
-        # **Le texte d'une plaque suit le code de la copie**, pas celui de
-        # l'original. Sans cela, retaper la donnée de l'original changeait
-        # aussi le texte lisible de la copie, et deux plaques partaient
-        # avec des numéros qui se contredisent.
-        for copie in copies:
-            suivi = getattr(copie, 'follows', '')
-            if suivi and suivi in liens:
-                copie.follows = liens[suivi]
+        self.document.relink_copies(copies, liens)
         # une copie de groupe est un nouveau groupe, pas un ajout à
         # l'ancien ; une forme qui n'était pas groupée ne l'est pas plus en
         # copie — voir `Document.regroup_copies`
@@ -6497,9 +6499,13 @@ class MainWindow(QMainWindow):
             # identifiants neufs : deux onglets ne doivent pas se partager
             # une forme sans le savoir. L'appartenance à un groupe passe
             # par un nom, pas par un identifiant : elle survit.
-            for forme in brut.get('shapes', []):
-                copie.shapes.append(
-                    serialize.shape_from_dict(dict(forme), new_id=True))
+            liens = {}
+            for source_f, forme in zip(source.document.shapes,
+                                       brut.get('shapes', [])):
+                neuve = serialize.shape_from_dict(dict(forme), new_id=True)
+                liens[source_f.id] = neuve.id
+                copie.shapes.append(neuve)
+            copie.relink_copies(copie.shapes, liens)
         except Exception as exc:
             QMessageBox.warning(self, 'Dupliquer l\'onglet',
                                 f'Copie impossible : {exc}')
@@ -6581,7 +6587,10 @@ class MainWindow(QMainWindow):
         if not shapes:
             self.statusBar().showMessage('Rien à copier', 2000)
             return
-        self._clipboard = [serialize.shape_to_dict(s) for s in shapes]
+        # l'ordre du document, qui est celui de la gravure
+        voulues = {s.id for s in shapes}
+        self._clipboard = [serialize.shape_to_dict(s)
+                           for s in self.document.shapes if s.id in voulues]
         self.statusBar().showMessage(
             f'{len(shapes)} forme(s) copiée(s) — Ctrl+V pour coller ici ou '
             f'dans un autre onglet', 5000)
@@ -6597,7 +6606,7 @@ class MainWindow(QMainWindow):
         if not getattr(self, '_clipboard', None) or self.canvas is None:
             self.statusBar().showMessage('Le presse-papiers est vide', 2000)
             return
-        colles, paires = [], []
+        colles, paires, liens = [], [], {}
         for data in self._clipboard:
             try:
                 forme = serialize.shape_from_dict(dict(data), new_id=True)
@@ -6612,6 +6621,8 @@ class MainWindow(QMainWindow):
             groupe, forme.group = forme.group, ''
             colles.append(self.document.add(forme))
             paires.append((forme, groupe))
+            if data.get('id'):
+                liens[data['id']] = forme.id
         if not colles:
             self.statusBar().showMessage('Collage impossible', 3000)
             return
@@ -6619,6 +6630,13 @@ class MainWindow(QMainWindow):
         # une forme copiée seule reste seule — voir
         # `Document.regroup_copies`
         self.document.regroup_copies(paires)
+        self.document.relink_copies(colles, liens)
+        for forme in colles:
+            # texte collé sans son code dans un autre document : il ne suit
+            # plus rien
+            if (getattr(forme, 'follows', '')
+                    and self.document.get(forme.follows) is None):
+                forme.follows = ''
         self.canvas.reload()
         self._refresh_list()
         self.canvas.select_many([c.id for c in colles])
