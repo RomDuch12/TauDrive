@@ -1372,6 +1372,24 @@ def autotest() -> int:
         check('numéros de série : un numéro déjà exporté est signalé (EX-348)',
               not _mal_ns, f'{_mal_ns}')
 
+        # renommer le travail n'est pas un coup, et ne coûte pas « Refaire »
+        from engrave.history import History as _Hist_rn
+        _doc_rn = Document(name='avant')
+        _hist_rn = _Hist_rn(_doc_rn)
+        _doc_rn.add(Rect(width=5, height=5))
+        _hist_rn.record(_doc_rn)
+        _doc_rn.name = 'après'
+        _coup_rn = _hist_rn.record(_doc_rn)
+        _doc_rn.add(Rect(width=7, height=5))
+        _hist_rn.record(_doc_rn)
+        _hist_rn.undo()
+        _vu_rn = _hist_rn.undo()
+        _vu_rn.name = 'après'
+        _hist_rn.record(_vu_rn)
+        check('annuler : renommer le travail ne vide pas « Refaire » (EX-351)',
+              not _coup_rn and _hist_rn.depth() == (0, 2)
+              and len(_hist_rn.redo().shapes) == 1, f'{_hist_rn.depth()}')
+
         # exporter par-dessus un fichier : une panne laisse l'ancien intact
         from engrave import biblio as _bib_ex, couples as _cpl_ex
         from engrave import settingsio as _sio_ex

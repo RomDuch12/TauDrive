@@ -46,7 +46,13 @@ class History:
         sens dès qu'on repart dans une autre direction.
         """
         state = self._snap(document)
-        if state == self._states[self._index]:
+        garde = self._states[self._index]
+        # Le nom du travail ne s'annule pas — voir `_apply_history`. Compté
+        # comme un coup, il donnait un « Annulé » sans effet ; et une fois
+        # remonté avant lui, le moindre rafraîchissement croyait à une
+        # modification et vidait « Refaire ».
+        if {**state, 'name': ''} == {**garde, 'name': ''}:
+            garde['name'] = state.get('name')
             return False
         del self._states[self._index + 1:]
         self._states.append(state)

@@ -650,3 +650,11 @@ TauDrive lui-même ne change pas dans cette version.
   process, des codes ou des montages par-dessus un fichier existant : si le
   disque est plein ou le partage perdu, l'ancien fichier reste intact (EX-350).
   **À vérifier** : rien de particulier ; les fichiers produits sont les mêmes.
+
+### v1.319.0 — « Refaire » ne se vide plus après un renommage
+
+- Renommer un travail comptait comme un coup : *Annuler* pouvait répondre
+  « Annulé » sans rien changer, puis « Refaire » se vider tout seul. Le nom ne
+  compte plus (EX-351).
+  **À vérifier** : rien de particulier ; le nom du travail reste, comme avant,
+  quand on annule.
