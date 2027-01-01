@@ -558,3 +558,14 @@ TauDrive lui-même ne change pas dans cette version.
   son encodage ; de même l'import d'un fichier de montages (EX-339).
   **À vérifier** : rien à refaire ; si le message paraît au démarrage, réparer
   ou remplacer le fichier qu'il nomme.
+
+### v1.309.0 — réparer un job déplacé
+
+- *Fichier ▸ Réparer un job déplacé…* : un dossier de job déplacé, renommé ou
+  recopié redevient lisible par la machine. Son CLJOB désigne de nouveau les
+  .ISO là où ils sont ; un dossier entier se répare d'un coup, séries et
+  morceaux compris (EX-340).
+- L'original est gardé à côté (« .avant »), et rien n'est écrit s'il manque un
+  .ISO (EX-340).
+  **À vérifier** : au premier usage, le chemin « Vu par la machine » proposé,
+  et que la machine ouvre bien le job réparé.

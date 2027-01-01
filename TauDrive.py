@@ -8750,6 +8750,49 @@ def autotest() -> int:
               and _lot.common_recipe(formes_lot) is not None,
               f'mêlée → {PRESET_RECIPES[2].name}')
 
+        # un job déplacé : réparé, il vaut l'export fait au nouvel endroit
+        import shutil as _sh_rj
+        from engrave import iso as _iso_rj
+        from engrave import reparation as _rj
+        _mal_rj = []
+        with tempfile.TemporaryDirectory() as _tmp_rj:
+            _ici_rj = pathlib.Path(_tmp_rj)
+            _doc_rj = Document(name='Serie')
+            _doc_rj.add(Rect(width=20, height=8, recipe=PRESET_RECIPES[1]))
+            _doc_rj.copies = 2
+            _neuf_rj = r'\\poste\A & B\lot'
+            _iso_rj.export(_doc_rj, _ici_rj / 'a',
+                           machine_iso_dir=r'C:\TauDrive\vieux')
+            _iso_rj.export(_doc_rj, _ici_rj / 't', machine_iso_dir=_neuf_rj)
+            _b_rj = _ici_rj / 'lot'
+            _sh_rj.move(_ici_rj / 'a', _b_rj)
+            _jobs_rj = [_rj.lire(c, _b_rj) for c in _rj.chercher(_b_rj)]
+            for _j_rj in _jobs_rj:
+                _vieux_rj = _j_rj.octets
+                _copie_rj = _rj.reparer(_j_rj, _neuf_rj)
+                _vrai_rj = _ici_rj / 't' / _j_rj.chemin.relative_to(_b_rj)
+                if (_j_rj.chemin.read_bytes() != _vrai_rj.read_bytes()
+                        or _copie_rj.read_bytes() != _vieux_rj
+                        or _rj.lire(_j_rj.chemin, _b_rj).etat(_neuf_rj)
+                        != _rj.JUSTE):
+                    _mal_rj.append(_j_rj.chemin.name)
+            # un .ISO manque, ou le chemin porte un accent : rien n'est écrit
+            _j_rj = _jobs_rj[0]
+            _avant_rj = _j_rj.chemin.read_bytes()
+            _etats_rj = [_rj.lire(_j_rj.chemin).etat('D:\\été')]
+            next(_j_rj.chemin.parent.glob('*.ISO')).unlink()
+            _etats_rj.append(_rj.lire(_j_rj.chemin).etat('D:\\x'))
+            try:
+                _rj.reparer(_rj.lire(_j_rj.chemin), 'D:\\x')
+                _mal_rj.append('écrit malgré tout')
+            except ValueError:
+                pass
+            if (_etats_rj != [_rj.ACCENT, _rj.ABSENT]
+                    or _j_rj.chemin.read_bytes() != _avant_rj):
+                _mal_rj.append(_etats_rj)
+        check('job déplacé : réparé à l\'identique d\'un export sur place '
+              '(EX-340)', len(_jobs_rj) == 2 and not _mal_rj, f'{_mal_rj}')
+
         # une bibliothèque qu'on n'a pas su lire n'est jamais écrasée
         from engrave import biblio as _bib
         from engrave import codepresets as _cp_bib

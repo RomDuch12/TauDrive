@@ -3756,6 +3756,10 @@ class MainWindow(QMainWindow):
             tip='Dessin plus grand que le champ : un job par morceau, et '
                 'les consignes de déplacement de la pièce entre deux'))
         menu.addAction(self._act(
+            'Réparer un job déplacé…', self._repare_job,
+            tip='Le dossier d\'un job a été déplacé, renommé ou recopié : '
+                'son CLJOB désigne de nouveau les .ISO là où ils sont'))
+        menu.addAction(self._act(
             'Exporter le dessin (DXF, EPS, AI)…', self._export_vector,
             'Ctrl+Shift+E',
             'Pour un bureau d\'études, un client, un graphiste — pas '
@@ -7496,6 +7500,23 @@ class MainWindow(QMainWindow):
                  '\n\nVu par la machine : inconnu — demandé au prochain '
                  'export')
         self.w_export_dir.setToolTip(EXPORT_DIR_TIP + suite)
+
+    def _vues_machine(self, dossier: str) -> tuple[list[str], bool]:
+        """Comment la machine voit `dossier` : les chemins proposés, et
+        si le premier est su plutôt que supposé."""
+        su = self._machine_root(dossier, demander=False)
+        chemins = [su] if su else []
+        for c in iso.machine_candidates(session.unc_of(dossier) or dossier,
+                                        self._machine_model()):
+            if c.casefold() not in {v.casefold() for v in chemins}:
+                chemins.append(c)
+        return chemins, bool(su)
+
+    def _repare_job(self) -> None:
+        """Un job dont le dossier a bougé — voir `reparation`."""
+        from . import reparation
+        reparation.dialogue(self, self._vues_machine,
+                            self._export_base()).exec()
 
     def _edit_machine_root(self) -> None:
         """Corrige le chemin machine du dossier d'export en cours."""
