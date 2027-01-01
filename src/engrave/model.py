@@ -1065,13 +1065,29 @@ class Document:
         return (min(b[0] for b in boxes), min(b[1] for b in boxes),
                 max(b[2] for b in boxes), max(b[3] for b in boxes))
 
+    def engraved_bounds(self) -> tuple[float, float, float, float] | None:
+        """L'emprise de ce qui se grave : `bounds`, oscillation comprise."""
+        from . import wobble
+        from .toolpath import shape_extent
+        boxes = []
+        for s in self.shapes:
+            b = shape_extent(s) if s.visible else None
+            if b:
+                r = s.recipe
+                m = wobble.reach(r.wobble_amp_mm, r.wobble_pitch_mm, r.wobble)
+                boxes.append((b[0] - m, b[1] - m, b[2] + m, b[3] + m))
+        if not boxes:
+            return None
+        return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+                max(b[2] for b in boxes), max(b[3] for b in boxes))
+
     def out_of_field(self, tolerance_mm: float = 1e-6) -> bool:
         """Vrai si une trajectoire sort du champ de marquage.
 
         La tolérance évite qu'une pièce ajustée exactement au champ soit
         signalée à cause d'un arrondi flottant.
         """
-        b = self.bounds()
+        b = self.engraved_bounds()
         if b is None:
             return False
         x1, y1, x2, y2 = b

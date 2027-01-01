@@ -109,7 +109,7 @@ def utile(field_w: float, field_h: float, marge_mm: float) -> tuple[float, float
 
 def necessaire(document: Document, marge_mm: float = 0.0) -> bool:
     """Vrai si le dessin déborde du champ utile."""
-    b = document.bounds()
+    b = document.engraved_bounds()
     if b is None:
         return False
     uw, uh = utile(document.field_w, document.field_h, marge_mm)
@@ -369,7 +369,7 @@ def _sens(dx: float, dy: float) -> str:
 def consignes(document: Document, morceaux: list[Morceau], stem: str,
               marge_mm: float, avec_marques: bool = False) -> str:
     """Le texte remis à l'opérateur, écrit dans le dossier d'export."""
-    b = document.bounds() or (0.0, 0.0, 0.0, 0.0)
+    b = document.engraved_bounds() or (0.0, 0.0, 0.0, 0.0)
     nx, ny = dimensions(morceaux)
     n = len(morceaux)
     quand = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
@@ -503,7 +503,7 @@ def _dialogue():
             self._plan: list[Morceau] = []
 
             dehors = QVBoxLayout(self)
-            b = document.bounds() or (0.0, 0.0, 0.0, 0.0)
+            b = document.engraved_bounds() or (0.0, 0.0, 0.0, 0.0)
             self.w_titre = QLabel('')
             self.w_titre.setWordWrap(True)
             dehors.addWidget(self.w_titre)
@@ -557,7 +557,7 @@ def _dialogue():
 
         def _recalculer(self, *_) -> None:
             d = self.document
-            b = d.bounds()
+            b = d.engraved_bounds()
             self._plan = plan(b, d.field_w, d.field_h, self.w_marge.value())
             self.w_apercu.montrer(b, self._plan, (d.field_w, d.field_h))
             self.w_ok.setEnabled(bool(self._plan))

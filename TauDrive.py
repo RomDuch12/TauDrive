@@ -6862,6 +6862,25 @@ def autotest() -> int:
               and '+50,0' in _mx.consignes(_bord_mx, _pb_mx, 'bord', 2.0),
               f'une case de X {_pb_mx[0].x1:g} a {_pb_mx[0].x2:g}, centre '
               'donne dans les consignes')
+        # l'oscillation elargit le trace : l'avertissement et la decoupe aussi
+        from dataclasses import replace as _repl_w
+        from engrave.toolpath import build_passes as _passes_w
+        _faux_w = []
+        for _sorte_w in ('circle', 'eight', 'transverse'):
+            _doc_w = Document(name='osc', shapes=[Rect(
+                width=109, height=109, recipe=_repl_w(
+                    _r_mx, wobble=_sorte_w, wobble_amp_mm=0.6,
+                    wobble_pitch_mm=0.3))])
+            _pts_w = [q for p in _passes_w(_doc_w, optimize=False)
+                      for l in p.polylines for q in l]
+            _eb_w = _doc_w.engraved_bounds()
+            if (max(max(map(abs, q)) for q in _pts_w) <= 55.0
+                    or not _doc_w.out_of_field()
+                    or min(q[0] for q in _pts_w) < _eb_w[0] - 1e-9
+                    or len(_mx.plan(_eb_w, 110, 110, 0.0)) != 4):
+                _faux_w.append(_sorte_w)
+        check('champ : une oscillation qui en sort est signalee, et decoupee '
+              '(EX-324)', not _faux_w, f'trois oscillations · {_faux_w}')
         _dir_mx = _pl_mx.Path(_tf_mx.mkdtemp(prefix='taudrive-mx-'))
         _ecrits = _iso_mx.export_morceaux(
             _doc_mx, _dir_mx, _plan_mx, marge_mm=2.0, marques=True,

@@ -427,3 +427,12 @@ TauDrive lui-même ne change pas dans cette version.
   consignes disent où placer la pièce (EX-323).
   **À vérifier** : dans ce cas, lire `CONSIGNES.txt` avant de lancer : la
   pièce n'est plus centrée sur l'origine du dessin.
+
+### v1.295.0 — « hors champ » tient compte de l'oscillation
+
+- Un dessin oscillé au ras du champ pouvait en sortir, de l'amplitude de
+  l'oscillation, sans avertissement ; l'export en morceaux perdait ce bord.
+  Les deux comptent maintenant l'oscillation (EX-324).
+  **À vérifier** : un travail oscillé posé au ras du champ peut désormais être
+  signalé. L'alerte est prudente : elle peut venir quelques dixièmes de
+  millimètre avant le bord. Le reculer un peu suffit.

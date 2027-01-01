@@ -158,6 +158,17 @@ def length_factor(amplitude_mm: float, pitch_mm: float,
     return max(1.0, math.hypot(tour, pitch_mm) / pitch_mm)
 
 
+def reach(amplitude_mm: float, pitch_mm: float, shape: str) -> float:
+    """De combien le tracé oscillé s'écarte au plus du tracé d'origine.
+
+    L'amplitude, sauf pour le huit : ses deux mouvements se cumulent en
+    diagonale, `sin² 2φ + cos² φ` culmine à 25/16.
+    """
+    if shape == 'none' or amplitude_mm <= 0 or pitch_mm <= 0:
+        return 0.0
+    return amplitude_mm * (1.25 if shape == 'eight' else 1.0)
+
+
 def _offset(shape: str, phase: float, amplitude: float
             ) -> tuple[float, float]:
     """Écart au tracé, en repère local `(tangente, normale)`."""
