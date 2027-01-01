@@ -383,3 +383,12 @@ TauDrive lui-même ne change pas dans cette version.
 - TauConvert suit.
   **À vérifier** : un tracé qui dépasse en partie d'une découpe est importé en
   entier. Le rapport d'import le signale ; coupez-le à la main au besoin.
+
+### v1.290.0 — un aller-retour s'épaissit à la bonne largeur
+
+- **Épaissir un tracé qui revient sur ses pas** — courant dans les icônes et
+  les logos — envoyait des passages en éventail, loin de la largeur demandée.
+  Ils restent maintenant dans la largeur (EX-319).
+- Les autres tracés sortent exactement comme avant.
+  **À vérifier** : un travail déjà enregistré qui épaissit un tel tracé se
+  grave autrement, sans l'éventail. Comparez l'aperçu avant de relancer.

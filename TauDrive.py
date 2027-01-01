@@ -7872,6 +7872,26 @@ def autotest() -> int:
               f'échantillons un à un · {_couverts_nl} tronçons jugés '
               f'couverts, {_faux_nl} à tort')
 
+        # Un tracé qui revient sur ses pas (EX-319) : au demi-tour, l'onglet
+        # jetait les passages en éventail, loin de la largeur demandée.
+        def _trop_loin_dt(_contour, _cote, _w=0.5):
+            def _ecart_dt(_x, _y):
+                return min(_tp_en._point_segment(_x, _y, _p, _q)
+                           for _p, _q in zip(_contour, _contour[1:]))
+            return max(_ecart_dt(_x, _y) for _p in _tp_en.thicken(
+                [_contour], _w, 0.05, _cote) for _x, _y in _p)
+        _coin_dt = [(6.0, 8.0), (2.0, 6.0), (6.0, 8.0), (6.0, 2.0),
+                    (0.0, 1.0), (0.0, 8.0), (6.0, 8.0)]
+        _trait_dt = [(0.0, 0.0), (9.0, 2.0), (0.0, 0.0)]
+        _loins_dt = [_trop_loin_dt(_trait_dt, 'both'),
+                     _trop_loin_dt(_trait_dt, 'inside'),
+                     _trop_loin_dt([(0.0, 0.0), (9.0, 2.0), (4.0, 10 / 9 * 0.8),
+                                    (4.0, 7.0)], 'both'),
+                     _trop_loin_dt(_coin_dt, 'inside')]
+        check('épaissir : un aller-retour garde sa largeur (EX-319)',
+              max(_loins_dt[:3]) < 0.36 and _loins_dt[3] < 0.72,
+              ' · '.join(f'{_d:.2f}' for _d in _loins_dt) + ' mm')
+
         # Plafond des passages (EX-261). Une épaisseur de 1 000 mm au pas
         # courant demandait vingt mille passages d'un cercle de 1,4 m, que
         # le rognage à la matière ne finissait pas : le fichier figeait

@@ -1461,6 +1461,7 @@ def thicken(polylines: list[G.Polyline], width: float,
     d_un_cote: list[G.Polyline] = []
     for poly in sources:
         cotes, count, rogne = signes(poly)
+        poly = _bouts_nets(poly)
         for i in range(1, count + 1):
             offset = i * step
             for sign in cotes:
@@ -1650,6 +1651,52 @@ def _holes(contours: list[G.Polyline]) -> set[int]:
 #: Allongement maximal d'un raccord d'onglet. Sur un angle très fermé, la
 #: pointe d'onglet part à l'infini ; on la rabat.
 MITER_LIMIT = 4.0
+
+
+#: En deçà de cet angle, en radians, un tracé qui revient sur ses pas fait
+#: un demi-tour : ses deux côtés n'en font qu'un.
+DEMI_TOUR = 1e-4
+
+
+def _demi_tours(poly: G.Polyline) -> list[int]:
+    """Les rangs où un tracé, sans points doublés, revient sur ses pas."""
+    ferme = poly[0] == poly[-1]
+    pts = poly[:-1] if ferme else poly
+    n = len(pts)
+    if n < 2:
+        return []
+    if n > 48:
+        import numpy as np
+        p = np.array(pts, dtype=float)
+        u = p - np.roll(p, 1, axis=0)
+        v = np.roll(p, -1, axis=0) - p
+        dot = (u * v).sum(axis=1)
+        vus = np.nonzero((dot < 0) & (
+            np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])
+            <= -DEMI_TOUR * dot))[0].tolist()
+        return [i for i in vus if ferme or 0 < i < n - 1]
+    out = []
+    for i in range(0 if ferme else 1, n if ferme else n - 1):
+        (ax, ay), (bx, by), (cx, cy) = pts[i - 1], pts[i], pts[(i + 1) % n]
+        ux, uy, vx, vy = bx - ax, by - ay, cx - bx, cy - by
+        dot = ux * vx + uy * vy
+        if dot < 0 and abs(ux * vy - uy * vx) <= -DEMI_TOUR * dot:
+            out.append(i)
+    return out
+
+
+def _bouts_nets(poly: G.Polyline) -> G.Polyline:
+    """`poly`, chaque demi-tour doublé, pour que l'épaississement s'y arrête
+    net. L'onglet n'y a pas de sens : il jetait le sommet à quatre fois la
+    largeur, de travers."""
+    rangs = _demi_tours(poly)
+    if not rangs:
+        return poly
+    ferme = poly[0] == poly[-1]
+    out, vus = [], set(rangs)
+    for i, q in enumerate(poly[:-1] if ferme else poly):
+        out.extend((q, q) if i in vus else (q,))
+    return out + [out[0]] if ferme else out
 
 
 def _offset_polyline(poly: G.Polyline, offset: float) -> G.Polyline:
