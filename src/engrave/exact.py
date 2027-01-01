@@ -78,14 +78,28 @@ def corrige(source: list[G.Polyline], distance: float,
             return obtenu
         # Des contours en double, ou qui se recouvrent, s'annulent dans la
         # surface : le hachurage le veut, mais gravés ils disparaîtraient.
+        # Seul un contour qui revient sur ses pas a le droit de ne pas suivre
+        # sa surface : il y laisse une épine.
+        epines = None
         if not remplissage and not _suit(zone, fermes, FERME):
-            return obtenu
+            lignes = [shapely.LineString(c) for c in fermes]
+            simples = shapely.is_simple(lignes)
+            if not _longe(zone, [c for c, s in zip(fermes, simples) if s],
+                          fermes):
+                return obtenu
+            epines = shapely.union_all(
+                [e for e, s in zip(lignes, simples) if not s])
         # tout le dessin est un creux du groupe : ses pleins sont des vides
         pousse = -distance if retournes else distance
         exact = shapely.buffer(zone, pousse, join_style='mitre',
                                mitre_limit=onglet)
         if pousse < 0:
             exact = _sans_eclats(exact, zone, -pousse, distance * distance)
+        elif epines is not None:
+            # sans surface, l'épine se grossit quand même, en bande
+            exact = exact.union(shapely.buffer(
+                epines, pousse, join_style='mitre', cap_style='square',
+                mitre_limit=onglet))
         exact = MultiPolygon(_parts(exact))
         if _suit(exact, obtenu, TOLERANCE * abs(distance)):
             return obtenu
@@ -169,6 +183,19 @@ def _suit(exact, obtenu: list[G.Polyline], jeu: float) -> bool:
         return len(a) == len(c)
     return bool(_pres(_arbre(c, d), (a + b) / 2, jeu).all()
                 and _pres(_arbre(a, b), (c + d) / 2, jeu).all())
+
+
+def _longe(zone, simples: list[G.Polyline],
+           fermes: list[G.Polyline]) -> bool:
+    """Vrai si un contour au moins se recoupe, et si tous les `simples`
+    longent le bord de la surface, qui n'est pas vide."""
+    from .rings import _parts
+    bord = [list(anneau.coords) for p in _parts(zone)
+            for anneau in (p.exterior, *p.interiors)]
+    if len(simples) == len(fermes) or not bord:
+        return False
+    a, b = _segments(simples)
+    return bool(_pres(_arbre(*_segments(bord)), (a + b) / 2, FERME).all())
 
 
 def _arbre(a, b):

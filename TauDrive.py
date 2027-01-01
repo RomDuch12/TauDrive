@@ -5148,6 +5148,23 @@ def autotest() -> int:
               f'« g » {_g_r[0]:.2f} mm dehors · croisés : '
               f'{max(_b[1] for _b in _bandes_r):.3f} mm² oubliés')
 
+        # Décaler un contour qui revient sur ses pas (EX-314) : l'épine
+        # faisait disparaître la forme entière.
+        _epine_r = [[(0., 3.), (4., 1.), (6., 2.), (6., 0.), (6., 2.),
+                     (0., 3.)]]
+        _veut_r = _sh_r.Polygon(_epine_r[0][:3])
+        _veut_r = [_veut_r.buffer(0.1, join_style='mitre').union(
+            _sh_r.box(5.9, -0.1, 6.1, 2.0)).area,
+                   _veut_r.buffer(-0.1, join_style='mitre').area]
+        _aires_r = [_exact_r._surface(_tp_r.offset_contours(_epine_r, _d))
+                    for _d in (0.1, -0.1)]
+        check('décaler : une épine ne fait pas disparaître la forme (EX-314)',
+              None not in _aires_r
+              and all(abs(_a.area - _v) < 0.05
+                      for _a, _v in zip(_aires_r, _veut_r)),
+              ' et '.join('rien' if _a is None else f'{_a.area:.2f} mm²'
+                          for _a in _aires_r))
+
         # Export en morceaux (EX-298) : le bord du dessin, posé sur la
         # frontière du dernier morceau à 1e-14 près, disparaissait.
         from engrave import morceaux as _mor_r

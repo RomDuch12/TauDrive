@@ -331,3 +331,12 @@ TauDrive lui-même ne change pas dans cette version.
   ou se recoupent : des bandes entières manquaient (EX-313).
   **À vérifier** : un dessin épaissi peut sortir un peu différent d'avant à
   ces endroits. Regardez l'aperçu avant de relancer une série.
+
+### v1.285.0 — un contour à épine se décale sans disparaître
+
+- **Décalage du contour** : quand un contour revient sur ses pas, comme un
+  trait dessiné à l'aller et au retour, la forme pouvait perdre une grande
+  part de sa surface, ou disparaître. Elle se décale maintenant en entier
+  (EX-314).
+  **À vérifier** : si une forme décalée vous semblait incomplète, rouvrez
+  l'aperçu ; elle doit être entière.
