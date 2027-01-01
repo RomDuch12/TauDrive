@@ -14,7 +14,6 @@ du gestionnaire — un fichier `.codes.json`, voir `echange`.
 from __future__ import annotations
 
 import dataclasses
-import json
 import pathlib
 
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox,
@@ -24,7 +23,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox,
 
 from .model import (ILLISIBLE, Code, ecrire_symbologie, lire_symbologie,
                     note_repair, value_like)
-from . import theme
+from . import biblio, theme
 
 #: Champs du formulaire retenus par un préréglage. La position (`x`, `y`),
 #: l'identité (`id`, `name`, `group`) et la recette en sont exclues : la
@@ -85,25 +84,17 @@ def library_path() -> pathlib.Path:
 
 
 def load() -> list[dict]:
-    path = library_path()
-    if not path.exists():
-        return [dict(p) for p in FACTORY]
     try:
-        data = json.loads(path.read_text(encoding='utf-8'))
-        raw = data.get('presets', data) if isinstance(data, dict) else data
-        out = [p for p in raw if isinstance(p, dict) and p.get('name')]
-    except (OSError, ValueError, TypeError):
+        out = [p for p in biblio.lire(library_path(), 'presets') or ()
+               if p.get('name')]
+    except biblio.Illisible:
+        # dit au démarrage, et mis de côté avant toute écriture
         return [dict(p) for p in FACTORY]
     return out or [dict(p) for p in FACTORY]
 
 
 def save(presets: list[dict]) -> None:
-    path = library_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix('.tmp')
-    tmp.write_text(json.dumps({'presets': presets}, indent=2,
-                              ensure_ascii=False), encoding='utf-8')
-    tmp.replace(path)
+    biblio.ecrire(library_path(), 'presets', presets)
 
 
 # --------------------------------------------------------------------------
@@ -405,6 +396,12 @@ class CodePresetManager(QDialog):
                 'Deux préréglages portent le même nom : '
                 + ', '.join(sorted(doubles)))
             return
-        save(self.presets)
+        try:
+            save(self.presets)
+        except OSError as exc:
+            QMessageBox.warning(
+                self, 'Préréglages',
+                f'Les préréglages n\'ont pas pu être enregistrés :\n{exc}')
+            return
         set_library(self.presets)
         self.accept()

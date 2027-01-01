@@ -8750,6 +8750,47 @@ def autotest() -> int:
               and _lot.common_recipe(formes_lot) is not None,
               f'mêlée → {PRESET_RECIPES[2].name}')
 
+        # une bibliothèque qu'on n'a pas su lire n'est jamais écrasée
+        from engrave import biblio as _bib
+        from engrave import codepresets as _cp_bib
+        from engrave import recipes as _rc_bib
+        _dir_bib, _mal_bib = _rc_bib.library_dir, []
+        try:
+            for _nom_bib, _mod_bib, _ecr_bib, _lot_bib in (
+                    ('recettes', _rc_bib.load_local, _rc_bib.save_local,
+                     list(PRESET_RECIPES[:2])),
+                    ('codes', _cp_bib.load, _cp_bib.save,
+                     [{'name': 'Série é', 'kind': 'qr', 'data': 'x'}])):
+                with tempfile.TemporaryDirectory() as _tmp_bib:
+                    _ici_bib = pathlib.Path(_tmp_bib)
+                    _rc_bib.library_dir = lambda _d=_ici_bib: _d
+                    _ecr_bib(_lot_bib)
+                    _f_bib = _ici_bib / f'{_nom_bib}.json'
+                    _sain_bib = _f_bib.read_bytes()
+                    _lu_bib = _mod_bib()
+                    # le Bloc-notes : marque d'ordre, ou « ANSI »
+                    for _o_bib in (b'\xef\xbb\xbf' + _sain_bib,
+                                   _sain_bib.decode('utf-8').encode('cp1252')):
+                        _f_bib.write_bytes(_o_bib)
+                        if _mod_bib() != _lu_bib or _bib.etat():
+                            _mal_bib.append((_nom_bib, 'encodage'))
+                    # tronqué, deux fois : deux copies, rien de perdu
+                    for _k_bib, _c_bib in ((40, 'illisible'),
+                                           (30, 'illisible-2')):
+                        _f_bib.write_bytes(_sain_bib[:-_k_bib])
+                        _u_bib = _mod_bib()
+                        if f'{_nom_bib}.json' not in _bib.etat():
+                            _mal_bib.append((_nom_bib, 'tu'))
+                        _ecr_bib(_u_bib)
+                        _g_bib = _ici_bib / f'{_nom_bib}.{_c_bib}.json'
+                        if (not _g_bib.exists() or _g_bib.read_bytes()
+                                != _sain_bib[:-_k_bib] or _bib.etat()):
+                            _mal_bib.append((_nom_bib, _c_bib))
+        finally:
+            _rc_bib.library_dir = _dir_bib
+        check('bibliothèques : un fichier illisible se dit et se garde '
+              '(EX-339)', not _mal_bib, f'{_mal_bib}')
+
         # retoucher un champ n'en ramène pas un autre à ses bornes
         from engrave.app import Inspector as _Insp_hb
         _mal_hb = []

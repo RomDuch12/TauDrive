@@ -19,7 +19,6 @@ boutons *Exporter…* / *Importer…* du gestionnaire — un fichier
 from __future__ import annotations
 
 import dataclasses
-import json
 import pathlib
 
 from PySide6.QtCore import Qt, Signal
@@ -30,7 +29,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog,
                                QMessageBox, QPushButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from . import theme, wobble
+from . import biblio, theme, wobble
 from .model import (RECIPE_LIBRARY, SPEED_FROM_DISPLAY,
                     SPEED_TO_DISPLAY, SPEED_UNIT, Recipe, default_recipe,
                     factory_recipes, recipe_from_dict, recipe_to_dict,
@@ -119,10 +118,10 @@ def load_local() -> list[Recipe]:
     if not path.exists():
         return list(factory_recipes())
     try:
-        data = json.loads(path.read_text(encoding='utf-8'))
-        raw = data.get('recipes', data) if isinstance(data, dict) else data
-        recipes = [recipe_from_dict(r) for r in raw if isinstance(r, dict)]
-    except (OSError, ValueError, TypeError):
+        recipes = [recipe_from_dict(r)
+                   for r in biblio.lire(path, 'recipes') or ()]
+    except biblio.Illisible:
+        # dit au démarrage, et mis de côté avant toute écriture
         return list(factory_recipes())
     return recipes or list(factory_recipes())
 
@@ -139,14 +138,8 @@ def save_local(recipes: list[Recipe]) -> None:
     inutile mais inoffensif, plutôt qu\'effacé — on ne supprime pas
     les données de quelqu\'un pour faire propre.
     """
-    dossier = library_dir()
-    dossier.mkdir(parents=True, exist_ok=True)
-    path = dossier / LIBRARY_NAME
-    payload = {'recipes': [recipe_to_dict(r) for r in recipes]}
-    tmp = path.with_suffix('.tmp')
-    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False),
-                   encoding='utf-8')
-    tmp.replace(path)
+    biblio.ecrire(library_dir() / LIBRARY_NAME, 'recipes',
+                  [recipe_to_dict(r) for r in recipes])
 
 
 def install_local() -> None:

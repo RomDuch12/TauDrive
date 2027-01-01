@@ -5219,7 +5219,11 @@ class MainWindow(QMainWindow):
             if not retenues:
                 return
             resultat = echange.fusionner(connues, retenues, lambda r: r.name)
-            recipes.save_local(resultat)
+            try:
+                recipes.save_local(resultat)
+            except OSError as exc:
+                QMessageBox.warning(self, 'Importer des process', str(exc))
+                return
             recipes.set_recipe_library(resultat)
             self._library_changed()
             self._flash_status(
@@ -5243,7 +5247,12 @@ class MainWindow(QMainWindow):
                 return
             resultat = echange.fusionner(connus, retenus,
                                          lambda p: p['name'])
-            codepresets.save(resultat)
+            try:
+                codepresets.save(resultat)
+            except OSError as exc:
+                QMessageBox.warning(self, 'Importer des préréglages',
+                                    str(exc))
+                return
             codepresets.set_library(resultat)
             self._flash_status(
                 f'{len(retenus)} préréglage(s) de code repris de {nom}',
@@ -5252,7 +5261,7 @@ class MainWindow(QMainWindow):
             from . import gabarits
             try:
                 brut = json.loads(pathlib.Path(chemin).read_text(
-                    encoding='utf-8'))
+                    encoding='utf-8-sig'))
                 venus = [g for g in brut.get('montages', [])
                          if isinstance(g, dict)]
             except (OSError, ValueError) as exc:
@@ -6890,6 +6899,22 @@ class MainWindow(QMainWindow):
             f'{shape.display_name()} — recliquez la ligne pour revenir '
             f'au lot', 6000)
 
+    def dire_bibliotheques(self) -> None:
+        """Au démarrage : une bibliothèque du poste qui ne se lit pas.
+
+        Sans cela, des process d'usine prenaient la place de celles de
+        l'atelier, sous les mêmes réglages de couleur, sans rien dire.
+        """
+        from . import biblio
+        codepresets.library()
+        etat = biblio.etat()
+        if etat:
+            QMessageBox.warning(
+                self, 'Bibliothèque illisible',
+                f'{etat}\n\nLes valeurs d\'usine sont montrées à la place. '
+                'Le fichier n\'est pas touché ; si vous enregistrez, il est '
+                'd\'abord copié à côté sous un nom en « .illisible ».')
+
     def _known_recipes(self) -> list:
         """Process proposées au lot : la bibliothèque, puis celles du plan.
 
@@ -7628,6 +7653,7 @@ def main() -> int:
         app.setWindowIcon(icon)
     window = MainWindow()
     window.show()
+    QTimer.singleShot(0, window, window.dire_bibliotheques)
     return app.exec()
 
 

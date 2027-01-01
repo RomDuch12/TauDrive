@@ -547,3 +547,14 @@ TauDrive lui-même ne change pas dans cette version.
   une pièce à 700 mm du centre revenait à 500 (EX-338).
   **À vérifier** : les très petits textes, sous 0,5 mm, retouchés dans ce
   panneau avant cette version ; leur taille a pu passer à 0,5 mm.
+
+### v1.308.0 — une bibliothèque illisible n'est plus écrasée
+
+- Un fichier de process ou de préréglages de code abîmé était remplacé par les
+  valeurs d'usine sans un mot, et perdu au premier enregistrement. TauDrive le
+  dit maintenant au démarrage, et en garde une copie à côté avant d'écrire
+  (EX-339).
+- Ces fichiers se lisent aussi après un passage par le Bloc-notes, quel que soit
+  son encodage ; de même l'import d'un fichier de montages (EX-339).
+  **À vérifier** : rien à refaire ; si le message paraît au démarrage, réparer
+  ou remplacer le fichier qu'il nomme.
