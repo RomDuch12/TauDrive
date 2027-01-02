@@ -11878,6 +11878,43 @@ def _usage_grappe(app, window, check) -> None:
               and all(_a.isEnabled() for _a in window._commandes_dessin()),
               f'{len(_att_pc)} commandes')
 
+        # --- un fichier déposé s'ouvre, un dessin s'importe ----------------
+        from PySide6.QtCore import QMimeData as _QMD_dp, QUrl as _QU_dp
+        from PySide6.QtCore import QPoint as _QP_dp, QPointF as _QPF_dp
+        from PySide6.QtCore import Qt as _Qt_dp
+        from PySide6.QtGui import (QDragEnterEvent as _QDE_dp,
+                                   QDropEvent as _QDR_dp)
+        from PySide6.QtWidgets import QApplication as _QA_dp
+        _recus_dp, _pris_dp = [], []
+        window._ouvre_fichiers = _recus_dp.append
+        try:
+            for _noms_dp in (['a.taudrive'], ['b.SVG', 'c.txt'], ['c.txt']):
+                _mime_dp = _QMD_dp()
+                _mime_dp.setUrls([_QU_dp.fromLocalFile(str(bac / _n))
+                                  for _n in _noms_dp])
+                _e_dp = _QDE_dp(_QP_dp(5, 5), _Qt_dp.MoveAction
+                                | _Qt_dp.CopyAction, _mime_dp,
+                                _Qt_dp.LeftButton, _Qt_dp.NoModifier)
+                _e_dp.ignore()
+                _QA_dp.sendEvent(window, _e_dp)
+                _pris_dp.append(_e_dp.isAccepted())
+                _d_dp = _QDR_dp(_QPF_dp(5, 5), _Qt_dp.MoveAction
+                                | _Qt_dp.CopyAction, _mime_dp,
+                                _Qt_dp.LeftButton, _Qt_dp.NoModifier)
+                _QA_dp.sendEvent(window, _d_dp)
+                if _pris_dp[-1]:
+                    _pris_dp.append(_d_dp.dropAction() == _Qt_dp.CopyAction)
+            _QA_dp.processEvents()
+        finally:
+            del window._ouvre_fichiers
+        check('fichiers déposés : documents et dessins pris, en copie, le '
+              'reste laissé (EX-373)',
+              _pris_dp == [True, True, True, True, False]
+              and [[pathlib.Path(_f).name for _f in _l] for _l in _recus_dp]
+              == [['a.taudrive'], ['b.SVG', 'c.txt']]
+              and not window.canvas.acceptDrops(),
+              f'{_pris_dp}')
+
         # --- une valeur tapée sans Entrée compte ---------------------------
         from PySide6.QtCore import QEvent as _QE_as, QPointF as _QP_as
         from PySide6.QtCore import Qt as _Qt_as

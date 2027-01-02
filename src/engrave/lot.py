@@ -460,8 +460,13 @@ class LotPanel(QWidget):
     def _moved(self, *_) -> None:
         if self._guard or len(self._shapes) < 2:
             return
-        resize.move_selection_center(self._shapes, self.w_cx.value(),
-                                     self.w_cy.value())
+        # Seul l'axe réglé bouge : l'autre champ montre un arrondi, et le
+        # reprendre décalait le lot de quelques cent-millionièmes.
+        cx, cy = resize.selection_center(self._shapes)
+        x, y = self.w_cx.value(), self.w_cy.value()
+        resize.move_selection_center(self._shapes,
+                                     x if abs(x - cx) > 1e-6 else cx,
+                                     y if abs(y - cy) > 1e-6 else cy)
         self.changed.emit()
 
     def _sized(self, axe: str) -> None:

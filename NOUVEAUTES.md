@@ -857,3 +857,14 @@ TauDrive lui-même ne change pas dans cette version.
   TauDrive propose maintenant de l'enregistrer (EX-372).
   **À vérifier** : si une pièce a été gravée à une cote différente de celle qui avait
   été tapée, ce défaut peut en être la cause. Rouvrir le fichier et contrôler la cote.
+
+### v1.340.0 — déposer un fichier sur la fenêtre, « Ouvrir avec TauDrive »
+
+- Un fichier glissé depuis l'explorateur sur la fenêtre s'ouvre : un `.taudrive` dans un
+  onglet, un dessin (DXF, PDF, AI, EPS, PS, SVG, CDR) par le dialogue d'import habituel.
+  Le fichier d'origine reste à sa place (EX-373).
+- « Ouvrir avec TauDrive » dans l'explorateur lançait le programme sans le fichier : il
+  l'ouvre maintenant (EX-373).
+- Régler X sur plusieurs formes ne touche plus du tout à Y, et inversement (EX-374).
+  **À vérifier** : glisser un DXF de l'atelier sur la fenêtre, et ouvrir un `.taudrive`
+  par un clic droit, *Ouvrir avec*.

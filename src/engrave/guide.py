@@ -457,6 +457,8 @@ GESTES = (
     ('Alt en glissant', 'suspend le magnétisme'),
     ('Double-clic sur un texte ou un code', 'le retaper'),
     ('Double-clic sur un onglet', 'le renommer'),
+    ('Déposer un fichier sur la fenêtre',
+     'ouvre un document, importe un dessin'),
     ('Flèches', 'déplacent la sélection du pas choisi'),
     ('Maj + flèche', 'dix fois le pas'),
     ('Ctrl + flèche', 'va au champ du pas ; Entrée revient au dessin'),

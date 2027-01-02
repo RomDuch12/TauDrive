@@ -531,6 +531,8 @@ class Canvas(QGraphicsView):
         self.setRenderHint(QPainter.Antialiasing)
         self.setBackgroundBrush(QBrush(QColor(theme.current().canvas)))
         self.setDragMode(QGraphicsView.RubberBandDrag)
+        # un fichier déposé est pour la fenêtre, qui sait l'ouvrir
+        self.setAcceptDrops(False)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         # Y vers le haut
         self.setTransform(QTransform().scale(4, -4))
@@ -2635,6 +2637,7 @@ class MainWindow(QMainWindow):
         if icon is not None:
             self.setWindowIcon(icon)
         self.resize(1280, 820)
+        self.setAcceptDrops(True)
         self.optimize = True
         self.group_recipes = False
 
@@ -5652,8 +5655,10 @@ class MainWindow(QMainWindow):
         file_path, _ = QFileDialog.getOpenFileName(
             self, 'Importer un dessin', session.start_folder('dxf'),
             dxfimport.FILE_FILTER)
-        if not file_path:
-            return
+        if file_path:
+            self._importe_dessin(file_path)
+
+    def _importe_dessin(self, file_path: str) -> None:
         session.remember_file('dxf', file_path)
         dialog = DxfImportDialog(self, file_path, self.document,
                                  self._default_recipe())
@@ -7989,6 +7994,52 @@ class MainWindow(QMainWindow):
             'Imprimez-les ou ouvrez-les à côté de ClTerm : chaque morceau '
             'dit de combien pousser la pièce avant de le lancer.')
 
+    # -- fichiers déposés, ou passés au lancement --------------------------
+
+    @staticmethod
+    def _fichiers_deposes(event) -> list[str]:
+        donnees = event.mimeData()
+        if not donnees.hasUrls():
+            return []
+        return [u.toLocalFile() for u in donnees.urls()
+                if pathlib.PurePath(u.toLocalFile()).suffix.lower()
+                in (DOC_SUFFIX, *dxfimport.ALL_SUFFIXES)]
+
+    def dragEnterEvent(self, event) -> None:
+        if self._fichiers_deposes(event):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+
+    def dropEvent(self, event) -> None:
+        if not self._fichiers_deposes(event):
+            return
+        # tous, et non les seuls reconnus : le reste sera nommé
+        chemins = [u.toLocalFile() for u in event.mimeData().urls()
+                   if u.isLocalFile()]
+        # copier, jamais déplacer : l'explorateur effacerait la source
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+        applique_saisie()
+        # différé : l'explorateur attend la fin du dépôt, et l'import ouvre
+        # un dialogue
+        QTimer.singleShot(0, self, lambda: self._ouvre_fichiers(chemins))
+
+    def _ouvre_fichiers(self, chemins) -> None:
+        """Ouvre les documents, importe les dessins dans l'onglet courant."""
+        refuses = []
+        for chemin in chemins:
+            suffixe = pathlib.PurePath(chemin).suffix.lower()
+            if suffixe == DOC_SUFFIX:
+                session.remember_file('documents', chemin)
+                self._open_recent(chemin)
+            elif suffixe in dxfimport.ALL_SUFFIXES:
+                self._importe_dessin(chemin)
+            else:
+                refuses.append(pathlib.PurePath(chemin).name)
+        if refuses:
+            self._flash_status('Ni document ni dessin : '
+                               + ', '.join(refuses), False, 8.0)
+
     def closeEvent(self, event) -> None:
         applique_saisie()
         # Rendre le plan de travail **avant** d'enregistrer la
@@ -8071,6 +8122,12 @@ def main() -> int:
     window._pile_au_repos = _profondeur_pile()
     window.show()
     QTimer.singleShot(0, window, window.dire_bibliotheques)
+    # « Ouvrir avec TauDrive » : Windows passe le fichier au lancement
+    fichiers = [str(pathlib.Path(a).resolve()) for a in sys.argv[1:]
+                if not a.startswith('-') and pathlib.Path(a).is_file()]
+    if fichiers:
+        QTimer.singleShot(0, window,
+                          lambda: window._ouvre_fichiers(fichiers))
     return app.exec()
 
 
