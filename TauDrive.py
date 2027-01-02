@@ -11879,6 +11879,31 @@ def _usage_grappe(app, window, check) -> None:
               and all(_a.isEnabled() for _a in window._commandes_dessin()),
               f'{len(_att_pc)} commandes')
 
+        # --- la mise à plat des points pour le moteur -----------------------
+        from engrave import moteur as _mo_ee
+        _cas_ee = ([], [[(1, 2), (3.5, -4)], [], [(0, 0)]],
+                   [[(1, 2, 3)]], [[(1,)]])
+        _np_ee = sys.modules.get('numpy')
+        _lu_ee = {}
+        try:
+            for _avec_ee in (True, False):
+                if _avec_ee:
+                    import numpy as _num_ee
+                    sys.modules['numpy'] = _num_ee
+                else:
+                    sys.modules.pop('numpy', None)
+                _lu_ee[_avec_ee] = [
+                    _p if _p is None else (list(_p[0]), list(_p[1]))
+                    for _p in map(_mo_ee._plat, _cas_ee)]
+        finally:
+            if _np_ee is not None:
+                sys.modules['numpy'] = _np_ee
+        check('moteur : les points se mettent à plat pareil avec et sans '
+              'numpy (EX-379)',
+              _lu_ee[True] == _lu_ee[False] and _lu_ee[True][2:] == [None] * 2
+              and _lu_ee[True][1] == ([1, 2, 3.5, -4, 0, 0], [2, 0, 1]),
+              f'{_lu_ee[True][1]}')
+
         # --- ce qu'une mise à l'échelle produit se relit tel quel -----------
         from engrave import model as _md_ed, resize as _rs_ed
         from engrave import serialize as _sz_ed

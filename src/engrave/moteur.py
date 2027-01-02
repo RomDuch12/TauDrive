@@ -17,6 +17,7 @@ import ctypes
 import math
 import os
 import pathlib
+import sys
 from array import array
 from itertools import chain
 
@@ -26,6 +27,9 @@ INTERFACE = 5
 FAIT, INCHANGE = 0, 1
 
 NOM = 'tau_moteur.dll'
+
+#: Nombre de points dès lequel charger numpy se rembourse — voir `_plat`.
+NUMPY_DES = 500_000
 
 
 class _Entree(ctypes.Structure):
@@ -98,16 +102,35 @@ def disponible() -> bool:
     return _DLL is not None
 
 
-def _plat(polylines) -> tuple[array, array] | None:
-    """Les polylignes à plat : coordonnées alternées, et longueurs."""
-    points = array('d', chain.from_iterable(chain.from_iterable(polylines)))
+def _plat(polylines) -> tuple | None:
+    """Les polylignes à plat : coordonnées alternées, et longueurs.
+
+    Cette mise à plat coûtait plus que bien des calculs qu'elle sert ;
+    `numpy.fromiter`, qui connaît la taille d'avance, la fait deux fois plus
+    vite qu'un `array`. Mais charger numpy prend un dixième de seconde, et
+    le démarrage s'en passe : il faut qu'il soit déjà là, ou que ça vaille
+    la peine.
+    """
     longueurs = array('Q', map(len, polylines))
-    return (points, longueurs) if len(points) == 2 * sum(longueurs) else None
+    suite = chain.from_iterable(chain.from_iterable(polylines))
+    if 'numpy' not in sys.modules and sum(longueurs) < NUMPY_DES:
+        points = array('d', suite)
+        return ((points, longueurs) if len(points) == 2 * sum(longueurs)
+                else None)
+    import numpy as np
+    try:
+        points = np.fromiter(suite, np.float64, count=2 * sum(longueurs))
+    except ValueError:
+        return None                     # des points à une seule coordonnée
+    # il en reste : des points à plus de deux coordonnées
+    return None if next(suite, None) is not None else (points, longueurs)
 
 
 def _appelle(nom: str, plat, *args) -> tuple[int, _Rendu]:
     points, longueurs = plat
-    entree = _Entree(points.buffer_info()[0], longueurs.buffer_info()[0],
+    adresse = (points.buffer_info()[0] if isinstance(points, array)
+               else points.ctypes.data)
+    entree = _Entree(adresse, longueurs.buffer_info()[0],
                      len(longueurs))
     rendu = _Rendu()
     code = getattr(_DLL, nom)(ctypes.byref(entree), *args,
@@ -255,7 +278,7 @@ def iso(polylines, pose: str, leve: str, vitesse: str):
     if _DLL is None:
         return None
     plat = _plat(polylines)
-    if plat is None or not plat[0]:
+    if plat is None or not len(plat[0]):
         return None
     mots = '\n'.join((pose, leve, vitesse)).encode('ascii')
     code, rendu = _appelle('tau_iso', plat, mots, len(mots))
@@ -266,4 +289,7 @@ def iso(polylines, pose: str, leve: str, vitesse: str):
     finally:
         _DLL.tau_libere(ctypes.byref(rendu))
     xs, ys = plat[0][::2], plat[0][1::2]
-    return texte, (min(xs), min(ys), max(xs), max(ys))
+    if isinstance(xs, array):
+        return texte, (min(xs), min(ys), max(xs), max(ys))
+    return texte, (float(xs.min()), float(ys.min()),
+                   float(xs.max()), float(ys.max()))

@@ -900,10 +900,11 @@ TauDrive lui-même ne change pas dans cette version.
   **À vérifier** : saisir un premier numéro à neuf ou dix chiffres, changer la quantité,
   et lire l'aperçu « n° … → … » sous les champs.
 
-### v1.344.0 — vérification plus rapide des travaux oscillés
+### v1.344.0 — vérification et écriture des gros travaux plus rapides
 
-- La vérification avant export mesure la longueur et les virages des tracés avec le
-  moteur Rust. Sur un petit dessin oscillé, elle passe d'environ 1,1 s à 0,7 s. Les
-  durées annoncées sont exactement les mêmes (EX-379).
+- La vérification avant export d'un travail oscillé prend environ 30 % de temps en
+  moins : la longueur et les virages sont mesurés par le moteur Rust (EX-379).
+- Le corps des fichiers ISO d'un gros travail s'écrit deux fois plus vite (0,6 s à 0,3 s
+  pour deux millions de points). Les fichiers sont identiques (EX-379).
   **À vérifier** : exporter un travail avec oscillation ; la durée annoncée ne doit pas
   avoir changé.
