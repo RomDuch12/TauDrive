@@ -3075,8 +3075,9 @@ class MainWindow(QMainWindow):
     def _update_history_actions(self) -> None:
         tab = self.canvas
         annulables, refaisables = tab.history.depth() if tab else (0, 0)
-        self.w_undo.setEnabled(bool(annulables))
-        self.w_redo.setEnabled(bool(refaisables))
+        visible = self.center.currentIndex() == 0
+        self.w_undo.setEnabled(visible and bool(annulables))
+        self.w_redo.setEnabled(visible and bool(refaisables))
         self.w_undo.setToolTip(f'Annuler  (Ctrl+Z) — {annulables} coup(s)'
                                if annulables else 'Rien à annuler')
         self.w_redo.setToolTip(f'Refaire  (Ctrl+Y) — {refaisables} coup(s)'
@@ -3890,7 +3891,7 @@ class MainWindow(QMainWindow):
         menu.addAction(self._act('Quitter', self.close, 'Ctrl+Q'))
 
         # --- Forme ---
-        menu = bar.addMenu('F&orme')
+        menu = self._menu_forme = bar.addMenu('F&orme')
         menu.addAction(self._act(
             'Retourner gauche ↔ droite', lambda: self._mirror('h'),
             'Ctrl+Shift+H',
@@ -4905,15 +4906,44 @@ class MainWindow(QMainWindow):
 
     def _label_center_buttons(self, *_) -> None:
         """Les trois boutons de réserve disent ce qu'ils feront."""
-        # Q et S n'agissent que sur ce qu'on voit : dans la bibliothèque,
-        # une lettre cherche un dessin
-        if hasattr(self, 'w_degrouper'):
-            for action in (self.w_grouper, self.w_degrouper):
-                action.setEnabled(self.center.currentIndex() == 0)
+        # Les commandes du dessin n'agissent que sur ce qu'on voit : dans
+        # la bibliothèque, une lettre cherche un dessin, et Suppr sur la
+        # liste des process effaçait la forme sélectionnée au plan caché
+        for action in self._commandes_dessin():
+            action.setEnabled(self.center.currentIndex() == 0)
+        if hasattr(self, 'w_undo') and self.canvas is not None:
+            self._update_history_actions()
         for libelle in ('_label_library_button', '_label_recipes_button',
                         '_label_montages_button'):
             if hasattr(self, 'w_montages_action'):
                 getattr(self, libelle)()
+
+    #: Ce qui modifie le dessin hors du menu *Forme*. Importer n'y est
+    #: pas : il ramène de lui-même au plan de travail.
+    _COMMANDES_DESSIN = frozenset((
+        'Coller', 'Grouper', 'Dégrouper', 'Rectangle', 'Cercle', 'Texte',
+        'Code…', 'Montage à DataMatrix…', 'Options de la date…',
+        'Traitement dessin', 'Couteau…', 'Coupon…', 'Dupliquer',
+        'Redimensionner…', 'Supprimer', 'Graver la forme plus tôt',
+        'Graver la forme plus tard'))
+
+    def _commandes_dessin(self) -> list:
+        """Les actions et boutons à taire quand le plan est caché."""
+        if not hasattr(self, 'w_degrouper'):
+            return []                       # barre pas encore construite
+
+        def feuilles(menu):
+            for action in menu.actions():
+                if action.menu() is not None:
+                    yield from feuilles(action.menu())
+                elif action.text() != 'Ajouter à la bibliothèque…':
+                    yield action
+        return [*feuilles(self._menu_forme),
+                *(a for a in self.findChildren(
+                    QAction, options=Qt.FindDirectChildrenOnly)
+                  if a.text() in self._COMMANDES_DESSIN),
+                self.w_code_button, self.w_montage_button,
+                self.w_date_button]
 
     def _pose_from_manager(self, gab: dict) -> None:
         """Le gestionnaire a tranché ses modifications : on pose."""

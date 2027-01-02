@@ -11862,6 +11862,22 @@ def _usage_grappe(app, window, check) -> None:
               rendues and gardee and actives and coupees
               and window.w_grouper.isEnabled())
 
+        # --- plan caché : aucune commande ne touche au dessin --------------
+        _att_pc = {_a.text() for _a in window._commandes_dessin()
+                   if hasattr(_a, 'shortcut')}
+        window._toggle_recipes()
+        _actif_pc = [_a for _a in window._commandes_dessin()
+                     if _a.isEnabled()]
+        _undo_pc = (window.w_undo.isEnabled(), window.w_redo.isEnabled())
+        window._record_history()
+        window._toggle_recipes()
+        check('plan caché : Suppr, Coller, Annuler… ne touchent plus au '
+              'dessin (EX-369)',
+              window._COMMANDES_DESSIN <= _att_pc and not _actif_pc
+              and _undo_pc == (False, False)
+              and all(_a.isEnabled() for _a in window._commandes_dessin()),
+              f'{len(_att_pc)} commandes')
+
         # --- rouvrir un fichier déjà ouvert -------------------------------
         fichier = bac / 'rouvrir.taudrive'
         onglet.file_path = str(fichier)

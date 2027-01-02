@@ -821,3 +821,11 @@ TauDrive lui-même ne change pas dans cette version.
 - *? ▸ Raccourcis clavier et souris…* liste toutes les touches et les gestes du plan de
   travail (EX-368).
   **À vérifier** : Ctrl+Maj+D pose bien le montage habituel.
+
+### v1.336.0 — Suppr dans les process n'efface plus le dessin
+
+- Avec les process, les montages ou la bibliothèque ouverts, **Suppr** effaçait la
+  forme sélectionnée sur le plan, caché à ce moment-là, sans rien dire. Coller,
+  Dupliquer, Centrer et les autres commandes du dessin agissaient de même. Elles sont
+  grisées tant que le plan n'est pas visible (EX-369).
+  **À vérifier** : rien de particulier. Refermer le panneau rend toutes les commandes.
