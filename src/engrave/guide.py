@@ -12,7 +12,9 @@ Trois parties, dans l'ordre où l'on en a besoin :
 3. **remplissage et oscillation** — les deux transformations de
    trajectoire que TauDrive ajoute, et ce qu'elles coûtent ;
 4. **formats de fichier** — ce qui s'importe, ce qui s'exporte, et ce
-   qu'il faut installer pour le CorelDRAW.
+   qu'il faut installer pour le CorelDRAW ;
+5. **raccourcis** — les touches, lues sur les actions de la fenêtre, et
+   les gestes du plan de travail.
 
 Un plugin peut y ajouter ses pages (`plugins.Api.add_guide`) : un atelier
 y met ce qu'il a appris sur sa machine.
@@ -445,6 +447,87 @@ def formats_html() -> str:
     return chr(10).join(lignes)
 
 
+#: Les gestes qu'aucune action ne porte : ils vivent dans le plan de
+#: travail (`app.Canvas`, `app.ShapeItem`).
+GESTES = (
+    ('Molette', 'agrandit ou réduit la vue, jamais une cote'),
+    ('Glisser sur le vide', 'sélectionne les formes encadrées'),
+    ('Maintenir, puis glisser une forme',
+     'la déplace — le court délai évite de la bouger en cliquant'),
+    ('Alt en glissant', 'suspend le magnétisme'),
+    ('Double-clic sur un texte ou un code', 'le retaper'),
+    ('Double-clic sur un onglet', 'le renommer'),
+    ('Flèches', 'déplacent la sélection du pas choisi'),
+    ('Maj + flèche', 'dix fois le pas'),
+    ('Ctrl + flèche', 'va au champ du pas ; Entrée revient au dessin'),
+)
+
+_TOUCHES = {'Shift': 'Maj', 'Del': 'Suppr', 'Up': '↑', 'Down': '↓'}
+
+
+def touches_lisibles(raccourci: str) -> str:
+    """« Ctrl+Shift+E » comme le clavier français l'écrit."""
+    return '+'.join(_TOUCHES.get(t, t) for t in raccourci.split('+'))
+
+
+def raccourcis(widget) -> list[tuple[str, list[tuple[str, str]]]]:
+    """Les raccourcis de la fenêtre de `widget` : `(où, [(touches, rôle)])`.
+
+    Lus sur les actions elles-mêmes, plugins compris.
+    """
+    from PySide6.QtGui import QAction, QKeySequence
+    from PySide6.QtWidgets import QMainWindow
+    while widget is not None and not isinstance(widget, QMainWindow):
+        widget = widget.parentWidget()
+    if widget is None:
+        return []
+    groupes: dict[str, list[tuple[str, str]]] = {}
+    vues = set()
+
+    def ajoute(ou: str, action) -> None:
+        touches = [s.toString(QKeySequence.SequenceFormat.PortableText)
+                   for s in action.shortcuts()]
+        touches = [touches_lisibles(t) for t in touches if t]
+        if touches and action not in vues:
+            vues.add(action)
+            groupes.setdefault(ou, []).append(
+                (' ou '.join(touches),
+                 action.text().replace('&', '').rstrip('…')))
+
+    def menu(ou: str, actions) -> None:
+        for action in actions:
+            if action.menu() is not None:
+                menu(ou, action.menu().actions())
+            else:
+                ajoute(ou, action)
+
+    for entree in widget.menuBar().actions():
+        if entree.menu() is not None:
+            menu('Menu ' + entree.text().replace('&', ''),
+                 entree.menu().actions())
+    for action in widget.findChildren(QAction):
+        ajoute('Barre d\'outils et plan de travail', action)
+    return list(groupes.items())
+
+
+def raccourcis_html(widget) -> str:
+    lignes = [style(), '<h1>Raccourcis</h1>',
+              '<h2>À la souris et aux flèches, sur le plan de travail</h2>',
+              '<table>']
+    lignes += [f'<tr><td><b>{_escape(g)}</b></td><td>{_escape(r)}</td></tr>'
+               for g, r in GESTES]
+    lignes.append('</table>')
+    for ou, touches in raccourcis(widget):
+        lignes += [f'<h2>{_escape(ou)}</h2>', '<table>']
+        lignes += [f'<tr><td><b>{_escape(t)}</b></td>'
+                   f'<td>{_escape(r)}</td></tr>' for t, r in touches]
+        lignes.append('</table>')
+    lignes.append('<p class="note">Une lettre seule reste une lettre dans '
+                  'un champ de texte : Q et S n\'agissent pas pendant la '
+                  'saisie.</p>')
+    return chr(10).join(lignes)
+
+
 def plugin_pages() -> list[tuple[str, str]]:
     """Les pages des plugins, `(titre, html)`, style du thème compris.
 
@@ -481,6 +564,7 @@ class Guide(QDialog):
                                ('Remplissage et oscillation',
                                 strategy_html()),
                                ('Formats de fichier', None),
+                               ('Raccourcis', raccourcis_html(parent)),
                                *plugin_pages()]:
             vue = QTextBrowser()
             vue.setOpenExternalLinks(False)

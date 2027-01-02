@@ -3940,6 +3940,20 @@ def autotest() -> int:
                                  window.w_combine, window.w_uncombine)),
               ' · '.join(f'{_k} {_v}' for _k, _v in _voulus_dm.items()))
 
+        # tous, et non les six ci-dessus : à deux, Qt n'en déclenche aucun
+        from engrave import guide as _gd_rc
+        _doubles_rc = {_k: _v for _k, _v in _raccs_dm.items()
+                       if len(_v) > 1}
+        _page_rc = [_l for _, _ls in _gd_rc.raccourcis(window.recipes_panel)
+                    for _l in _ls]
+        check('raccourcis : aucun réclamé deux fois, tous dans l\'aide '
+              '(EX-368)',
+              not _doubles_rc and len(_page_rc) == len(_raccs_dm)
+              and ('Ctrl+M', 'Process') in _page_rc
+              and ('Suppr', 'Supprimer') in _page_rc
+              and all(_t and _r for _t, _r in _page_rc),
+              f'{len(_page_rc)} raccourcis · en double : {_doubles_rc}')
+
         _onglet_cb = window.new_tab()
 
         def _poser_cb(*_formes):

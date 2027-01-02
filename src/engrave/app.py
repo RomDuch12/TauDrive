@@ -2774,7 +2774,8 @@ class MainWindow(QMainWindow):
         rangee_ordre.addWidget(self.w_order_note, 1)
         pile.addLayout(rangee_ordre)
         for raccourci, sens in (('Alt+Up', -1), ('Alt+Down', 1)):
-            action = QAction(self)
+            action = QAction('Graver la forme plus tôt' if sens < 0
+                             else 'Graver la forme plus tard', self)
             action.setShortcut(raccourci)
             action.triggered.connect(
                 lambda _=False, d=sens: self._reorder_selection(d))
@@ -3679,11 +3680,11 @@ class MainWindow(QMainWindow):
         self.w_montage_button.setToolTip(
             'Pose le montage à DataMatrix en tête de liste, chaque texte '
             'lié à son code.\nLa flèche le règle, en choisit un autre ou '
-            'ouvre le gestionnaire de montages.   Ctrl+Maj+B')
+            'ouvre le gestionnaire de montages.   Ctrl+Maj+D')
         tb.addWidget(self.w_montage_button)
         self.w_montage_action = self._act(
             'Montage à DataMatrix…', lambda: self._add_montage(),
-            'Ctrl+Maj+B',
+            'Ctrl+Shift+D',
             'Les DataMatrix du montage et leurs textes, aux cotes du '
             'gabarit — chaque texte lié à son propre code',
             glyph='montage3')
@@ -3792,10 +3793,12 @@ class MainWindow(QMainWindow):
             'Gestionnaire de montages : créer, dupliquer, ranger, régler '
             'cadre, taille et positions des postes', glyph='gabarits')
         self.w_montages_button = tb.widgetForAction(self.w_montages_action)
+        # sans raccourci ici : Ctrl+M appartient à l'entrée du menu
+        # *Paramètres*, et à deux il n'en déclenchait aucune
         self.w_recipes_action = act(
-            'Process…', self._toggle_recipes, 'Ctrl+M',
-            'Gestionnaire de process : créer, renommer, dupliquer, '
-            'régler passes et profondeur', glyph='process')
+            'Process…', self._toggle_recipes,
+            tip='Gestionnaire de process : créer, renommer, dupliquer, '
+                'régler passes et profondeur   ·   Ctrl+M', glyph='process')
         self.w_recipes_button = tb.widgetForAction(self.w_recipes_action)
 
         # deuxième rangée : la destination des fichiers
@@ -3837,11 +3840,6 @@ class MainWindow(QMainWindow):
         self.w_export_button.clicked.connect(self._export)
         tb2.addWidget(self.w_export_button)
         self._paint_export_button()
-
-        # le raccourci vit dans le menu Fichier ; l'action reste pour lui
-        act('Exporter…', self._export, 'Ctrl+E',
-            'Écrit les fichiers ISO + CLJOB exécutables par ClTerm',
-            glyph='exporter', bar=None).setVisible(False)
 
     def _build_menus(self) -> None:
         bar = self.menuBar()
@@ -4098,6 +4096,10 @@ class MainWindow(QMainWindow):
             'Guide des paramètres…', lambda: self._open_guide(),
             tip='Ce que chaque réglage fait au métal, et les formes d\'onde '
                 'de la source'))
+        menu.addAction(self._act(
+            'Raccourcis clavier et souris…',
+            lambda: self._open_guide('Raccourcis'),
+            tip='Toutes les touches, et les gestes du plan de travail'))
         for titre, _page in plugins.REGISTRY.guides:
             menu.addAction(self._act(
                 f'{titre}…', lambda _=False, t=titre: self._open_guide(t)))

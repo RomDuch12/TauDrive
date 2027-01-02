@@ -811,3 +811,13 @@ TauDrive lui-même ne change pas dans cette version.
   sont maintenant libérées peu après leur fermeture (EX-367).
   **À vérifier** : rien de particulier. Si une fenêtre se comportait mal juste après
   sa fermeture, le signaler.
+
+### v1.335.0 — raccourcis clavier : deux réparés, tous listés dans l'aide
+
+- **Ctrl+M** (gestionnaire de process) et **Ctrl+Maj+B** (*Ajouter à la bibliothèque…*)
+  ne faisaient plus rien : deux commandes réclamaient la même touche. Elles répondent
+  à nouveau (EX-368).
+- *Montage à DataMatrix* prend **Ctrl+Maj+D** à la place de Ctrl+Maj+B (EX-368).
+- *? ▸ Raccourcis clavier et souris…* liste toutes les touches et les gestes du plan de
+  travail (EX-368).
+  **À vérifier** : Ctrl+Maj+D pose bien le montage habituel.
