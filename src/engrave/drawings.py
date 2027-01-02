@@ -28,7 +28,9 @@ donc les paramètres laser avec lesquels elle a été validée.
 from __future__ import annotations
 
 import pathlib
+import re
 import shutil
+import time
 from dataclasses import dataclass
 
 from . import session
@@ -253,7 +255,7 @@ def move(entry: Entry, folder: str) -> Entry:
     cible = _free_name(_rayon(propre) / entry.path.name, ignore=entry.path)
     if cible == entry.path:
         return entry
-    entry.path.rename(cible)
+    _patiemment(lambda: entry.path.rename(cible))
     return Entry(cible.stem, cible, False, propre)
 
 
@@ -329,26 +331,68 @@ def rename(entry: Entry, name: str) -> Entry:
     if entry.delivered:
         raise ValueError('un dessin livré ne se renomme pas')
     propre = _clean(name)
+    # le suffixe tapé avec le nom n'en fait pas un second
+    suffixe = entry.path.suffix
+    if suffixe and propre.lower().endswith(suffixe.lower()):
+        propre = propre[:-len(suffixe)].strip('. ')
     if not propre:
         raise ValueError('nom vide')
     cible = _free_name(entry.path.with_name(f'{propre}{entry.path.suffix}'),
                        ignore=entry.path)
-    entry.path.rename(cible)
+    _patiemment(lambda: entry.path.rename(cible))
     return Entry(cible.stem, cible, False, entry.folder)
 
 
-def remove(entry: Entry) -> None:
-    """Efface un dessin du poste. Un dessin livré n'est pas effaçable."""
+def _patiemment(geste):
+    """Refait un geste sur un fichier tenu un instant — par l'aperçu, qui
+    lit le dessin qu'on vient de choisir, ou par un antivirus."""
+    for _ in range(10):
+        try:
+            return geste()
+        except PermissionError:
+            time.sleep(0.1)
+    return geste()
+
+
+def _corbeille(path: pathlib.Path) -> bool:
+    """Met un fichier à la corbeille de Windows. Faux s'il n'y en a pas —
+    un partage réseau, une clé : le fichier est alors resté."""
+    from PySide6.QtCore import QFile
+    fait = QFile.moveToTrash(str(path))
+    return bool(fait[0] if isinstance(fait, tuple) else fait)
+
+
+def remove(entry: Entry, *, definitif: bool = False) -> bool:
+    """Met un dessin du poste à la corbeille. Un dessin livré n'est pas
+    effaçable.
+
+    Faux s'il n'y a pas de corbeille là où il est : rien n'est alors
+    effacé. `definitif` : l'efface pour de bon, sans retour."""
     if entry.delivered:
         raise ValueError('un dessin livré ne s\'efface pas')
-    entry.path.unlink(missing_ok=True)
+    if not entry.path.exists():
+        return True
+    if definitif:
+        _patiemment(lambda: entry.path.unlink(missing_ok=True))
+        return True
+    for _ in range(3):
+        if _corbeille(entry.path):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+_RESERVES = re.compile(r'(con|prn|aux|nul|com\d|lpt\d)\s*(\.|$)', re.I)
 
 
 def _clean(name: str) -> str:
     """Nom de fichier sûr, sans séparateur ni remontée de chemin."""
     interdits = '\\/:*?"<>|'
     propre = ''.join(' ' if c in interdits else c for c in (name or ''))
-    return ' '.join(propre.split()).strip('. ')[:60]
+    propre = ' '.join(propre.split()).strip('. ')[:60].strip('. ')
+    # « NUL.dxf » est un périphérique pour Windows : ce qu'on y copie
+    # disparaît
+    return f'_{propre}' if _RESERVES.match(propre) else propre
 
 
 def _free_name(cible: pathlib.Path,

@@ -10063,14 +10063,50 @@ def autotest() -> int:
             ancien = drawings.user_dir()
             drawings.set_user_dir(tmp)
             session.forget_reachability()
+            # une fausse corbeille : l'autotest ne remplit pas la vraie
+            _jetes_eh = []
+
+            def _jette_eh(_p):
+                _jetes_eh.append(_p.name)
+                _p.unlink()
+                return True
+            _vraie_eh, drawings._corbeille = drawings._corbeille, _jette_eh
             ajoute = drawings.add(livres[0].path, 'Essai auto')
             renomme = drawings.rename(ajoute, 'Essai renommé')
             noms = [e.name for e in drawings.entries() if not e.delivered]
+            _suf_eh = renomme.path.suffix
+            _noms_eh = [drawings.rename(renomme, f'Essai renommé{_suf_eh}')
+                        .path.name, drawings._clean('nul'),
+                        drawings._clean('Com1.v2'), drawings._clean('Auxerre')]
+            drawings._corbeille = lambda _p: False
+            _sans_eh = (drawings.remove(renomme), renomme.path.exists())
+            drawings._corbeille = _jette_eh
             drawings.remove(renomme)
+            check('bibliothèque : supprimer met à la corbeille, et sans '
+                  'corbeille rien ne s\'efface tout seul (EX-382)',
+                  _sans_eh == (False, True) and not renomme.path.exists()
+                  and _jetes_eh == [renomme.path.name]
+                  and _noms_eh == [f'Essai renommé{_suf_eh}', '_nul',
+                                   '_Com1.v2', 'Auxerre'], f'{_noms_eh}')
             reste = [e.name for e in drawings.entries() if not e.delivered]
             check('bibliothèque : ajouter, renommer, effacer',
                   noms == ['Essai renommé'] and not reste,
                   ' → '.join(['Essai auto', 'Essai renommé', '(effacé)']))
+
+            # l'aperçu lit encore le dessin qu'on vient de choisir
+            import threading as _th_ei
+            _tenu_ei = drawings.add(livres[0].path, 'Essai tenu')
+            _main_ei = open(_tenu_ei.path, 'rb')
+            _th_ei.Timer(0.25, _main_ei.close).start()
+            try:
+                _tenu_ei = drawings.rename(_tenu_ei, 'Essai lâché')
+                _dit_ei = _tenu_ei.path.name
+            except OSError as _exc_ei:
+                _dit_ei = str(_exc_ei)
+                _main_ei.close()
+            drawings.remove(_tenu_ei)
+            check('bibliothèque : renommer un dessin que l\'aperçu lit encore '
+                  '(EX-382)', _dit_ei.startswith('Essai lâché.'), _dit_ei)
 
             # rayons : de vrais sous-dossiers, créés, remplis, vidés
             drawings.make_folder('Clients/Exemple')
@@ -10129,6 +10165,7 @@ def autotest() -> int:
                   and ':' not in drawings.clean_folder('C:/Windows'),
                   repr(drawings.clean_folder('../../Windows')))
             drawings.remove(remis)
+            drawings._corbeille = _vraie_eh
             drawings.set_user_dir(str(ancien))
             session.forget_reachability()
 

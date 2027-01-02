@@ -935,11 +935,12 @@ class DrawingLibrary(QWidget):
         if not ok or not nom.strip():
             return
         try:
-            drawings.rename(entry, nom)
+            entry = drawings.rename(entry, nom)
         except Exception as exc:
             QMessageBox.warning(self, 'Bibliothèque',
                                 f'Renommage impossible : {exc}')
         self.reload()
+        self.select_path(entry.path)
 
     def _remove(self) -> None:
         entry = self.current()
@@ -950,11 +951,20 @@ class DrawingLibrary(QWidget):
             return
         if QMessageBox.question(
                 self, 'Supprimer',
-                f'Effacer « {entry.name} » de la bibliothèque du poste ?\n\n'
+                f'Mettre « {entry.name} » à la corbeille ?\n\n'
                 f'{entry.path}') != QMessageBox.StandardButton.Yes:
             return
         try:
-            drawings.remove(entry)
+            if not drawings.remove(entry) and QMessageBox.question(
+                    self, 'Supprimer',
+                    f'Pas de corbeille à cet endroit, ou elle a refusé le '
+                    f'fichier. Effacer « {entry.name} » définitivement ?'
+                    f'\n\nIl ne pourra pas être repris.\n\n{entry.path}',
+                    QMessageBox.StandardButton.Yes
+                    | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No
+                    ) == QMessageBox.StandardButton.Yes:
+                drawings.remove(entry, definitif=True)
         except Exception as exc:
             QMessageBox.warning(self, 'Bibliothèque',
                                 f'Suppression impossible : {exc}')
@@ -1005,11 +1015,13 @@ class DrawingLibrary(QWidget):
         if not ok:
             return
         try:
-            drawings.move(entry, '' if rayon == '(racine)' else rayon)
+            entry = drawings.move(entry,
+                                  '' if rayon == '(racine)' else rayon)
         except Exception as exc:
             QMessageBox.warning(self, 'Bibliothèque',
                                 f'Déplacement impossible : {exc}')
         self.reload()
+        self.select_path(entry.path)
 
     def _pick_folder(self) -> None:
         dossier = QFileDialog.getExistingDirectory(

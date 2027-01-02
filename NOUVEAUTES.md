@@ -928,3 +928,15 @@ TauDrive lui-même ne change pas dans cette version.
 - Rien ne change pour les DataMatrix et les QR, qui se lisent en négatif (EX-381).
   **À vérifier** : si vous gravez des codes à barres en négatif, essayer votre lecteur
   sur une pièce. Sur une matière que le laser éclaircit, le négatif est le bon choix.
+
+### v1.347.0 — un dessin supprimé de la bibliothèque va à la corbeille
+
+- *Supprimer*, dans la bibliothèque de dessins, effaçait le fichier pour de bon. Il va
+  maintenant à la corbeille de Windows. Sur un partage réseau ou une clé, sans
+  corbeille, une seconde question demande avant d'effacer définitivement (EX-382).
+- Renommer un dessin à peine choisi échouait, parce que l'aperçu le lisait encore
+  (EX-382).
+- Après *Renommer* ou *Déplacer*, le dessin reste choisi dans la liste. Taper « plan.dxf »
+  ne donne plus « plan.dxf.dxf » (EX-382).
+  **À vérifier** : supprimer un dessin d'essai de la bibliothèque, puis le retrouver dans
+  la corbeille. Si la bibliothèque est sur un partage, la seconde question doit venir.
