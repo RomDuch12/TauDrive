@@ -803,3 +803,11 @@ TauDrive lui-même ne change pas dans cette version.
 - *Vider la liste* demande confirmation : un seul clic suffisait à tout oublier
   (EX-366).
   **À vérifier** : rien de particulier si l'archive est sur le disque du poste.
+
+### v1.334.0 — la mémoire ne grossit plus avec les fenêtres ouvertes
+
+- Chaque fenêtre ouverte depuis un menu (export, dossiers, répétition…) restait en
+  mémoire jusqu'à la fermeture de TauDrive : environ 90 Mo après 280 fenêtres. Elles
+  sont maintenant libérées peu après leur fermeture (EX-367).
+  **À vérifier** : rien de particulier. Si une fenêtre se comportait mal juste après
+  sa fermeture, le signaler.

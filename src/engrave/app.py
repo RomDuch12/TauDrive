@@ -2617,6 +2617,14 @@ class NoteBar(QStatusBar):
         return int(reste * 1000) + 1 if reste > 0 else 0
 
 
+def _profondeur_pile() -> int:
+    """Nombre d'appels en cours, celui de l'appelant compris."""
+    cadre, n = sys._getframe(1), 0
+    while cadre is not None:
+        cadre, n = cadre.f_back, n + 1
+    return n
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -2687,6 +2695,12 @@ class MainWindow(QMainWindow):
         self._secours_timer.setSingleShot(True)
         self._secours_timer.setInterval(30000)
         self._secours_timer.timeout.connect(self._save_session)
+
+        # les dialogues refermés, libérés quand plus rien ne les lit
+        self._balai_timer = QTimer(self)
+        self._balai_timer.setInterval(10000)
+        self._balai_timer.timeout.connect(self._balaie_dialogues)
+        self._balai_timer.start()
 
         self._history_timer = QTimer(self)
         self._history_timer.setSingleShot(True)
@@ -3268,6 +3282,29 @@ class MainWindow(QMainWindow):
             tab.empreinte = str(entry.get('empreinte') or '')
             return True
         return self._load_into_tab(path, quiet=True) if path else False
+
+    #: Profondeur de la pile d'appels au repos, posée par `main` ; None
+    #: tant que la fenêtre ne tourne pas pour de bon.
+    _pile_au_repos: int | None = None
+
+    def _balaie_dialogues(self) -> int:
+        """Libère les dialogues refermés. Rend leur nombre.
+
+        Ouvert depuis la fenêtre, un dialogue lui appartient : refermé, il
+        restait en mémoire jusqu'à la fin du programme. Le détruire dès sa
+        fermeture serait trop tôt — la commande qui l'a ouvert lit encore
+        ses valeurs, parfois après un second message ou sous une barre
+        d'avancement, qui font tourner la boucle d'événements pendant
+        qu'elle travaille. On attend donc qu'il n'y ait **aucun autre
+        appel en cours** : la pile est alors celle du repos.
+        """
+        if _profondeur_pile() - 1 != self._pile_au_repos:
+            return 0
+        fermes = [d for d in self.findChildren(QDialog)
+                  if d.isWindow() and not d.isVisible()]
+        for d in fermes:
+            d.deleteLater()
+        return len(fermes)
 
     def _save_session(self) -> bool:
         """Écrit l'instantané. Appelé souvent, donc silencieux et bon marché.
@@ -7970,6 +8007,7 @@ def main() -> int:
     if icon is not None:
         app.setWindowIcon(icon)
     window = MainWindow()
+    window._pile_au_repos = _profondeur_pile()
     window.show()
     QTimer.singleShot(0, window, window.dire_bibliotheques)
     return app.exec()

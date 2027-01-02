@@ -12012,6 +12012,33 @@ def _usage_grappe(app, window, check) -> None:
         check('séparer : l\'épaisseur d\'un seul côté reste du même côté de '
               'la matière (EX-359)', not _mal_cs, f'{_mal_cs}')
 
+        # --- un dialogue refermé est libéré, mais pas en pleine commande ----
+        from PySide6.QtCore import QEvent as _QE_bd
+        from PySide6.QtWidgets import (QApplication as _QA_bd,
+                                       QDialog as _QD_bd)
+        import shiboken6 as _shb_bd
+        from engrave import app as _app_bd
+        _d_bd = _QD_bd(window)
+        _vrai_bd = window.findChildren
+        try:
+            # les autres dialogues de l'autotest servent encore
+            window.findChildren = lambda *a: [_d_bd]
+            _rien_bd = window._balaie_dialogues()
+            window._pile_au_repos = _app_bd._profondeur_pile()
+            _enfonce_bd = (lambda: window._balaie_dialogues())()
+            _fait_bd = window._balaie_dialogues()
+        finally:
+            window.findChildren = _vrai_bd
+            window._pile_au_repos = None
+        _vivant_bd = _shb_bd.isValid(_d_bd)
+        _QA_bd.sendPostedEvents(_d_bd, _QE_bd.Type.DeferredDelete.value)
+        check('dialogues : refermés, ils sont libérés au repos seulement '
+              '(EX-367)',
+              (_rien_bd, _enfonce_bd, _fait_bd) == (0, 0, 1) and _vivant_bd
+              and not _shb_bd.isValid(_d_bd)
+              and window._balai_timer.isActive(),
+              f'{(_rien_bd, _enfonce_bd, _fait_bd)}')
+
         # --- quitter quand la séance ne peut pas être gardée ---------------
         from PySide6.QtGui import QCloseEvent as _Clos_qt
         _mal_qt = []
