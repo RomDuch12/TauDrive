@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QLabel,
 from . import session
 from .model import Document, process_hors_limites
 from .toolpath import (MAX_PASSAGES, MAX_RANGEES, build_passes,
-                       overlapped_shapes,
+                       lost_parts, overlapped_shapes,
                        thin_shapes, total_duration_s, total_length_mm, total_travel_mm,
                        unfilled_shapes, unthickened_shapes)
 
@@ -494,6 +494,20 @@ def _notes(document: Document, report: Report, passes: list) -> None:
              f'passages qui se recouvrent. Une forme pleine se passe '
              f'd\'épaisseur de trait : à 0, elle se grave une seule fois, '
              f'un peu moins large.'))
+    pertes = lost_parts(document)
+    for cle, dit in (
+            ('effacees', 'partie(s) de dessin trop fine(s) pour le décalage '
+             'du contour : elles disparaissent. Réduire le décalage.'),
+            ('bouchees', 'jour(s) du dessin trop fin(s) pour le décalage du '
+             'contour : ils se referment. Réduire le décalage.'),
+            ('creuses', 'partie(s) de dessin trop fine(s) pour le retrait du '
+             'hachurage : leur contour est gravé, mais pas leur intérieur. '
+             'Réduire le retrait.'),
+            ('manquees', 'partie(s) de dessin trop fine(s) pour le pas de '
+             'hachurage : aucune rangée n\'y passe, et sans contour gravé '
+             'elles manqueront. Graver le contour, ou réduire le pas.')):
+        if pertes[cle]:
+            add((ATTENTION, f'{pertes[cle]} {dit}'))
     trop_fins = thin_shapes(document)
     if trop_fins:
         add((ATTENTION,

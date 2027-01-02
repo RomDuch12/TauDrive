@@ -10423,6 +10423,40 @@ def autotest() -> int:
               _aire_ew > 1.0 and len(_fait_ew) > 4 and len(_coupes_ew) < 300,
               f'{_aire_ew:.1f} mm², {len(_coupes_ew)} coupes')
 
+        # une partie trop fine pour le décalage, le retrait ou le pas ne
+        # disparaît pas sans un mot
+        import dataclasses as _dc_ex
+        from engrave import model as _m_ex, preflight as _pf_ex
+
+        def _dits_ex(fin, decalage=0.0, tourne=0.0, **reglages):
+            def _r(_x, _y, _l, _h):
+                return [(_x, _y), (_x + _l, _y), (_x + _l, _y + _h),
+                        (_x, _y + _h), (_x, _y)]
+            _s = _m_ex.Path(polylines=[_r(0.0, 0.0, 10.0, 10.0),
+                                       _r(0.0, 12.01, 10.0, fin),
+                                       _r(3.0, 3.0, 2.0, fin),
+                                       # un éclat, qu'on ne compte pas
+                                       _r(12.0, 0.0, 9.0, 0.002)])
+            _s.frame_offset_mm, _s.rotation_deg = decalage, tourne
+            _s.recipe = _dc_ex.replace(_s.recipe, hatch_mm=0.05, passes=1,
+                                       **reglages)
+            _d = _m_ex.Document()
+            _d.add(_s)
+            return [_n[1].split(' dessin trop')[0].split(' pour ')[-1]
+                    + '|' + _n[1].split(' : ')[0]
+                    for _n in _pf_ex.inspect(_d).notes
+                    if 'trop fin' in _n[1]]
+        _vus_ex = [_dits_ex(0.15), _dits_ex(0.15, -0.1),
+                   _dits_ex(0.15, 0.1), _dits_ex(0.15, hatch_inset_mm=0.1),
+                   _dits_ex(0.03, hatch_outline=False),
+                   _dits_ex(0.03, tourne=30.0, hatch_outline=False)]
+        check('contrôle : une partie trop fine qui disparaîtra est annoncée '
+              '(EX-400)',
+              not _vus_ex[0] and [len(_v) for _v in _vus_ex[1:]] == [1] * 5
+              and 'décalage' in _vus_ex[1][0] and 'jour' in _vus_ex[2][0]
+              and 'retrait' in _vus_ex[3][0] and 'pas de' in _vus_ex[4][0]
+              and 'pas de' in _vus_ex[5][0], str(_vus_ex)[:200])
+
         # un essai isolé n'écrit ni ne lit rien dans le dossier du poste
         from engrave import session as _ses_ej, thumbs as _th_ej
         _reel_ej = pathlib.Path.home() / 'TauDrive'

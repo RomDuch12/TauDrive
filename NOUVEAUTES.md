@@ -1055,3 +1055,12 @@ TauDrive lui-même ne change pas dans cette version.
 - Un contour très bruité pouvait déclencher une erreur à l'épaississement ou au remplissage en
   anneaux. Il se calcule maintenant normalement (EX-399).
   **À vérifier** : épaissir un dessin vectorisé depuis un scan.
+
+### v1.360.0 — ce qui est trop fin ne disparaît plus sans un mot
+
+- Un décalage de contour peut effacer les parties les plus fines d'un dessin, ou refermer ses
+  jours les plus étroits. Le contrôle avant export les compte maintenant (EX-400).
+- Il compte aussi les parties que le retrait de hachurage laisse vides, et celles où aucune
+  rangée ne passe quand le contour n'est pas gravé (EX-400).
+- La gravure, elle, n'a pas changé.
+  **À vérifier** : *Vérifier avant l'export* sur un logo à traits fins, avec un décalage négatif.

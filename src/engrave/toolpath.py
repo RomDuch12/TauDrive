@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 
 from . import geometry as G
 from . import barcode, moteur, ordering, textvec, variables, wobble
+from .avale import avale
 from .model import (Circle, Code, Document, Path, Rect, Recipe, Shape,
                     Text)
 
@@ -1553,6 +1554,110 @@ def overlapped_shapes(document: Document) -> list[tuple[Shape, float]]:
         if couches > _COUCHES_TROP * voulues:
             trop.append((s, couches))
     return trop
+
+
+def _iles(contours: list[G.Polyline]) -> list:
+    """Les parties pleines d'un dessin, à la règle pair-impair."""
+    from .rings import _pair_impair, _parts, _plein
+    fermes = [c if c[0] == c[-1] else [*c, c[0]]
+              for c in contours if _est_ferme(c)]
+    return _parts(_pair_impair([_plein(c) for c in fermes]))
+
+
+def _polygones(geom) -> list:
+    from .rings import _parts
+    return _parts(geom)
+
+
+#: Demi-largeur, en mm, sous laquelle une partie n'est qu'un éclat : des
+#: contours qui se touchent en laissent des centaines, plus fins que tout
+#: faisceau.
+_ECLAT_MM = 0.005
+
+
+def _tient(polygones, rayon: float):
+    """Pour chacun, vrai s'il reste quelque chose une fois rogné de `rayon`.
+
+    Le plus grand disque inscrit a au moins pour rayon l'aire sur le
+    périmètre : presque tout se juge là, sans rien éroder."""
+    import numpy as np
+    import shapely
+    polygones = np.asarray(polygones, dtype=object)
+    if rayon <= 0 or not len(polygones):
+        return np.ones(len(polygones), dtype=bool)
+    tient = shapely.area(polygones) > rayon * shapely.length(polygones)
+    doute = np.nonzero(~tient)[0]
+    tient[doute] = ~shapely.is_empty(shapely.buffer(polygones[doute], -rayon))
+    return tient
+
+
+def lost_parts(document: Document) -> dict[str, int]:
+    """Parties de dessin trop fines pour leurs réglages, comptées.
+
+    `effacees` : le décalage les fait disparaître. `bouchees` : des jours
+    qu'il referme. `creuses` : le retrait leur ôte tout remplissage.
+    `manquees` : sans contour gravé, aucune rangée n'y tombe (EX-400).
+    """
+    compte = {'effacees': 0, 'bouchees': 0, 'creuses': 0, 'manquees': 0}
+    for s in document.shapes:
+        if not s.visible or isinstance(s, (Code, Rect, Circle)):
+            continue
+        r = s.recipe
+        d = getattr(s, 'frame_offset_mm', 0.0)
+        # sous un cadre, c'est le fond qui se remplit, pas le dessin
+        nu = getattr(s, 'frame', 'none') == 'none'
+        rempli = nu and r.hatch_mm > 0
+        retrait = r.hatch_inset_mm if rempli else 0.0
+        muet = rempli and not r.hatch_outline
+        if not d and retrait <= 0 and not muet:
+            continue
+        import numpy as np
+        import shapely
+        try:
+            iles = _iles(own_contours(s))
+            if not iles:
+                continue
+            iles = np.asarray(iles)
+            iles = iles[_tient(iles, _ECLAT_MM)]
+            if d > 0:
+                jours = np.asarray([shapely.Polygon(j) for i in iles
+                                    for j in i.interiors])
+                jours = jours[_tient(jours, _ECLAT_MM)]
+                compte['bouchees'] += int((~_tient(jours, d)).sum())
+            elif d < 0:
+                tient = _tient(iles, -d)
+                compte['effacees'] += int((~tient).sum())
+                iles = iles[tient]
+            if retrait > 0 and r.hatch_outline and len(iles):
+                tient = _tient(iles, retrait - d)
+                # rien ne reste : `fill_contours` remplit sans retrait
+                if tient.any() or r.fill_style == 'rings':
+                    compte['creuses'] += int((~tient).sum())
+            if muet:
+                # un disque plus large que le pas croise forcément une
+                # rangée : seules les parties plus fines s'éprouvent
+                fines = iles[~_tient(iles, r.hatch_mm / 2 + retrait - d)]
+                if d and len(fines):
+                    fines = shapely.buffer(fines, d, join_style='mitre')
+                if len(fines):
+                    # le tracé déjà calculé est tourné : elles aussi
+                    if s.rotation_deg:
+                        fines = np.asarray([shapely.Polygon(
+                            G.rotate(list(i.exterior.coords), s.rotation_deg),
+                            [G.rotate(list(j.coords), s.rotation_deg)
+                             for j in i.interiors])
+                            for p in fines for i in _polygones(p)])
+                    traits = [shapely.LineString(p)
+                              for p in local_polylines(s) if len(p) > 1]
+                    shapely.prepare(fines)
+                    vus = (set(shapely.STRtree(traits).query(
+                        fines, predicate='intersects')[0].tolist())
+                        if traits else ())
+                    compte['manquees'] += len(fines) - len(vus)
+        except shapely.GEOSException as exc:
+            # un contour hors norme : le contrôle s'en passe
+            avale('parties trop fines', exc)
+    return compte
 
 
 def line_step(shape: Shape) -> float:
