@@ -62,6 +62,16 @@ def isolated() -> bool:
     return _BAC is not None
 
 
+def dossier_perso() -> pathlib.Path:
+    """`TauDrive`, dans le dossier de l'utilisateur — ou le bac d'essai.
+
+    Tout ce que l'application range là passe par ici. La bibliothèque et
+    les vignettes lisaient `Path.home()` elles-mêmes : un essai pourtant
+    isolé écrivait dans la vraie bibliothèque du poste (EX-383).
+    """
+    return _BAC if _BAC is not None else pathlib.Path.home() / 'TauDrive'
+
+
 def settings() -> QSettings:
     if _BAC is not None:
         return QSettings(str(_BAC / 'reglages.ini'), QSettings.IniFormat)
@@ -1108,9 +1118,7 @@ def archive_dir() -> pathlib.Path:
     regle = str(settings().value(CLOSED_FOLDER) or '')
     if regle.strip():
         return pathlib.Path(regle)
-    if _BAC is not None:
-        return _BAC / 'Onglets fermes'
-    return pathlib.Path.home() / 'TauDrive' / 'Onglets fermes'
+    return dossier_perso() / 'Onglets fermes'
 
 
 def set_archive_dir(path: str) -> None:

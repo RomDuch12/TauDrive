@@ -42,7 +42,7 @@ MAX_FILES = 400
 
 def cache_dir() -> pathlib.Path:
     """Où les vignettes se rangent, à côté des réglages du poste."""
-    return pathlib.Path.home() / 'TauDrive' / 'vignettes'
+    return session.dossier_perso() / 'vignettes'
 
 
 #: Version des vignettes, dans leur clé : changée quand ce qu'elles

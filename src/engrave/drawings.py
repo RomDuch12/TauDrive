@@ -47,7 +47,7 @@ FOLDER_KIND = 'bibliotheque'
 
 #: Où la bibliothèque du poste se range quand rien n'est réglé.
 def default_user_dir() -> pathlib.Path:
-    return pathlib.Path.home() / 'TauDrive' / 'Bibliotheque'
+    return session.dossier_perso() / 'Bibliotheque'
 
 
 @dataclass(frozen=True)

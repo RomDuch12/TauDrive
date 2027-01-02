@@ -10059,6 +10059,34 @@ def autotest() -> int:
               f'démesuré omis {_trop_z} · F {_f_z} · {len(_rep_z)} '
               f'remplacement(s) à la relecture')
 
+        # une page cachée n'impose pas sa largeur
+        from engrave.app import PilePages as _Pile_ek
+        from PySide6.QtWidgets import QWidget as _W_ek
+        _pile_ek, _etroite_ek, _large_ek = _Pile_ek(), _W_ek(), _W_ek()
+        _etroite_ek.setMinimumSize(100, 80)
+        _large_ek.setMinimumSize(1200, 700)
+        _pile_ek.addWidget(_etroite_ek)
+        _pile_ek.addWidget(_large_ek)
+        _dits_ek = [_pile_ek.minimumSizeHint().width()]
+        for _k_ek in (1, 0):
+            _pile_ek.setCurrentIndex(_k_ek)
+            _dits_ek.append(_pile_ek.minimumSizeHint().width())
+        check('fenêtre : une page cachée n\'impose pas sa largeur (EX-384)',
+              _dits_ek == [100, 1200, 100]
+              and isinstance(window.center, _Pile_ek), f'{_dits_ek}')
+        _pile_ek.deleteLater()
+
+        # un essai isolé n'écrit ni ne lit rien dans le dossier du poste
+        from engrave import session as _ses_ej, thumbs as _th_ej
+        _reel_ej = pathlib.Path.home() / 'TauDrive'
+        _vus_ej = [drawings.default_user_dir(), _th_ej.cache_dir(),
+                   _ses_ej.archive_dir(), _ses_ej.dossier_perso()]
+        check('essai isolé : bibliothèque, vignettes et archive hors du '
+              'dossier du poste (EX-383)',
+              _ses_ej.isolated() and not any(
+                  p == _reel_ej or _reel_ej in p.parents for p in _vus_ej),
+              f'{[p.name for p in _vus_ej]}')
+
         with tempfile.TemporaryDirectory() as tmp:
             ancien = drawings.user_dir()
             drawings.set_user_dir(tmp)

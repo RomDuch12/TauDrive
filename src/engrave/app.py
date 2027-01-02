@@ -204,6 +204,41 @@ def forget_font_model() -> None:
     _FONT_MODEL, _FONT_SOURCE = None, None
 
 
+class PilePages(QStackedWidget):
+    """Une pile dont seule la page **montrée** dit sa taille.
+
+    Qt prend la plus grande de toutes : le gestionnaire de process, caché,
+    imposait sa largeur au plan de travail. La fenêtre ne descendait pas
+    sous 1 300 points, et débordait d'un écran de 1366 grossi à 125 %.
+    """
+
+    def minimumSizeHint(self) -> QSize:
+        page = self.currentWidget()
+        return (page.minimumSizeHint().expandedTo(page.minimumSize())
+                if page is not None else super().minimumSizeHint())
+
+    def addWidget(self, page) -> int:
+        rang = super().addWidget(page)
+        self._mesurer()
+        return rang
+
+    def setCurrentIndex(self, rang: int) -> None:
+        super().setCurrentIndex(rang)
+        self._mesurer()
+
+    def setCurrentWidget(self, page) -> None:
+        super().setCurrentWidget(page)
+        self._mesurer()
+
+    def _mesurer(self) -> None:
+        """Les pages cachées ne comptent pas : politique « ignorée »."""
+        for i in range(self.count()):
+            p = (QSizePolicy.Policy.Preferred if i == self.currentIndex()
+                 else QSizePolicy.Policy.Ignored)
+            self.widget(i).setSizePolicy(p, p)
+        self.updateGeometry()
+
+
 def in_scroll(widget: QWidget, min_width: int = 240) -> QScrollArea:
     """Rend un panneau défilable.
 
@@ -2685,7 +2720,7 @@ class MainWindow(QMainWindow):
         # quand on l'appelle. Une pile plutôt qu'une fenêtre : on règle une
         # recette à la place du dessin, pas par-dessus, et l'on revient
         # d'un bouton.
-        self.center = QStackedWidget()
+        self.center = PilePages()
         self.center.addWidget(self.tabs)
         self.setCentralWidget(self.center)
 

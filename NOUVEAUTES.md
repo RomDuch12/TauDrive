@@ -940,3 +940,13 @@ TauDrive lui-même ne change pas dans cette version.
   ne donne plus « plan.dxf.dxf » (EX-382).
   **À vérifier** : supprimer un dessin d'essai de la bibliothèque, puis le retrouver dans
   la corbeille. Si la bibliothèque est sur un partage, la seconde question doit venir.
+
+### v1.348.0 — la fenêtre tient sur un petit écran
+
+- La fenêtre de dessin ne descendait pas sous 1 300 points de large environ : elle
+  débordait d'un écran de 1366 grossi à 125 %. Les panneaux fermés ne comptent plus dans
+  sa taille minimale (EX-384). Ouverts, la bibliothèque et les montages restent larges.
+- Les essais automatiques de TauDrive écrivaient dans la bibliothèque de dessins du poste
+  où on les lançait. Ils n'y touchent plus (EX-383).
+  **À vérifier** : sur un petit écran, réduire la fenêtre de dessin. Tous les boutons
+  utiles doivent rester accessibles.
