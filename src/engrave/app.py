@@ -11,6 +11,7 @@ Lancement :  python -m engrave.app        (depuis src)
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime
 import html
@@ -20,7 +21,7 @@ import sys
 import time
 from array import array
 
-from PySide6.QtCore import (QEvent, QLibraryInfo, QPoint, QPointF, QRectF,
+from PySide6.QtCore import (QItemSelection, QItemSelectionModel, QEvent, QLibraryInfo, QPoint, QPointF, QRectF,
                             QSize, Qt, QTimer, QTranslator, Signal)
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QPainter,
                            QPainterPath, QPainterPathStroker, QPen,
@@ -32,7 +33,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox,
                                QFileDialog, QFormLayout, QGraphicsItem,
                                QGraphicsPathItem, QGraphicsScene, QGraphicsView,
                                QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QMainWindow,
+                               QListWidget, QMainWindow,
                                QInputDialog, QMenu, QMessageBox, QPlainTextEdit,
                                QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget,
@@ -448,8 +449,10 @@ class ShapeItem(QGraphicsPathItem):
                                      portee)
         # Qt déplaçait lui-même toutes les formes sélectionnées ; c'est
         # maintenant à nous de le faire, sans quoi un groupe se déchirerait.
-        for item, x0, y0 in geste.departs:
-            item.setPos(x0 + dx, y0 + dy)
+        with (vue.un_seul_avis() if vue is not None
+              else contextlib.nullcontext()):
+            for item, x0, y0 in geste.departs:
+                item.setPos(x0 + dx, y0 + dy)
         if vue is not None:
             vue.montrer_guides(gx, gy)
         event.accept()
@@ -576,6 +579,10 @@ class Canvas(QGraphicsView):
         #: None tant qu'elles sont à recalculer.
         self._zones: dict | None = None
         self._expanding = False
+        #: Un geste en cours sur plusieurs formes, et s'il en a bougé une —
+        #: voir `un_seul_avis`.
+        self._en_lot = False
+        self._a_bouge = False
         #: Forme réellement désignée, par opposition à celles que le groupe
         #: a entraînées avec elle. C'est elle que montre l'inspecteur.
         self._primary: str = ''
@@ -706,19 +713,56 @@ class Canvas(QGraphicsView):
 
     # -- synchronisation ---------------------------------------------------
 
+    def _forme_bougee(self) -> None:
+        if self._en_lot:
+            self._a_bouge = True
+        else:
+            self.geometry_changed.emit()
+
+    @contextlib.contextmanager
+    def un_seul_avis(self):
+        """Un geste sur plusieurs formes ne prévient qu'une fois, à la fin.
+
+        Chaque forme déplacée prévenait la fenêtre, qui recalculait le
+        centre de **tout** le lot : 360 formes choisies, 360 fois le tour
+        des 360. Une flèche au clavier y perdait un cinquième de seconde
+        sur une plaque de soixante cases (EX-393).
+        """
+        if self._en_lot:
+            yield
+            return
+        self._en_lot, self._a_bouge = True, False
+        try:
+            yield
+        finally:
+            self._en_lot = False
+            if self._a_bouge:
+                self.geometry_changed.emit()
+
     def reload(self) -> None:
-        for item in self._items.values():
-            self._scene.removeItem(item)
+        # Retirer une forme sélectionnée prévenait de la sélection, donc
+        # reconstruisait la fiche des propriétés, forme après forme :
+        # dupliquer 360 formes figeait la fenêtre 17 s. La sélection tombe
+        # d'un coup, et ne se dit qu'une fois (EX-393).
+        choisies = bool(self._scene.selectedItems())
+        self._expanding = True
+        try:
+            for item in self._items.values():
+                self._scene.removeItem(item)
+        finally:
+            self._expanding = False
         self._items.clear()
         self._zones = None
-        for shape in self.document.shapes:
-            if not shape.visible:
-                continue           # masquée : rien à dessiner
-            item = ShapeItem(shape, self.geometry_changed.emit,
-                             self.zone_of)
-            self._scene.addItem(item)
-            self._items[shape.id] = item
-        self.geometry_changed.emit()
+        if choisies:
+            self._selection_touched()
+        with self.un_seul_avis():
+            for shape in self.document.shapes:
+                if not shape.visible:
+                    continue           # masquée : rien à dessiner
+                item = ShapeItem(shape, self._forme_bougee, self.zone_of)
+                self._scene.addItem(item)
+                self._items[shape.id] = item
+            self._a_bouge = True
 
     def zone_of(self, shape: Shape):
         """La part de son groupe dans le remplissage de `shape`, ou None.
@@ -746,18 +790,20 @@ class Canvas(QGraphicsView):
         """
         self._zones = None
         faites, groupes = set(), set()
-        for shape_id in shape_ids:
-            item = self._items.get(shape_id)
-            if item is None or shape_id in faites:
-                continue
-            item.rebuild()
-            faites.add(shape_id)
-            if item.entity.group:
-                groupes.add(item.entity.group)
-        if groupes:
-            self._resync(i for sid, i in self._items.items()
-                         if sid not in faites and i.entity.group in groupes)
-        self.geometry_changed.emit()
+        with self.un_seul_avis():
+            for shape_id in shape_ids:
+                item = self._items.get(shape_id)
+                if item is None or shape_id in faites:
+                    continue
+                item.rebuild()
+                faites.add(shape_id)
+                if item.entity.group:
+                    groupes.add(item.entity.group)
+            if groupes:
+                self._resync(i for sid, i in self._items.items()
+                             if sid not in faites
+                             and i.entity.group in groupes)
+            self._a_bouge = True
 
     def resync(self, shape_ids) -> None:
         """Redessine celles de ces formes dont le remplissage de groupe a
@@ -965,9 +1011,10 @@ class Canvas(QGraphicsView):
                 dx, dy = deltas[key]
                 step = self.nudge_step * (10 if event.modifiers() & Qt.ShiftModifier
                                           else 1)
-                for item in items:
-                    item.setPos(item.pos().x() + dx * step,
-                                item.pos().y() + dy * step)
+                with self.un_seul_avis():
+                    for item in items:
+                        item.setPos(item.pos().x() + dx * step,
+                                    item.pos().y() + dy * step)
                 event.accept()
                 return
         super().keyPressEvent(event)
@@ -994,6 +1041,7 @@ class ShapeRow(QWidget):
         super().__init__()
         self.shape_id = shape.id
         self._montree: bool | None = None      # l'œil n'est pas encore posé
+        self._choisie = False
         row = QHBoxLayout(self)
         row.setContentsMargins(4, 1, 2, 1)
         row.setSpacing(2)
@@ -1043,8 +1091,22 @@ class ShapeRow(QWidget):
         self.w_eye.setToolTip(
             'Masquer — la forme ne sera ni affichée ni gravée' if visible
             else 'Afficher — la forme repartira à la gravure')
-        self.w_label.setStyleSheet(
-            '' if visible else f'color:{palette.text_dim}; font-style:italic;')
+        self._habille()
+
+    def set_choisie(self, choisie: bool) -> None:
+        """Le nom passe au blanc sur la ligne surlignée : en thème clair,
+        il restait noir sur bleu."""
+        if choisie != self._choisie:
+            self._choisie = choisie
+            self._habille()
+
+    def _habille(self) -> None:
+        css = '' if self._montree else 'font-style:italic;'
+        if self._choisie:
+            css += 'color:palette(highlighted-text);'
+        elif not self._montree:
+            css += f'color:{theme.current().text_dim};'
+        self.w_label.setStyleSheet(css)
 
 
 class RecipeEditor(QWidget):
@@ -2773,6 +2835,7 @@ class MainWindow(QMainWindow):
 
         self.shape_list = QListWidget()
         self.shape_list.setObjectName('liste_formes')
+        self._depuis_liste = False      # voir `_surligne_liste`
         self._rows = {}
         self.shape_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.shape_list.itemSelectionChanged.connect(self._list_selected)
@@ -7102,6 +7165,9 @@ class MainWindow(QMainWindow):
         rows = {sid: self._rows[sid]
                 for sid in ids[:tete] + ids[len(ids) - queue:]}
         self._rows: dict[str, ShapeRow] = rows
+        # les lignes entrées se suivent : posées d'un bloc, puis garnies.
+        # Une à une, Qt replaçait à chaque fois toutes les autres (EX-393)
+        liste.insertItems(tete, [''] * (len(ids) - tete - queue))
         for i, (shape, label) in enumerate(zip(formes, labels)):
             row = rows.get(shape.id)
             if row is not None:
@@ -7109,7 +7175,7 @@ class MainWindow(QMainWindow):
                 row.set_label(label)
                 row.set_visible_state(shape.visible)
                 continue
-            item = QListWidgetItem()
+            item = liste.item(i)
             item.setData(Qt.UserRole, shape.id)
             item.setToolTip(shape.recipe.label())
             row = ShapeRow(shape, label)
@@ -7117,11 +7183,46 @@ class MainWindow(QMainWindow):
             row.duplicated.connect(self._duplicate_one)
             row.removed.connect(self._remove_one)
             item.setSizeHint(row.sizeHint())
-            liste.insertItem(i, item)
             liste.setItemWidget(item, row)
             rows[shape.id] = row
         liste.setCurrentRow(-1)
         liste.blockSignals(False)
+        self._surligne_liste()
+
+    def _surligne_liste(self) -> None:
+        """Accorde les lignes surlignées aux formes choisies sur le plan.
+
+        Cliquer une forme sur le plan ne la signalait pas dans la liste :
+        sur une plaque de soixante cases, rien ne disait quelle ligne
+        était la sienne (EX-394). Muet : c'est le plan qui commande.
+        """
+        liste = self.shape_list
+        prises = set(self.canvas.selected_ids()) if self.canvas else set()
+        principale = self.canvas.primary_id() if self.canvas else None
+        modele, choix = liste.model(), QItemSelection()
+        ligne, surlignees = None, set()
+        for i in range(liste.count()):
+            item = liste.item(i)
+            sid = item.data(Qt.UserRole)
+            if sid in prises or (self._depuis_liste and item.isSelected()
+                                 and sid not in self.canvas._items):
+                # une forme masquée n'est pas sur le plan : sa ligne reste
+                # surlignée tant que c'est la liste qui la désigne
+                index = modele.index(i, 0)
+                choix.select(index, index)
+                surlignees.add(sid)
+            if sid == principale:
+                ligne = item
+        liste.blockSignals(True)
+        try:
+            liste.selectionModel().select(
+                choix, QItemSelectionModel.ClearAndSelect)
+        finally:
+            liste.blockSignals(False)
+        for sid, row in self._rows.items():
+            row.set_choisie(sid in surlignees)
+        if ligne is not None and not self._depuis_liste:
+            liste.scrollToItem(ligne)
 
     def _relabel_list(self) -> None:
         """Réécrit les étiquettes sans toucher aux entrées ni à la sélection.
@@ -7182,16 +7283,29 @@ class MainWindow(QMainWindow):
         """
         items = self.shape_list.selectedItems()
         ids = [i.data(Qt.UserRole) for i in items]
+        if self.canvas is None:
+            return
         if not ids:
+            # Ctrl+clic sur la seule ligne choisie : le plan la gardait
+            self.canvas.select_many([])
             return
         # la première désignée commande l'inspecteur, même si un groupe
-        # entraîne les autres avec elle
-        self.canvas._primary = ids[0]
-        self.canvas.select_many(self.document.expand_selection(ids))
+        # entraîne les autres avec elle ; étendre le choix ne la change pas
+        self._depuis_liste = True
+        try:
+            if len(ids) == 1 or self.canvas._primary not in ids:
+                self.canvas._primary = ids[0]
+            self.canvas.select_many(self.document.expand_selection(ids))
+        finally:
+            self._depuis_liste = False
         # `select_many` se tait quand l'ensemble ne change pas : recliquer
         # la ligne d'un groupe qu'on avait ouvert doit tout de même
         # ramener le formulaire du lot.
-        self._selection_changed()
+        self._depuis_liste = True
+        try:
+            self._selection_changed()
+        finally:
+            self._depuis_liste = False
         self._show_properties()
 
     def _show_properties(self) -> None:
@@ -7204,6 +7318,7 @@ class MainWindow(QMainWindow):
         dock.raise_()
 
     def _selection_changed(self) -> None:
+        self._surligne_liste()
         sid = self.canvas.primary_id() if self.canvas else None
         shape = self.document.get(sid) if sid else None
         lot = self.canvas.selected_shapes() if self.canvas else []

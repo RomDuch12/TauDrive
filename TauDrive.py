@@ -10199,6 +10199,65 @@ def autotest() -> int:
               _montre_eo2 is _lot_eo2[0] and _nb_eo2 == 3,
               f'{_nb_eo2} formes réglées ensemble')
 
+        # un geste sur plusieurs formes ne prévient la fenêtre qu'une fois
+        from PySide6.QtCore import QEvent as _QEv_eq, Qt as _Qt_eq
+        from PySide6.QtGui import QKeyEvent as _QKe_eq
+        from engrave import model as _m_eq
+        _avant_eq = window.canvas.selected_ids()
+        _lot_eq = [_m_eq.Rect(width=4, height=4, x=6.0 * _i)
+                   for _i in range(12)]
+        for _s in _lot_eq:
+            window.document.add(_s)
+        window.canvas.reload()
+        window._refresh_list()
+        window.canvas.select_many([_s.id for _s in _lot_eq])
+        _avis_eq = {'bouge': 0, 'choix': 0}
+
+        def _bouge_eq():
+            _avis_eq['bouge'] += 1
+
+        def _choix_eq():
+            _avis_eq['choix'] += 1
+
+        window.canvas.geometry_changed.connect(_bouge_eq)
+        window.canvas.selection_changed.connect(_choix_eq)
+        _pas_eq = window.canvas.nudge_step
+        app.sendEvent(window.canvas, _QKe_eq(
+            _QEv_eq.KeyPress, _Qt_eq.Key_Right, _Qt_eq.NoModifier))
+        _fleche_eq = dict(_avis_eq)
+        _suivi_eq = abs(window.lot.w_cx.value() - 33.0 - _pas_eq) < 1e-6
+        window.canvas.reload()
+        _total_eq = dict(_avis_eq)
+        window.canvas.geometry_changed.disconnect(_bouge_eq)
+        window.canvas.selection_changed.disconnect(_choix_eq)
+        _liste_eq = [window.shape_list.item(_i).data(_Qt_eq.UserRole)
+                     for _i in range(window.shape_list.count())]
+        _juste_eq = _liste_eq == [_s.id for _s in window.document.shapes]
+        # la liste surligne ce qu'on choisit sur le plan, et s'y accorde
+        _vus_er = [_lot_eq[2].id, _lot_eq[7].id]
+        window.canvas.select_many(_vus_er)
+        _sur_er = [window.shape_list.item(_i).data(_Qt_eq.UserRole)
+                   for _i in range(window.shape_list.count())
+                   if window.shape_list.item(_i).isSelected()]
+        window.shape_list.clearSelection()
+        _vide_er = window.canvas.selected_ids()
+        for _s in _lot_eq:
+            window.document.remove(_s.id)
+        window.canvas.reload()
+        window._refresh_list()
+        window.canvas.select_many(_avant_eq)
+        check('liste : surligne la forme choisie sur le plan, et réciproquement '
+              '(EX-394)',
+              _sur_er == _vus_er and _vide_er == [],
+              f'{len(_sur_er)} lignes sur {len(_liste_eq)}')
+
+        check('plan : un geste sur douze formes ne prévient qu\'une fois '
+              '(EX-393)',
+              _fleche_eq == {'bouge': 1, 'choix': 0} and _suivi_eq
+              and _total_eq == {'bouge': 2, 'choix': 1} and _juste_eq,
+              f'flèche {_fleche_eq["bouge"]} avis, '
+              f'plan refait {_total_eq["choix"]} avis de sélection')
+
         # un essai isolé n'écrit ni ne lit rien dans le dossier du poste
         from engrave import session as _ses_ej, thumbs as _th_ej
         _reel_ej = pathlib.Path.home() / 'TauDrive'

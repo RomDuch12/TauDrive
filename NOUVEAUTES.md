@@ -1009,3 +1009,14 @@ TauDrive lui-même ne change pas dans cette version.
   Ctrl+clic coûtait une demi-seconde. La longueur et la durée du lot s'affichent un
   instant après (EX-392).
   **À vérifier** : dupliquer plusieurs formes, puis changer leur process sans recliquer.
+
+### v1.355.0 — les grandes plaques ne figent plus
+
+- Dupliquer 360 formes prend moins d'une seconde, au lieu de 17. Annuler, refaire et
+  changer d'onglet sont aussi plus rapides (EX-393).
+- Déplacer beaucoup de formes à la fois, aux flèches ou à la souris, est immédiat (EX-393).
+- Une forme cliquée sur le plan est surlignée dans la liste des formes, qui défile
+  jusqu'à elle (EX-394).
+- Ctrl+clic sur la seule ligne choisie la désélectionne aussi sur le plan (EX-394).
+- En thème clair, le nom d'une ligne surlignée se lit enfin : blanc sur bleu (EX-394).
+  **À vérifier** : cliquer des formes sur le plan et suivre leur ligne dans la liste.
