@@ -123,22 +123,23 @@ def measure(shapes: list[Shape], document: Document) -> tuple[float, float]:
 EPAISSIR_ATTENTE_S = 20.0
 
 
-def epaissir_confirme(parent, shapes: list[Shape], largeur: float,
-                      pas: float | None = None) -> bool:
+def epaissir_confirme(parent, shapes: list[Shape],
+                      largeur: float | None = None,
+                      pas: float | None = None, recette=None) -> bool:
     """Vrai si l'on peut épaissir ces formes : c'est court, ou accepté.
 
     50 tapé au lieu de 0,5 sur un dessin importé figeait la fenêtre des
-    minutes durant, sans rien pour en sortir (EX-397).
+    minutes durant, sans rien pour en sortir (EX-397). Un pas de
+    hachurage resserré sur un trait déjà épaissi y menait aussi (EX-398).
     """
     from .preflight import duration_text
     from .toolpath import thicken_seconds
-    attente = thicken_seconds(shapes, largeur, pas)
+    attente = thicken_seconds(shapes, largeur, pas, recette)
     if attente < EPAISSIR_ATTENTE_S:
         return True
-    valeur = f'{largeur:g}'.replace('.', ',')
     return QMessageBox.question(
         parent, 'Épaisseur du trait',
-        f'Épaissir le trait de {valeur} mm sur ce dessin demandera environ '
+        f'Épaissir le trait avec ces réglages demandera environ '
         f'{duration_text(attente)}, pendant quoi la fenêtre ne répondra '
         f'pas.\n\nContinuer ?',
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
@@ -606,6 +607,9 @@ class LotPanel(QWidget):
         """Pose la process choisie sur toutes les formes du lot."""
         recette = self.w_recipe.currentData()
         if recette is None or len(self._shapes) < 2:
+            return
+        if not epaissir_confirme(self, self._shapes, recette=recette):
+            self._fill_recipes()        # le choix revient à ce qui est posé
             return
         for forme in self._shapes:
             forme.recipe = recette

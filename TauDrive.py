@@ -10329,6 +10329,62 @@ def autotest() -> int:
               len(_posees_eu) == 2 and _rien_eu and _seul_eu == 0
               and _lot_eu == 0, f'{len(_posees_eu)} questions')
 
+        # un remplissage épaissi trop long pour être débarrassé de ses
+        # recouvrements se grave plusieurs fois : le contrôle le dit
+        import dataclasses as _dc_ev
+        from engrave import preflight as _pf_ev, model as _m_ev
+        from engrave import toolpath as _tp_ev
+
+        def _carre_ev(cote):
+            _s = _m_ev.Path(polylines=[[(0.0, 0.0), (cote, 0.0),
+                                        (cote, cote), (0.0, cote),
+                                        (0.0, 0.0)]])
+            _s.line_width_mm = 0.1
+            _s.recipe = _dc_ev.replace(_s.recipe, hatch_mm=0.02,
+                                       hatch_cross=False)
+            _d = _m_ev.Document()
+            _d.add(_s)
+            return _d
+        _dits_ev = [[n for n in _pf_ev.inspect(_carre_ev(c)).notes
+                     if 'au même endroit' in n[1]] for c in (20.0, 30.0)]
+        check('contrôle : une forme gravée plusieurs fois au même endroit '
+              'est signalée (EX-398)',
+              not _dits_ev[0] and len(_dits_ev[1]) == 1
+              and '5 fois' in _dits_ev[1][0][1], str(_dits_ev)[:160])
+
+        # resserrer le pas d'un trait épaissi demande aussi
+        from PySide6.QtWidgets import QMessageBox as _QM_ev
+        _avant_ev = window.canvas.selected_ids()
+        # une courbe douce : des milliers de pointes coûteraient, elles,
+        # bien plus que l'attente annoncée
+        _gros_ev = _m_ev.Path(polylines=[
+            [(_i * 0.001, (_i * 0.0001 - 1.5) ** 2) for _i in range(30000)]])
+        _gros_ev.line_width_mm = 0.2
+        _gros_ev.recipe = _dc_ev.replace(_gros_ev.recipe, hatch_mm=0.1)
+        window.document.add(_gros_ev)
+        window.canvas.reload()
+        _posees_ev = []
+
+        def _refuse_ev(*_a, **_k):
+            _posees_ev.append(_a[2])
+            return _QM_ev.StandardButton.Cancel
+
+        _vraie_ev = _QM_ev.question
+        _QM_ev.question = staticmethod(_refuse_ev)
+        try:
+            window.canvas.select(_gros_ev.id)
+            window.recipe.w_hatch.setValue(0.001)
+        finally:
+            _QM_ev.question = _vraie_ev
+        _reste_ev = (_gros_ev.recipe.hatch_mm, window.recipe.w_hatch.value())
+        window.document.remove(_gros_ev.id)
+        window.canvas.reload()
+        window._refresh_list()
+        window.canvas.select_many(_avant_ev)
+        check('pas de hachurage : trop long à épaissir, il se confirme '
+              '(EX-398)', len(_posees_ev) == 1 and _reste_ev == (0.1, 0.1),
+              f'{len(_posees_ev)} questions, {_reste_ev}')
+
         # un essai isolé n'écrit ni ne lit rien dans le dossier du poste
         from engrave import session as _ses_ej, thumbs as _th_ej
         _reel_ej = pathlib.Path.home() / 'TauDrive'

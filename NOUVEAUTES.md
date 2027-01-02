@@ -1037,3 +1037,13 @@ TauDrive lui-même ne change pas dans cette version.
 - Épaissir un gros dessin va environ une fois et demie plus vite, et grave exactement la
   même chose (EX-397).
   **À vérifier** : taper une grande épaisseur sur un dessin importé, puis annuler.
+
+### v1.358.0 — gravé cinq fois au même endroit : c'est dit
+
+- Une grande forme hachurée qui a aussi une épaisseur de trait peut se graver plusieurs fois
+  au même endroit : au pas de 0,02 mm et à 0,1 mm d'épaisseur, un carré de 20 mm se grave une
+  fois, un carré de 30 mm cinq fois. Le contrôle avant export le signale maintenant, avec le
+  nombre de fois. La gravure, elle, n'a pas changé (EX-398).
+- Resserrer le pas de hachurage, ou changer la process, d'un dessin au trait épaissi demande
+  confirmation quand le calcul sera long (EX-398).
+  **À vérifier** : *Vérifier avant l'export* sur une grande forme pleine au trait épaissi.

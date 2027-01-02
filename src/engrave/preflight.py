@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QLabel,
 from . import session
 from .model import Document, process_hors_limites
 from .toolpath import (MAX_PASSAGES, MAX_RANGEES, build_passes,
+                       overlapped_shapes,
                        thin_shapes, total_duration_s, total_length_mm, total_travel_mm,
                        unfilled_shapes, unthickened_shapes)
 
@@ -484,6 +485,15 @@ def _notes(document: Document, report: Report, passes: list) -> None:
              f'pas : plus de {passages} passages. Leur tracé est gravé '
              f'sans épaississement. Épaisseur ou pas à revoir — le '
              f'remplissage creuse une bande large bien plus vite.'))
+    repasses = overlapped_shapes(document)
+    if repasses:
+        fois = math.ceil(max(couches for _s, couches in repasses))
+        add((ATTENTION,
+             f'{len(repasses)} forme(s) gravée(s) jusqu\'à {fois} fois au '
+             f'même endroit : trop grande(s) pour que TauDrive retire les '
+             f'passages qui se recouvrent. Une forme pleine se passe '
+             f'd\'épaisseur de trait : à 0, elle se grave une seule fois, '
+             f'un peu moins large.'))
     trop_fins = thin_shapes(document)
     if trop_fins:
         add((ATTENTION,

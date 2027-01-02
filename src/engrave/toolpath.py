@@ -1410,18 +1410,43 @@ def thicken_too_large(width: float, step: float) -> bool:
 _EPAISSIR_S = 6e-6
 
 
-def thicken_seconds(shapes: list[Shape], width: float,
-                    step: float | None = None) -> float:
-    """Le temps qu'il faudra, à peu près, pour épaissir ces formes de
-    `width`. `step` : l'écart tapé, 0 ou None pour celui de la forme."""
+def _points_remplissage(shape: Shape, contours: list[G.Polyline],
+                        recipe: Recipe) -> float:
+    """Combien de points portera le remplissage, sans le calculer : chaque
+    rangée en pose un à chaque bord qu'elle croise."""
+    if recipe.hatch_mm <= 0 or isinstance(shape, Code):
+        return 0.0
+    total = 0.0
+    for angle in ((recipe.hatch_angle_deg, recipe.hatch_angle_deg + 90.0)
+                  if recipe.hatch_cross else (recipe.hatch_angle_deg,)):
+        c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        total += sum(abs((by - ay) * c - (bx - ax) * s) for p in contours
+                     for (ax, ay), (bx, by) in zip(p, p[1:]))
+    return total / recipe.hatch_mm
+
+
+def thicken_seconds(shapes: list[Shape], width: float | None = None,
+                    step: float | None = None,
+                    recipe: Recipe | None = None) -> float:
+    """Le temps qu'il faudra, à peu près, pour épaissir ces formes.
+
+    `width`, `step`, `recipe` : ce qu'on s'apprête à leur donner ; None
+    garde ce que porte la forme, et un écart nul reprend le pas de la
+    process. Des deux côtés, le remplissage s'épaissit aussi."""
     total = 0.0
     for s in shapes:
-        pas = step or (line_step(s) if step is None
-                       else s.recipe.hatch_mm or 0.05)
-        if (not s.visible or width <= 0 or pas <= 0
-                or thicken_too_large(width, pas)):
+        r = recipe or s.recipe
+        large = s.line_width_mm if width is None else width
+        pas = ((s.line_step_mm if step is None else step)
+               or r.hatch_mm or 0.05)
+        if (not s.visible or large <= 0 or pas <= 0
+                or thicken_too_large(large, pas)):
             continue
-        total += width / pas * sum(len(c) for c in own_contours(s))
+        contours = own_contours(s)
+        points = sum(len(c) for c in contours)
+        if getattr(s, 'line_side', 'both') not in ('inside', 'outside'):
+            points += _points_remplissage(s, contours, r)
+        total += large / pas * points
     return total * _EPAISSIR_S
 
 
@@ -1448,6 +1473,86 @@ def thin_shapes(document: Document) -> list[Shape]:
             and not thickened(s.line_width_mm, line_step(s),
                               'both' if isinstance(s, Code) else
                               getattr(s, 'line_side', 'both'))[0]]
+
+
+#: Points du sondage de `overlapped_shapes`, et couches, au-delà de celles
+#: demandées, à partir desquelles un endroit est gravé plusieurs fois.
+_SONDES, _COUCHES_TROP = 64, 1.6
+
+
+def _couches_gravees(polylines: list[G.Polyline], step: float) -> float:
+    """Combien de fois la matière est gravée, là où elle l'est le plus.
+
+    Autour de points pris au hasard sur le trajet, la longueur gravée dans
+    un disque se compare à celle d'un réseau au pas `step`. Zéro si le
+    trajet tient sous le plafond de `normalise`, qui a alors tout retiré.
+    """
+    # l'import attend : rien à sonder, rien à charger
+    if len(polylines) < 2:
+        return 0.0
+    import numpy as np
+    tailles = np.fromiter(map(len, polylines), np.int64, len(polylines))
+    p = np.fromiter(itertools.chain.from_iterable(
+        itertools.chain.from_iterable(polylines)), np.float64).reshape(-1, 2)
+    d = np.diff(p, axis=0)
+    fins = np.cumsum(tailles)
+    vrais = np.ones(len(d), dtype=bool)
+    vrais[fins[:-1] - 1] = False
+    a, d = p[:-1][vrais], d[vrais]
+    longueurs = np.hypot(d[:, 0], d[:, 1])
+    points = int(np.maximum(1, longueurs / (step / 3.0)).sum()) + len(tailles)
+    if points <= NORMALISE_MAX_SAMPLES:
+        return 0.0
+    utiles = longueurs > 1e-9
+    a, d, longueurs = a[utiles], d[utiles], longueurs[utiles]
+    cumul = np.cumsum(longueurs)
+    hasard = np.random.default_rng(1)
+    rayon = 3.0 * step
+    vues = []
+    for s in hasard.uniform(0.0, cumul[-1], _SONDES):
+        k = min(int(np.searchsorted(cumul, s)), len(a) - 1)
+        x, y = a[k] + d[k] * hasard.uniform()
+        # la corde de chaque segment dans le disque
+        u = d / longueurs[:, None]
+        rx, ry = x - a[:, 0], y - a[:, 1]
+        milieu = rx * u[:, 0] + ry * u[:, 1]
+        ecart = rx * u[:, 1] - ry * u[:, 0]
+        demi = np.sqrt(np.maximum(0.0, rayon * rayon - ecart * ecart))
+        corde = (np.minimum(longueurs, milieu + demi)
+                 - np.maximum(0.0, milieu - demi))
+        vues.append(float(corde[(demi > 0) & (corde > 0)].sum())
+                    * step / (math.pi * rayon * rayon))
+    vues.sort()
+    # le neuvième décile : un seul point de hasard ne fait pas l'alerte
+    return vues[int(len(vues) * 0.9)]
+
+
+def overlapped_shapes(document: Document) -> list[tuple[Shape, float]]:
+    """Formes épaissies gravées plusieurs fois au même endroit.
+
+    Au-delà de `NORMALISE_MAX_SAMPLES`, `normalise` garde les passages tels
+    quels : un carré plein de 30 mm au pas de 0,02, épaissi de 0,1, se
+    grave cinq fois quand celui de 20 mm se grave une (EX-398). Avec chaque
+    forme, le nombre de couches.
+    """
+    trop: list[tuple[Shape, float]] = []
+    zones = group_zones(document.shapes)
+    for s in document.shapes:
+        pas = line_step(s)
+        cote = getattr(s, 'line_side', 'both')
+        if (not s.visible or s.line_width_mm <= 0
+                or thicken_too_large(s.line_width_mm, pas)):
+            continue
+        nue = (replace(s, recipe=replace(s.recipe, wobble='none'))
+               if _oscille(s.recipe) else s)
+        seul = cote in ('inside', 'outside') and not isinstance(s, Code)
+        couches = _couches_gravees(
+            _local_cached(nue, None, 0, zones.get(s.id),
+                          part='contour' if seul else ''), pas)
+        voulues = 2 if s.recipe.hatch_cross and not seul else 1
+        if couches > _COUCHES_TROP * voulues:
+            trop.append((s, couches))
+    return trop
 
 
 def line_step(shape: Shape) -> float:

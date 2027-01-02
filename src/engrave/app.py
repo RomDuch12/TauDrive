@@ -1647,6 +1647,12 @@ class RecipeEditor(QWidget):
         if preset is None or self._shape is None:
             return
         cibles = self._targets()
+        pose = preset.treatment
+        if not epaissir_confirme(
+                self, cibles, pose.line_width_mm if pose else None,
+                pose.line_step_mm if pose else None, preset):
+            self._sync_preset(self._shape.recipe)
+            return
         for forme in cibles:
             forme.recipe = preset
         if preset.treatment is not None:
@@ -1694,6 +1700,13 @@ class RecipeEditor(QWidget):
             return
         cibles = self._targets()
         r, saisi = s.recipe, recipes.saisi
+        serre = saisi(self.w_hatch, r.hatch_mm)
+        if serre != r.hatch_mm and not epaissir_confirme(
+                self, cibles,
+                recette=dataclasses.replace(r, hatch_mm=serre)):
+            self.w_hatch.blockSignals(True)
+            self.w_hatch.setValue(r.hatch_mm)
+            self.w_hatch.blockSignals(False)
         s.recipe = dataclasses.replace(
             r,
             tool_number=self.w_tool.value(),
