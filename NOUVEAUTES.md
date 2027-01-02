@@ -950,3 +950,12 @@ TauDrive lui-même ne change pas dans cette version.
   où on les lançait. Ils n'y touchent plus (EX-383).
   **À vérifier** : sur un petit écran, réduire la fenêtre de dessin. Tous les boutons
   utiles doivent rester accessibles.
+
+### v1.349.0 — bibliothèque et montages sur un petit écran
+
+- La bibliothèque de dessins et le gestionnaire de montages tiennent maintenant, eux
+  aussi, sur un écran de 1366 grossi à 125 %. Les huit boutons de la bibliothèque sont sur
+  deux rangées (EX-385).
+- Quelques infobulles et messages montraient des astérisques de mise en forme : retirés.
+  **À vérifier** : les boutons de la bibliothèque ont changé de place, sans changer de
+  rôle.

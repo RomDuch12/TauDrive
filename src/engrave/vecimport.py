@@ -92,9 +92,9 @@ embarque pas.
 
 Deux voies :
 
-* **Exporter depuis CorelDRAW** en PDF, EPS, AI ou DXF — TauDrive lit les
+• Exporter depuis CorelDRAW en PDF, EPS, AI ou DXF — TauDrive lit les
   quatre nativement, et sans perte de précision ;
-* **Installer un convertisseur**, que TauDrive emploiera alors
+• Installer un convertisseur, que TauDrive emploiera alors
   automatiquement :
 
     Inkscape 1.0 ou plus récent
@@ -103,7 +103,7 @@ Deux voies :
     LibreOffice 6.0 ou plus récent
     https://www.libreoffice.org/download/download-libreoffice/
 
-Les deux emploient le même lecteur, `libcdr`. Inkscape est préféré : le
+Les deux emploient le même lecteur, libcdr. Inkscape est préféré : le
 chemin est plus court et le PDF plus fidèle."""
 
 

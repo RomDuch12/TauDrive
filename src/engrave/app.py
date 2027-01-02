@@ -1487,7 +1487,7 @@ class RecipeEditor(QWidget):
             'géométrie, avant l\'export.')
         self.w_wamp = self._spin(r.wobble_amp_mm, 0, 5, 0.01, 3, ' mm')
         self.w_wamp.setToolTip(
-            'Amplitude. La bande gravée fait **deux fois** cela.')
+            'Amplitude. La bande gravée fait deux fois cela.')
         self.w_wpitch = self._spin(r.wobble_pitch_mm, 0, 10, 0.05, 3, ' mm')
         self.w_wpitch.setToolTip(
             'Avance par tour d\'oscillation.\n'

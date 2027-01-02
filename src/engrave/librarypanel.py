@@ -43,7 +43,8 @@ import time
 from PySide6.QtCore import QEventLoop, QObject, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox,
-                               QFileDialog, QFormLayout, QHBoxLayout,
+                               QFileDialog, QFormLayout, QGridLayout,
+                               QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QMessageBox,
                                QProgressDialog, QPushButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -317,7 +318,7 @@ class Preview(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setMinimumSize(360, 300)
+        self.setMinimumSize(300, 180)
         self._polys: list = []
         self._bounds = None
         self._note = 'Aucun aperçu'
@@ -575,8 +576,10 @@ class DrawingLibrary(QWidget):
         self.w_folder.setStyleSheet(theme.css('text_dim', 11))
         dehors.addWidget(self.w_folder)
 
-        rangee = QHBoxLayout()
-        for libelle, slot, astuce in (
+        # deux rangées de quatre : huit boutons de front imposaient 680
+        # points, et la fenêtre débordait d'un petit écran (EX-385)
+        rangee = QGridLayout()
+        for rang, (libelle, slot, astuce) in enumerate((
                 ('Ajouter…', self._add,
                  'Range une copie d\'un fichier DXF ou TauDrive dans la '
                  'bibliothèque du poste'),
@@ -585,7 +588,8 @@ class DrawingLibrary(QWidget):
                  'sélectionnées sur le plan de travail, avec leurs process'),
                 ('Renommer…', self._rename, 'Renomme un dessin du poste'),
                 ('Supprimer', self._remove,
-                 'Efface un dessin du poste, ou un rayon vide'),
+                 'Met un dessin du poste à la corbeille, ou retire un '
+                 'rayon vide'),
                 ('Nouveau rayon…', self._new_shelf,
                  'Crée un sous-dossier dans la bibliothèque du poste'),
                 ('Déplacer…', self._move,
@@ -594,11 +598,11 @@ class DrawingLibrary(QWidget):
                  'Choisit le dossier de la bibliothèque du poste — un '
                  'partage réseau en fait celle de l\'atelier'),
                 ('Actualiser', self.reload,
-                 'Relit les dossiers : utile après un ajout fait ailleurs')):
+                 'Relit les dossiers : utile après un ajout fait ailleurs'))):
             b = QPushButton(libelle)
             b.setToolTip(astuce)
             b.clicked.connect(slot)
-            rangee.addWidget(b)
+            rangee.addWidget(b, rang // 4, rang % 4)
             setattr(self, f'b_{slot.__name__.strip("_")}', b)
         dehors.addLayout(rangee)
 
@@ -691,7 +695,7 @@ class DrawingLibrary(QWidget):
                        else 'aucun dessin, mais des sous-rayons.'))
             else:
                 self.w_info.setText(
-                    'Bibliothèque vide. *Ajouter…* y range un DXF ou un '
+                    'Bibliothèque vide. « Ajouter… » y range un DXF ou un '
                     'document TauDrive.')
             return
 

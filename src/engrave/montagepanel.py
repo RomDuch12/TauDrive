@@ -174,7 +174,7 @@ class ApercuMontage(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setMinimumSize(300, 260)
+        self.setMinimumSize(220, 180)
         self._traits: list = []
         self._postes: list = []
         self._bounds = None

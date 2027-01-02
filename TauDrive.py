@@ -10076,6 +10076,18 @@ def autotest() -> int:
               and isinstance(window.center, _Pile_ek), f'{_dits_ek}')
         _pile_ek.deleteLater()
 
+        # les deux grands panneaux tiennent sur un 1366 grossi à 125 %
+        from engrave.librarypanel import DrawingLibrary as _Bib_el
+        from engrave.montagepanel import MontageManager as _Mont_el
+        _bib_el, _mont_el = _Bib_el(), _Mont_el()
+        _larg_el = [x.minimumSizeHint().width() for x in (_bib_el, _mont_el)]
+        _dit_el = _bib_el.w_info.text()
+        for _x_el in (_bib_el.tree, _bib_el, _mont_el):
+            _x_el.deleteLater()
+        check('bibliothèque et montages : tiennent sur un petit écran '
+              '(EX-385)', max(_larg_el) <= 600 and '*' not in _dit_el,
+              f'{_larg_el} points')
+
         # un essai isolé n'écrit ni ne lit rien dans le dossier du poste
         from engrave import session as _ses_ej, thumbs as _th_ej
         _reel_ej = pathlib.Path.home() / 'TauDrive'

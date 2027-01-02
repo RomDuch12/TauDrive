@@ -267,7 +267,7 @@ class LotPanel(QWidget):
         theme.tidy_form(f)
         self.w_recipe = QComboBox()
         self.w_recipe.setToolTip(
-            'Applique une process à **toutes** les formes du lot.\n'
+            'Applique une process à toutes les formes du lot.\n'
             '« — » signifie que le lot en porte plusieurs : c\'est le cas '
             'voulu\nd\'un coupon d\'essai, où chaque case a la sienne.')
         f.addRow('Process', self.w_recipe)

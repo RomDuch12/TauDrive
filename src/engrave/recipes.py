@@ -545,7 +545,7 @@ class RecipeManager(QWidget):
             'rangement,\non ne retrouve plus la process laiton parmi les '
             'essais.')
         self.w_folder.textChanged.connect(self._edited)
-        self.w_tool = self._int(0, 999, 'Numéro d\'outil `T<n>` émis dans '
+        self.w_tool = self._int(0, 999, 'Numéro d\'outil T<n> émis dans '
                                         'l\'ISO. Doit exister dans le magasin '
                                         'dbpunte.mag de la machine.')
         f.addRow('Nom', self.w_name)
@@ -705,7 +705,7 @@ class RecipeManager(QWidget):
             's\'élargit en un seul passage.')
         self.w_wamp = self._float(0, 5, ' mm', 3, step=0.01)
         self.w_wamp.setToolTip(
-            'Amplitude. La bande gravée fait **deux fois** cela.')
+            'Amplitude. La bande gravée fait deux fois cela.')
         self.w_wpitch = self._float(0, 10, ' mm', 3, step=0.05)
         self.w_wpitch.setToolTip(
             'Avance par tour d\'oscillation.\n'
