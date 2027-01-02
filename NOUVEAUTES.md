@@ -689,3 +689,18 @@ TauDrive lui-même ne change pas dans cette version.
   (EX-355).
   **À vérifier** : rouvrir un dessin où des plaques ont été collées, lancer le
   geste, puis relire chaque texte avec son code.
+
+### v1.323.0 — le coupon d'essai grave vraiment le process choisi
+
+- **Profondeur** : avec un process à plusieurs passes réglé par pas, toutes les
+  passes du coupon sortaient en surface. Elles descendent maintenant comme celles du
+  process. Un coupon gravé avant cette version avec un tel process ne dit donc rien
+  de sa profondeur (EX-356).
+- Vitesse et nombre de passes ne sont plus plafonnés à 200 m/min et 50 passes
+  (EX-356).
+- Un coupon rouvert retrouve ses paramètres fixes, y compris ceux réglés en mode
+  expert (EX-356).
+- Les étiquettes n'oscillent plus : elles restent lisibles quand le process élargit
+  le trait (EX-356).
+  **À vérifier** : refaire un coupon avec un process à plusieurs passes, puis
+  comparer sa profondeur à celle d'une pièce gravée avec ce process.

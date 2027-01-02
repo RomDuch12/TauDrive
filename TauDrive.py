@@ -983,6 +983,63 @@ def autotest() -> int:
         simple.deleteLater()
         savant.deleteLater()
 
+        # le coupon grave le process, et se rouvre tel qu'il a été réglé
+        import dataclasses as _dc_cq
+        _mal_cq = []
+
+        def _axes_cq(d, x, y):
+            d.w_x.w_field.setCurrentIndex(d.w_x.w_field.findData(x))
+            d.w_y.w_field.setCurrentIndex(d.w_y.w_field.findData(y))
+            return d
+
+        def _case_cq(d):
+            return next(s for s in d.shapes()
+                        if not isinstance(s, Text)).recipe
+        for _kw_cq in ({'passes': 5, 'depth_step_mm': 0.02},
+                       {'passes': 5, 'depth_mode': 'total',
+                        'depth_total_mm': 0.1},
+                       {'passes': 80, 'speed_mm_min': 300000.0}):
+            _r_cq = _dc_cq.replace(base, **{'name': 'Cq', 'hatch_mm': 0.05,
+                                            'depth_mode': 'step', **_kw_cq})
+            _d_cq = _axes_cq(coupon.CouponDialog(window, _r_cq, [_r_cq]),
+                             'power_percent', '')
+            _c_cq = _case_cq(_d_cq)
+            if _dc_cq.replace(_c_cq, name='Cq', power_percent=
+                              _r_cq.power_percent) != _r_cq:
+                _mal_cq.append(('process', _kw_cq))
+            for _ch_cq, _v_cq in (('passes', 7), ('speed_mm_min', 77)):
+                _d_cq.w_fixed._rows[_ch_cq][0].setValue(_v_cq)
+            for _prof_cq in (None, 0.3, 0.0):
+                if _prof_cq is not None:
+                    _d_cq.w_fixed._rows['depth_total_mm'][0].setValue(
+                        _prof_cq)
+                _e_cq = coupon.CouponDialog(window, _r_cq, [_r_cq],
+                                            settings=_d_cq.settings())
+                if (_e_cq.settings() != _d_cq.settings()
+                        or _case_cq(_e_cq) != _case_cq(_d_cq)):
+                    _mal_cq.append(('rouvert', _kw_cq, _prof_cq))
+                _e_cq.deleteLater()
+            _d_cq.deleteLater()
+        _d_cq = _axes_cq(coupon.CouponDialog(window, _r_cq, [_r_cq],
+                                             expert=True),
+                         'frequency_khz', 'power_percent')
+        _d_cq.w_fixed._rows['pulse_width_ns'][0].setValue(42)
+        _e_cq = coupon.CouponDialog(window, _r_cq, [_r_cq],
+                                    settings=_d_cq.settings())
+        if ([s.recipe for s in _e_cq.shapes()]
+                != [s.recipe for s in _d_cq.shapes()]
+                or _e_cq.w_x.isEnabled()):
+            _mal_cq.append('expert rouvert')
+        _e_cq.deleteLater()
+        _d_cq.deleteLater()
+        if any(s.recipe.wobble != 'none' for s in coupon.build(
+                _dc_cq.replace(_r_cq, wobble='eight', wobble_amp_mm=0.3,
+                               wobble_pitch_mm=0.1))
+               if isinstance(s, Text)):
+            _mal_cq.append('étiquettes')
+        check('coupon : il grave le process et se rouvre tel que réglé '
+              '(EX-356)', not _mal_cq, f'{_mal_cq}')
+
         # Le document retient son formulaire : le coupon se rouvre et se refait.
         portee = Document(name='coupon')
         portee.coupon = savant.settings()

@@ -380,6 +380,8 @@ def _marker(recipe: Recipe, hatched: bool = False) -> Recipe:
         recipe, name=f'{recipe.name} — étiquettes',
         power_percent=min(recipe.power_percent, 25.0),
         hatch_mm=LABEL_HATCH_MM if hatched else 0.0,
+        # une bande plus large que le trait bouche des chiffres de 1,8 mm
+        wobble='none',
         passes=1, depth_mode='step', depth_step_mm=0.0,
         depth_total_mm=0.0)
 
@@ -507,10 +509,10 @@ def extent(shapes: list[Shape]):
 FIXED: tuple[tuple[str, float, float, int, bool], ...] = (
     # champ, mini, maxi, décimales, réservé au mode expert
     ('power_percent', 0.0, 100.0, 1, False),
-    ('speed_mm_min', 1.0, 200000.0, 0, False),
+    ('speed_mm_min', 1.0, 500000.0, 0, False),
     ('hatch_mm', 0.0, 5.0, 3, False),
-    ('passes', 1, 50, 0, False),
-    ('depth_total_mm', 0.0, 5.0, 3, False),
+    ('passes', 1, 1000, 0, False),
+    ('depth_total_mm', 0.0, 50.0, 3, False),
     ('frequency_khz', 1.0, 4000.0, 1, True),
     ('pulse_width_ns', 1, 65535, 0, True),
 )
@@ -551,6 +553,7 @@ class CouponDialog(QDialog):
         # Un essai se fait rarement en une fois : la deuxième plaque affine
         # la première. On rouvre donc sur les réglages du coupon en cours
         # d'édition s'il y en a un, sur ceux du dernier sinon.
+        self._reouvert = bool(settings)
         self._memoire = dict(session.coupon_defaults())
         if settings:
             self._memoire.update({k: v for k, v in settings.items()
@@ -687,6 +690,11 @@ class CouponDialog(QDialog):
             case.toggled.connect(lambda *_: self._update_note())
         self._show_motif()
         self._recipe_changed()
+        if self._reouvert:
+            # les bornes et les champs viennent de suivre le process : le
+            # coupon rouvert retrouve ce qu'on y avait imposé
+            self.w_fixed.restore(self._memoire.get('fixed') or {})
+            self._update_note()
         fit_to_screen(self, content=corps)
 
     # -- réactions ---------------------------------------------------------
@@ -831,6 +839,12 @@ class _FixedBox(QGroupBox):
         super().__init__('Paramètres fixes — appliqués à toutes les cases')
         self._dialog = dialog
         self._rows: dict[str, tuple] = {}
+        #: Vrai tant que personne n'a touché à la profondeur : le coupon
+        #: garde alors celle du process, pas par passe compris.
+        self._profondeur_du_process = True
+        #: Fréquence et impulsion d'un coupon fait en mode expert : sans
+        #: champ ici, mais gravées quand même.
+        self._caches: dict = {}
         form = QFormLayout(self)
 
         for champ, bas, haut, decimales, reserve in FIXED:
@@ -848,13 +862,37 @@ class _FixedBox(QGroupBox):
             note.setStyleSheet(theme.css())
             form.addRow(axis_label(champ), widget)
             form.addRow('', note)
-            widget.valueChanged.connect(lambda *_: dialog._update_note())
             self._rows[champ] = (widget, note)
+            if champ == 'depth_total_mm':
+                widget.valueChanged.connect(self._impose_profondeur)
+            elif champ == 'passes':
+                widget.valueChanged.connect(
+                    lambda *_: self._montre_profondeur())
+            widget.valueChanged.connect(lambda *_: dialog._update_note())
         self.refresh_enabled()
+
+    def _impose_profondeur(self, *_) -> None:
+        self._profondeur_du_process = False
+        self.refresh_enabled()
+
+    def _montre_profondeur(self) -> None:
+        """La profondeur que donne le pas du process, à ce nombre de
+        passes. Une profondeur imposée ne bouge plus."""
+        recipe = self._dialog.recipe()
+        if (not self._profondeur_du_process or recipe.depth_mode == 'total'
+                or 'depth_total_mm' in self._dialog.axes()):
+            return
+        widget = self._rows['depth_total_mm'][0]
+        widget.blockSignals(True)
+        widget.setValue(recipe.depth_step()
+                        * (int(self._rows['passes'][0].value()) - 1))
+        widget.blockSignals(False)
 
     def follow(self, recipe: Recipe) -> None:
         """Reprend les valeurs de la process choisie, sans écraser un axe."""
         x_field, y_field = self._dialog.axes()
+        self._profondeur_du_process = True
+        self._caches = {}
         for champ, (widget, _) in self._rows.items():
             if champ in (x_field, y_field):
                 continue
@@ -862,7 +900,26 @@ class _FixedBox(QGroupBox):
             widget.setValue((getattr(recipe, champ, 0.0) or 0.0)
                             * (axis_scale(champ) or 1.0))
             widget.blockSignals(False)
+        self._montre_profondeur()
         self.refresh_enabled()
+
+    def restore(self, fixed: dict) -> None:
+        """Remet les valeurs imposées d'un coupon qu'on rouvre.
+
+        Avant la 1.323.0, la profondeur était rangée même sans avoir été
+        choisie, et à zéro pour un process réglé par pas : sans
+        `depth_mode`, un zéro ne dit rien.
+        """
+        for champ, (widget, _) in self._rows.items():
+            if champ in fixed and champ != 'depth_total_mm':
+                widget.setValue(fixed[champ] * (axis_scale(champ) or 1.0))
+        profondeur = fixed.get('depth_total_mm')
+        if profondeur is not None and (profondeur > 0
+                                       or 'depth_mode' in fixed):
+            self._rows['depth_total_mm'][0].setValue(profondeur)
+            self._impose_profondeur()
+        self._caches = {k: fixed[k] for k in _EXPERT_AXES
+                        if k in fixed and k not in self._rows}
 
     def refresh_enabled(self) -> None:
         x_field, y_field = self._dialog.axes()
@@ -870,16 +927,31 @@ class _FixedBox(QGroupBox):
             axe = ('X' if champ == x_field
                    else 'Y' if champ == y_field else '')
             widget.setEnabled(not axe)
-            note.setText(f'varie sur l\'axe {axe}' if axe else '')
-            note.setVisible(bool(axe))
+            texte = f'varie sur l\'axe {axe}' if axe else ''
+            recipe = self._dialog.recipe()
+            if (champ == 'depth_total_mm' and not axe
+                    and self._profondeur_du_process
+                    and recipe.depth_mode != 'total'):
+                texte = (f'pas du process : {recipe.depth_step():g} mm par '
+                         'passe')
+            note.setText(texte)
+            note.setVisible(bool(texte))
 
     def values(self) -> dict:
         """Les valeurs imposées, hors paramètres portés par un axe."""
         x_field, y_field = self._dialog.axes()
-        return {champ: (int(w.value()) if champ in _INTEGERS
-                        else w.value() / (axis_scale(champ) or 1.0))
-                for champ, (w, _) in self._rows.items()
-                if champ not in (x_field, y_field)}
+        out = {champ: (int(w.value()) if champ in _INTEGERS
+                       else w.value() / (axis_scale(champ) or 1.0))
+               for champ, (w, _) in self._rows.items()
+               if champ not in (x_field, y_field)}
+        if 'depth_total_mm' in out:
+            if self._profondeur_du_process:
+                del out['depth_total_mm']
+            else:
+                out['depth_mode'] = 'total'
+        out.update({k: v for k, v in self._caches.items()
+                    if k not in (x_field, y_field)})
+        return out
 
 
 class _AxisRow(QGroupBox):
@@ -895,7 +967,8 @@ class _AxisRow(QGroupBox):
 
         self.w_field = Combo()
         for key, label, unit, _ in AXES:
-            if key in _EXPERT_AXES and not dialog._expert:
+            if (key in _EXPERT_AXES and not dialog._expert
+                    and not (dialog._reouvert and key == field)):
                 continue
             self.w_field.addItem(f'{label} {unit}'.strip(), key)
         index = self.w_field.findData(field)
@@ -909,7 +982,8 @@ class _AxisRow(QGroupBox):
         self.w_to = Spin(float(memoire.get(f'{prefixe}_to', 0.0)) * facteur,
                          -1e6, 1e6, 1.0, 4)
         self.w_count = IntSpin(int(memoire.get(f'{prefixe}_count', 5)), 1, 20)
-        self._premier = True
+        # un axe qu'on ne propose pas ici ne laisse pas ses bornes à un autre
+        self._premier = index >= 0
         self._l_from = QLabel('De')
         self._l_to = QLabel('À')
         self._l_count = QLabel('Nombre de valeurs')
@@ -938,6 +1012,10 @@ class _AxisRow(QGroupBox):
         self._l_manage = QLabel('')
         form.addRow(self._l_manage, self.w_manage)
         self._fill_couples(str(memoire.get(f'{prefixe}_couples', '')))
+        if field in _EXPERT_AXES and index >= 0 and not dialog._expert:
+            # fait en mode expert : il se régénère, mais ne se règle pas
+            self.setTitle(f'{title} — réglable en mode expert')
+            self.setEnabled(False)
 
     def values(self) -> tuple[str, float, float, int]:
         """Bornes **en unités du modèle** : la saisie est en m/min, pas
