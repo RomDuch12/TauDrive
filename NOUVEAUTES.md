@@ -773,3 +773,14 @@ TauDrive lui-même ne change pas dans cette version.
   (EX-363).
   **À vérifier** : rien de particulier ; ces messages n'apparaissent qu'en cas de
   panne.
+
+### v1.331.0 — une copie de secours en panne se voit
+
+- TauDrive garde tout seul le travail en cours. Si cette copie échoue (disque plein,
+  dossier refusé), la barre d'état affiche « Copie de secours en panne » ; l'infobulle
+  donne le dossier à vérifier. Avant, on ne l'apprenait qu'en quittant, ou après une
+  coupure (EX-364).
+- Un nouvel essai a lieu toutes les 30 secondes, et le message s'efface dès que la
+  copie réussit (EX-364).
+  **À vérifier** : si ce message apparaît, enregistrer le travail (Ctrl+S) avant de
+  chercher la cause.

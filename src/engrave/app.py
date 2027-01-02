@@ -2681,6 +2681,12 @@ class MainWindow(QMainWindow):
         self._session_timer.setSingleShot(True)
         self._session_timer.setInterval(2500)
         self._session_timer.timeout.connect(self._save_session)
+        # une copie manquée se retente seule : sans retouche, l'instantané
+        # suivant ne viendrait jamais
+        self._secours_timer = QTimer(self)
+        self._secours_timer.setSingleShot(True)
+        self._secours_timer.setInterval(30000)
+        self._secours_timer.timeout.connect(self._save_session)
 
         self._history_timer = QTimer(self)
         self._history_timer.setSingleShot(True)
@@ -3266,7 +3272,8 @@ class MainWindow(QMainWindow):
     def _save_session(self) -> bool:
         """Écrit l'instantané. Appelé souvent, donc silencieux et bon marché.
 
-        Faux si un onglet n'a pas pu y être gardé."""
+        Faux si un onglet n'a pas pu y être gardé — ce que la barre
+        d'état montre aussi, voir `_dire_secours`."""
         entries = []
         complet = True
         courant = self.tabs.currentWidget()
@@ -3290,7 +3297,35 @@ class MainWindow(QMainWindow):
         ecrit = session.save_snapshot(entries)
         session.remember_open([t.file_path for t in self.tabs_all()
                                if t.file_path])
+        self._dire_secours(ecrit and complet)
         return ecrit and complet
+
+    def _dire_secours(self, ok: bool) -> None:
+        """Montre que la copie de secours est en panne, ou l'efface.
+
+        Un disque plein la laissait échouer toute la journée : on ne
+        l'apprenait qu'en quittant, ou après un plantage.
+        """
+        temoin = getattr(self, 'w_secours', None)
+        if temoin is None:
+            return
+        if ok:
+            self._secours_timer.stop()
+            temoin.hide()
+            return
+        palette = theme.current()
+        temoin.setStyleSheet(
+            f'background: {palette.alarm}; '
+            f'color: {palette.ink if palette.dark else "#ffffff"}; '
+            f'padding: 0 6px;')
+        temoin.setToolTip(
+            'Le travail en cours n\'est plus gardé automatiquement : après '
+            'une coupure, il serait perdu. Enregistrez-le (Ctrl+S).\n\n'
+            f'Dossier à vérifier (place, droits) :\n'
+            f'{session.session_file().parent}\n\n'
+            'Nouvel essai toutes les 30 secondes.')
+        temoin.show()
+        self._secours_timer.start()
 
     def _non_enregistres(self) -> list[str]:
         """Les travaux qui n'existent que dans cette fenêtre."""
@@ -4471,6 +4506,10 @@ class MainWindow(QMainWindow):
         mesures du travail, réécrites en continu, et l'aide y serait
         effacée au premier mouvement de souris.
         """
+        self.w_secours = QLabel('Copie de secours en panne')
+        self.w_secours.setObjectName('secours')
+        self.w_secours.hide()
+        self.statusBar().addPermanentWidget(self.w_secours, 0)
         self.w_help = helpbar.HelpLabel()
         self.w_help.setObjectName('aide')
         # sans facteur d'étirement : l'aide prend sa part et pas plus,

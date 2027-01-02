@@ -11970,6 +11970,10 @@ def _usage_grappe(app, window, check) -> None:
             session.session_file = lambda: bac / 'bloc.txt' / 'session.json'
             if window._save_session() is not False:
                 _mal_qt.append('échec non dit')
+            if (window.w_secours.isHidden()
+                    or not window._secours_timer.isActive()
+                    or 'bloc.txt' not in window.w_secours.toolTip()):
+                _mal_qt.append('témoin absent')
             # « Non » arrête tout avant que la fenêtre ne se ferme ; la
             # suite de l'autotest en a besoin, on n'essaie donc pas « Oui »
             window._non_enregistres = lambda: ['travail']
@@ -11987,6 +11991,9 @@ def _usage_grappe(app, window, check) -> None:
             session.session_file = _lieu_qt
             if window._save_session() is not True:
                 _mal_qt.append('réussite non dite')
+            if (not window.w_secours.isHidden()
+                    or window._secours_timer.isActive()):
+                _mal_qt.append('témoin resté')
             window._close_tab(window.tabs.indexOf(_t_qt))
             window.tabs.setCurrentWidget(_garde_qt)
         finally:
@@ -11994,7 +12001,7 @@ def _usage_grappe(app, window, check) -> None:
             QMessageBox.question = _boite_qt
             window._non_enregistres = _noms_qt
         check('quitter : une séance qui ne peut pas être gardée se dit avant '
-              'de fermer (EX-358)', not _mal_qt, f'{_mal_qt}')
+              'de fermer, et pendant le travail (EX-358, EX-364)', not _mal_qt, f'{_mal_qt}')
 
         # --- stratégie de gravure et contour ------------------------------
         hachure = Recipe('H', 80.0, 100.0, 60, 60000.0, hatch_mm=0.5)
