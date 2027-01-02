@@ -239,5 +239,6 @@ def install(app, label: HelpLabel) -> HelpRouter:
     # Un filtre posé sur l'application voit passer **chaque** événement de
     # chaque objet, des milliers à la reconstruction d'un panneau. Le
     # survol en a déjà un : l'aide s'y greffe au lieu d'en poser un autre.
-    survol.installe(app).routeurs.append(routeur)
+    from .widgets import AppliqueSaisie
+    survol.installe(app).routeurs += [AppliqueSaisie(), routeur]
     return routeur

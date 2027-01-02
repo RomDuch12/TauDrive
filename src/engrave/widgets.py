@@ -24,9 +24,10 @@ from __future__ import annotations
 
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtCore import QEvent, QSize, QTimer, Qt, Signal
-from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QDoubleSpinBox,
-                               QHBoxLayout, QLabel, QPlainTextEdit,
-                               QSizePolicy, QSpinBox, QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox,
+                               QDoubleSpinBox, QHBoxLayout, QLabel,
+                               QLineEdit, QPlainTextEdit, QSizePolicy,
+                               QSpinBox, QTabBar, QWidget)
 
 from . import theme
 
@@ -45,6 +46,42 @@ SHOWN = 3
 #: Un champ peut en demander plus — le pas de profondeur en réclame six,
 #: et l'arrondir à 0,005 mm serait un contresens. La **valeur**, elle,
 #: garde toujours sa précision entière : seul l'affichage est abrégé.
+
+
+def applique_saisie() -> None:
+    """Applique ce qu'on vient de taper, comme le ferait Entrée.
+
+    Un champ n'applique sa valeur qu'à Entrée ou en perdant le focus. Or
+    ni un raccourci ni un bouton de barre ne le lui prennent : on tapait
+    7, le champ montrait 7, et Ctrl+S enregistrait — ou l'export gravait
+    — la cote d'avant.
+    """
+    champ = QApplication.focusWidget()
+    if isinstance(champ, QAbstractSpinBox):
+        if champ.lineEdit().isModified():
+            champ.interpretText()
+    elif isinstance(champ, QLineEdit) and champ.isModified():
+        champ.setModified(False)
+        champ.editingFinished.emit()
+
+
+class AppliqueSaisie:
+    """Applique la saisie en cours avant le geste qui s'en servira.
+
+    Greffé sur le filtre de `survol`, le seul posé sur l'application.
+    """
+
+    def traite(self, obj, event, kind) -> bool:
+        if kind == QEvent.Shortcut:
+            applique_saisie()
+        elif (kind == QEvent.MouseButtonPress and isinstance(obj, QWidget)
+              or kind == QEvent.Wheel and isinstance(obj, QTabBar)):
+            champ = QApplication.focusWidget()
+            # un clic dans le champ même y place le curseur, rien de plus
+            if (champ is not None and obj is not champ
+                    and not champ.isAncestorOf(obj)):
+                applique_saisie()
+        return False
 
 
 class _NoWheelMixin:

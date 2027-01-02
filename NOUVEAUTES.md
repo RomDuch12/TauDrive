@@ -846,3 +846,14 @@ TauDrive lui-même ne change pas dans cette version.
   il fallait rechercher la forme pour continuer. La forme que l'on vient de retrouver
   ou de modifier est maintenant sélectionnée, avec tout son groupe (EX-371).
   **À vérifier** : après un Ctrl+Z, Suppr et les flèches agissent sur cette forme.
+
+### v1.339.0 — une valeur tapée compte, même sans Entrée
+
+- **Important.** Taper une cote puis enregistrer ou exporter aussitôt, sans valider par
+  Entrée, gardait **l'ancienne cote**, alors que le champ montrait la nouvelle. La
+  valeur tapée est maintenant appliquée avant tout raccourci, tout clic ailleurs et la
+  fermeture de la fenêtre (EX-372).
+- Fermer les process juste après avoir tapé une valeur la perdait sans rien demander :
+  TauDrive propose maintenant de l'enregistrer (EX-372).
+  **À vérifier** : si une pièce a été gravée à une cote différente de celle qui avait
+  été tapée, ce défaut peut en être la cause. Rouvrir le fichier et contrôler la cote.

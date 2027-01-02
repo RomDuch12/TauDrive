@@ -37,6 +37,10 @@ _TYPES = frozenset((QEvent.Enter, QEvent.Leave, QEvent.HoverMove, QEvent.Hide,
 #: Avec ceux de l'aide : tout autre événement repart aussitôt.
 _UTILES = _TYPES | helpbar.TYPES
 
+# … et de quoi appliquer une saisie en cours — voir
+# `widgets.AppliqueSaisie`.
+_UTILES |= {QEvent.Shortcut, QEvent.MouseButtonPress, QEvent.Wheel}
+
 
 def animations_actives() -> bool:
     """Le réglage de Windows « Effets d'animation »."""

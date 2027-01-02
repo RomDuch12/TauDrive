@@ -66,7 +66,8 @@ from . import datestamp, treatment
 from . import variables
 from .history import History
 from .codeplate import build_plate, frames_of
-from .widgets import Combo, GrowingText, IntSpin, Spin, TextBox
+from .widgets import (Combo, GrowingText, IntSpin, Spin, TextBox,
+                      applique_saisie)
 from .dxfdialog import DxfImportDialog
 from . import helpbar
 from .closedtabs import ClosedTabs, keywords as _keywords
@@ -7989,6 +7990,7 @@ class MainWindow(QMainWindow):
             'dit de combien pousser la pièce avant de le lancer.')
 
     def closeEvent(self, event) -> None:
+        applique_saisie()
         # Rendre le plan de travail **avant** d'enregistrer la
         # disposition : fermée gestionnaire ouvert, la fenêtre se
         # rouvrait sans propriétés, un panneau de réserve à leur place.

@@ -11878,6 +11878,44 @@ def _usage_grappe(app, window, check) -> None:
               and all(_a.isEnabled() for _a in window._commandes_dessin()),
               f'{len(_att_pc)} commandes')
 
+        # --- une valeur tapée sans Entrée compte ---------------------------
+        from PySide6.QtCore import QEvent as _QE_as, QPointF as _QP_as
+        from PySide6.QtCore import Qt as _Qt_as
+        from PySide6.QtGui import QMouseEvent as _QME_as
+        from PySide6.QtWidgets import QApplication as _QA_as
+        from PySide6.QtWidgets import QLabel as _QL_as
+        from engrave import survol as _sv_as, widgets as _wg_as
+        _champ_as = _wg_as.Spin(5.0, 0, 100)
+        _ailleurs_as = _QL_as('ailleurs')
+
+        class _Focus_as:
+            focusWidget = staticmethod(lambda: _champ_as.spin)
+
+        def _tape_as(texte):
+            _champ_as.spin.lineEdit().setText(texte)
+            _champ_as.spin.lineEdit().setModified(True)
+
+        def _clic_as(widget):
+            _QA_as.sendEvent(widget, _QME_as(
+                _QE_as.MouseButtonPress, _QP_as(1, 1), _QP_as(1, 1),
+                _Qt_as.LeftButton, _Qt_as.LeftButton, _Qt_as.NoModifier))
+        _vus_as = []
+        _wg_as.QApplication = _Focus_as
+        try:
+            _tape_as('7')
+            _vus_as.append(_champ_as.value())       # tapé, pas appliqué
+            _clic_as(_ailleurs_as)
+            _vus_as.append(_champ_as.value())
+            _tape_as('8')
+            _wg_as.AppliqueSaisie().traite(window, None, _QE_as.Shortcut)
+            _vus_as.append(_champ_as.value())
+        finally:
+            _wg_as.QApplication = _QA_as
+        check('saisie : une valeur tapée sans Entrée compte pour un '
+              'raccourci ou un clic (EX-372)',
+              _vus_as == [5.0, 7.0, 8.0] and _QE_as.Shortcut in _sv_as._UTILES,
+              f'{_vus_as}')
+
         # --- annuler garde la main sur ce qu'on réglait --------------------
         _av_an = window.canvas
         _tab_an = window.new_tab()
