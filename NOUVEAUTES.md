@@ -743,3 +743,12 @@ TauDrive lui-même ne change pas dans cette version.
   ces deux raccourcis étaient annoncés, mais ne faisaient rien (EX-360).
   **À vérifier** : ouvrir *Onglets fermés…* et chercher une plaque par son texte
   gravé.
+
+### v1.328.0 — répéter en cercle sans disloquer la plaque
+
+- *Forme ▸ Répéter en cercle…*, case « Les copies tournent avec le cercle »
+  **décochée** : le texte posé sous un code passait à côté, puis au-dessus, d'une case
+  à l'autre. Chaque copie garde maintenant la disposition de l'original (EX-361).
+  Les copies qui tournent avec le cercle ne changent pas.
+  **À vérifier** : un cercle de plaques droites fait avec une ancienne version n'est
+  pas corrigé tout seul ; il faut le refaire.

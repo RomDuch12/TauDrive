@@ -9656,11 +9656,21 @@ def autotest() -> int:
               and all(_t.follows in {_c.id for _c in _codes_o}
                       for _t in _textes_o)
               and len(_groupes_o) == 3 and '' not in _groupes_o
-              and all(_c.rotation_deg == 0.0 for _c in _plaques_o)
-              and abs(_codes_o[-1].x) < 1e-9
-              and abs(_codes_o[-1].y + 30.0) < 1e-9,
+              and all(_c.rotation_deg == 0.0 for _c in _plaques_o),
               f'{len(_grad_o)} copies · dernière plaque en '
               f'({_codes_o[-1].x:.1f}, {_codes_o[-1].y:.1f})')
+
+        # sans tourner, la plaque se déplace d'un bloc : son texte reste
+        # sous son code, et c'est son milieu qui suit le cercle
+        _e_o = _rep.emprise([_code_o, _txt_o])
+        _mx_o, _my_o = (_e_o[0] + _e_o[2]) / 2, (_e_o[1] + _e_o[3]) / 2
+        _f_o = _rep.emprise([_codes_o[-1], _textes_o[-1]])
+        check('cercle : des copies droites gardent leur disposition '
+              '(EX-361)',
+              all(abs(_t.x - _c.x) < 1e-9 and abs(_t.y - _c.y + 3.0) < 1e-9
+                  for _c, _t in zip(_codes_o, _textes_o))
+              and abs((_f_o[0] + _f_o[2]) / 2 - _my_o) < 1e-6
+              and abs((_f_o[1] + _f_o[3]) / 2 + _mx_o) < 1e-6)
 
         _dlg_o = _rep.CercleDialog(None, [_trait_o], _doc_o)
         _note_o = _dlg_o.w_note.text()

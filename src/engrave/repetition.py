@@ -157,6 +157,22 @@ def _tourne(x: float, y: float, cx: float, cy: float, angle_deg: float):
             cy + (x - cx) * sa + (y - cy) * ca)
 
 
+def _pivot(e):
+    """Le milieu d'une emprise, ou l'origine s'il n'y en a pas."""
+    return ((e[0] + e[2]) / 2, (e[1] + e[3]) / 2) if e else (0.0, 0.0)
+
+
+def _pas_droit(pivot, cx: float, cy: float, angle_deg: float):
+    """Le déplacement d'une case qui garde son angle.
+
+    C'est le **milieu de la sélection** qui suit le cercle, et tout le
+    reste avec lui. Chaque forme tournait à part autour du centre : le
+    texte posé sous un code passait à sa droite, puis au-dessus.
+    """
+    x, y = _tourne(*pivot, cx, cy, angle_deg)
+    return x - pivot[0], y - pivot[1]
+
+
 def repeter_en_cercle(document: Document, shapes: list[Shape], nombre: int,
                       cx: float = 0.0, cy: float = 0.0,
                       angle_deg: float = 360.0,
@@ -166,7 +182,8 @@ def repeter_en_cercle(document: Document, shapes: list[Shape], nombre: int,
 
     `angle_deg` positif tourne dans le sens trigonométrique, négatif dans
     celui des aiguilles d'une montre. `orienter` fait tourner chaque copie
-    avec le cercle ; sinon elle garde l'angle de l'original. L'original
+    avec le cercle ; sinon elle garde l'angle de l'original, et la
+    sélection se déplace **d'un bloc** — voir `_pas_droit`. L'original
     occupe la première case et ne bouge pas.
     """
     if nombre < 2:
@@ -177,12 +194,16 @@ def repeter_en_cercle(document: Document, shapes: list[Shape], nombre: int,
         raise ValueError('angle entre 0 et 360°')
     ordonnees = _dans_l_ordre(document, shapes)
     sortie: list[Shape] = []
+    pivot = _pivot(emprise(ordonnees))
     for angle in angles_cercle(nombre, angle_deg)[1:]:
+        dx, dy = _pas_droit(pivot, cx, cy, angle)
 
-        def placer(copie, forme, angle=angle):
-            copie.x, copie.y = _tourne(forme.x, forme.y, cx, cy, angle)
+        def placer(copie, forme, angle=angle, dx=dx, dy=dy):
             if orienter:
+                copie.x, copie.y = _tourne(forme.x, forme.y, cx, cy, angle)
                 copie.rotation_deg = (forme.rotation_deg + angle) % 360.0
+            else:
+                copie.x, copie.y = forme.x + dx, forme.y + dy
         sortie += _case(document, ordonnees, placer)
     return sortie
 
@@ -226,9 +247,12 @@ def emprise_cercle(shapes: list[Shape], nombre: int, cx: float, cy: float,
         return None
     x1 = y1 = math.inf
     x2 = y2 = -math.inf
+    pivot = _pivot(emprise(shapes))
     for angle in angles_cercle(nombre, angle_deg):
+        dx, dy = _pas_droit(pivot, cx, cy, angle)
         for forme, env in enveloppes:
-            x, y = _tourne(forme.x, forme.y, cx, cy, angle)
+            x, y = (_tourne(forme.x, forme.y, cx, cy, angle) if orienter
+                    else (forme.x + dx, forme.y + dy))
             rot = forme.rotation_deg + (angle if orienter else 0.0)
             for px, py in env:
                 qx, qy = _tourne(px, py, 0.0, 0.0, rot)
