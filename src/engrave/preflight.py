@@ -527,6 +527,23 @@ def _notes(document: Document, report: Report, passes: list) -> None:
     for certain, texte in toolstore.controle([p.recipe for p in passes]):
         add((ATTENTION if certain else INFO, texte))
 
+    # Une forme garde sa copie de la process : corrigée depuis en
+    # bibliothèque, c'est l'ancienne qui part. À dire, sans rien changer.
+    from .recipes import ecarts
+    vus = []
+    for p in passes:
+        if p.recipe in vus:
+            continue
+        vus.append(p.recipe)
+        differe = ecarts(p.recipe)[1]
+        if differe:
+            suite = '…' if len(differe) > 4 else ''
+            add((INFO, f'Process « {p.recipe.name} » réglée autrement '
+                       f'qu\'en bibliothèque : '
+                       + ', '.join(differe[:4]) + suite + '. Forme ▸ '
+                       'Reprendre les process de la bibliothèque la '
+                       'remettrait à jour.'))
+
     for mal in sorted({process_hors_limites(p.recipe) for p in passes}):
         if mal:
             add((BLOQUANT, f'{mal[0].upper()}{mal[1:]}.'))

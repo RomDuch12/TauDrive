@@ -3957,6 +3957,10 @@ class MainWindow(QMainWindow):
             'Rattacher les textes aux codes', self._rattacher, None,
             'Pour des plaques copiées avec une ancienne version : chaque '
             'texte suit de nouveau le code de sa propre plaque'))
+        menu.addAction(self._act(
+            'Reprendre les process de la bibliothèque', self._reprend_process,
+            tip='Redonne aux formes sélectionnées — à toutes, sans '
+                'sélection — les réglages actuels des process de même nom'))
         self.w_center_sel = self._act(
             'Centrer dans le champ', self._center_selection, 'Alt+W',
             'Centre la sélection dans le champ de marquage, sans changer la '
@@ -5916,6 +5920,38 @@ class MainWindow(QMainWindow):
             f'« {entry.name} » posé — F2 pour le mettre à la cote'
             + ('' if bloc else '. Ses formes restent séparées : les grouper '
                'changerait leur remplissage'), 6000 if bloc else 9000)
+
+    def _reprend_process(self) -> None:
+        """Remet les process du dessin aux réglages de la bibliothèque.
+
+        Une forme porte **sa** copie de la process : corriger la
+        bibliothèque ne change pas un dessin déjà validé. Ici on le
+        demande. Le traitement — cadre, marge — n'est pas reposé : il est
+        déjà dans la forme, et serait appliqué deux fois.
+        """
+        pris = self.canvas.selected_ids()
+        formes = [s for s in self.document.shapes
+                  if not pris or s.id in set(pris)]
+        faites, noms = 0, set()
+        for forme in formes:
+            rangee, differe = recipes.ecarts(forme.recipe)
+            if rangee is not None and differe:
+                forme.recipe = rangee
+                faites += 1
+                noms.add(rangee.name)
+        if not faites:
+            self.statusBar().showMessage(
+                'Process déjà aux réglages de la bibliothèque, ou absentes '
+                'de celle-ci', 4000)
+            return
+        self.canvas.reload()
+        self._refresh_list()
+        self.canvas.select_many(pris)
+        self._selection_changed()
+        self._touch()
+        self._flash_status(
+            f'{faites} forme(s) remise(s) aux réglages de la bibliothèque : '
+            + ', '.join(sorted(noms)), True, 5.0)
 
     def _duplicate(self) -> None:
         """Duplique la sélection **à côté**, pas par-dessus.

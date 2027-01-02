@@ -1834,7 +1834,7 @@ def autotest() -> int:
 
             def _notes_mg():
                 return [(n, t) for n, t in _pf_mg.inspect(_doc_mg).notes
-                        if 'T3' in t]
+                        if 'T3' in t and 'en bibliothèque' not in t]
             try:
                 _pan_mg = toolstore.ToolStorePanel()
                 _QMB_mg.warning = staticmethod(
@@ -11877,6 +11877,48 @@ def _usage_grappe(app, window, check) -> None:
               and _undo_pc == (False, False)
               and all(_a.isEnabled() for _a in window._commandes_dessin()),
               f'{len(_att_pc)} commandes')
+
+        # --- une process corrigée en bibliothèque, un dessin qui garde la sienne
+        import dataclasses as _dc_eb
+        from engrave import model as _md_eb, preflight as _pf_eb
+        from engrave import recipes as _rc_eb
+        _biblio_eb = list(_md_eb.RECIPE_LIBRARY)
+        _av_eb = window.canvas
+        _p_eb = _md_eb.Recipe(name='Essai EX-376', power_percent=40.0)
+        _tab_eb = window.new_tab()
+        window.tabs.setCurrentWidget(_tab_eb)
+        try:
+            _md_eb.RECIPE_LIBRARY[:] = [_dc_eb.replace(
+                _p_eb, power_percent=80.0, wobble_amp_mm=.3, folder='D',
+                comment='c')]
+            _tab_eb.document.add(_md_eb.Rect(width=5, height=5,
+                                             recipe=_p_eb))
+            _tab_eb.reload()
+            window._record_history()
+
+            def _notes_eb():
+                return [_t for _, _t in
+                        _pf_eb.inspect(window.document).notes
+                        if 'Essai EX-376' in _t and 'bibliothèque' in _t]
+            _dit_eb = _notes_eb()
+            _ecarts_eb = _rc_eb.ecarts(_p_eb)[1]
+            window._reprend_process()
+            window._record_history()
+            _apres_eb = (window.document.shapes[0].recipe.power_percent,
+                         _notes_eb())
+            window._undo()
+            _annule_eb = window.document.shapes[0].recipe.power_percent
+        finally:
+            _md_eb.RECIPE_LIBRARY[:] = _biblio_eb
+            _tab_eb.dirty = False
+            window._close_tab(window.tabs.indexOf(_tab_eb))
+            window.tabs.setCurrentWidget(_av_eb)
+        check('process corrigée en bibliothèque : l\'export le dit, le '
+              'dessin la reprend sur demande (EX-376)',
+              len(_dit_eb) == 1 and _apres_eb == (80.0, [])
+              and _ecarts_eb == ['puissance 40 % au lieu de 80 %']
+              and _annule_eb == 40.0,
+              f'{_ecarts_eb}')
 
         # --- l'empreinte du dessin voit tout ce qui change les traits -------
         import copy as _cp_em

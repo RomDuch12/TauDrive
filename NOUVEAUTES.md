@@ -876,3 +876,14 @@ TauDrive lui-même ne change pas dans cette version.
   effet sur aucune gravure ; il est ajouté (EX-375).
 - *Dupliquer* et *Supprimer* disent « rien de sélectionné » au lieu de se taire (EX-375).
   **À vérifier** : rien de particulier.
+
+### v1.342.0 — un process corrigé se signale dans les dessins qui l'emploient
+
+- Corriger un process dans le gestionnaire ne change pas les dessins qui l'emploient
+  déjà : chacun garde ses réglages. Rien ne le disait, et l'ancien réglage partait à la
+  gravure. La vérification avant export l'indique maintenant, par exemple « puissance
+  40 % au lieu de 80 % » (EX-376).
+- *Forme ▸ Reprendre les process de la bibliothèque* remet les formes sélectionnées, ou
+  toutes s'il n'y a pas de sélection, aux réglages actuels. Ctrl+Z l'annule (EX-376).
+  **À vérifier** : exporter un ancien dessin et lire si la remarque apparaît. Elle
+  n'empêche pas d'exporter.

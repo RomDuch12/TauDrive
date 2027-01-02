@@ -19,6 +19,7 @@ boutons *Exporter…* / *Importer…* du gestionnaire — un fichier
 from __future__ import annotations
 
 import dataclasses
+import math
 import pathlib
 
 from PySide6.QtCore import Qt, Signal
@@ -257,6 +258,68 @@ def combo_index(combo, recipe, *, same=None) -> int:
         if donnee is not None and same(donnee, recipe):
             return i
     return -1
+
+
+#: Ce qu'un réglage s'appelle, et comment il s'écrit — voir `ecarts`.
+_NOMS = (
+    ('power_percent', 'puissance', lambda v: f'{v:g} %'),
+    ('frequency_khz', 'fréquence', lambda v: f'{v:g} kHz'),
+    ('pulse_width_ns', 'impulsion', lambda v: f'{v:g} ns'),
+    ('speed_mm_min', 'vitesse', lambda v: f'{v / 1000:g} m/min'),
+    ('passes', 'passes', str),
+    ('tool_number', 'outil', lambda v: f'T{v}'),
+    ('hatch_mm', 'pas de hachurage', lambda v: f'{v:g} mm'),
+    ('hatch_angle_deg', 'angle', lambda v: f'{v:g}°'),
+    ('hatch_angle_step_deg', 'rotation par passe', lambda v: f'{v:g}°'),
+    ('hatch_cross', 'hachures croisées', lambda v: 'oui' if v else 'non'),
+    ('hatch_inset_mm', 'retrait', lambda v: f'{v:g} mm'),
+    ('link_paths', 'hachures enchaînées', lambda v: 'oui' if v else 'non'),
+    ('fill_style', 'remplissage', lambda v: {
+        'hatch': 'hachures', 'rings': 'anneaux'}.get(v, str(v))),
+    ('hatch_outline', 'contour gravé', lambda v: 'oui' if v else 'non'),
+    ('wobble', 'oscillation', lambda v: next(
+        (nom for cle, nom, _ in wobble.SHAPES if cle == v), str(v))),
+    ('wobble_amp_mm', 'amplitude', lambda v: f'{v:g} mm'),
+    ('wobble_pitch_mm', 'pas d\'oscillation', lambda v: f'{v:g} mm'),
+    ('depth_mode', 'profondeur', lambda v: 'totale' if v == 'total'
+     else 'par passe'),
+    ('depth_step_mm', 'Zpasse', lambda v: f'{v * 1000:g} µm'),
+    ('depth_total_mm', 'profondeur totale', lambda v: f'{v:g} mm'),
+)
+
+
+def _sans_objet(champ: str, a: Recipe, b: Recipe) -> bool:
+    """Un réglage qui ne sert ni à l'une ni à l'autre des deux process."""
+    if champ.startswith('wobble_'):
+        return a.wobble == b.wobble == 'none'
+    if champ.startswith(('hatch_', 'link_', 'fill_')) and champ != 'hatch_mm':
+        return a.hatch_mm <= 0 and b.hatch_mm <= 0
+    if champ == 'depth_step_mm':
+        return a.depth_mode == b.depth_mode == 'total'
+    if champ == 'depth_total_mm':
+        return a.depth_mode == b.depth_mode == 'step'
+    return False
+
+
+def ecarts(recipe: Recipe) -> tuple[Recipe | None, list[str]]:
+    """La process de même nom en bibliothèque, et ce qui l'en sépare.
+
+    `(None, [])` si la bibliothèque n'en a pas de ce nom. Ni le dossier, ni
+    le commentaire ne comptent : ils ne se gravent pas. Un formulaire range
+    ses valeurs à six décimales ; un écart plus petit n'en est pas un.
+    """
+    rangee = next((r for r in RECIPE_LIBRARY if r.name == recipe.name), None)
+    if rangee is None:
+        return None, []
+    sortie = []
+    for champ, nom, ecrit in _NOMS:
+        ici, la = getattr(recipe, champ), getattr(rangee, champ)
+        if (ici == la or _sans_objet(champ, recipe, rangee)
+                or (isinstance(ici, float) and isinstance(la, (int, float))
+                    and math.isclose(ici, la, rel_tol=1e-6, abs_tol=2e-6))):
+            continue
+        sortie.append(f'{nom} {ecrit(ici)} au lieu de {ecrit(la)}')
+    return rangee, sortie
 
 
 def label(recipe: Recipe) -> str:
