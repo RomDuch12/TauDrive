@@ -970,3 +970,11 @@ TauDrive lui-même ne change pas dans cette version.
 - Même correction dans la bibliothèque de dessins, où le millième dessin du même nom
   écrasait le premier (EX-386).
   **À vérifier** : rien de particulier.
+
+### v1.351.0 — l'export en morceaux se suit et s'arrête
+
+- Pendant *Exporter en morceaux*, la barre avance morceau par morceau. Avec une seule
+  pièce, elle restait à zéro et *Annuler* n'avait aucun effet (EX-387).
+- Arrêté au milieu d'une pièce, l'export retire ce que cette pièce avait écrit. Les pièces
+  déjà entières restent (EX-387).
+  **À vérifier** : rien de particulier.

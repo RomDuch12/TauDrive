@@ -837,8 +837,25 @@ def export_morceaux(document: Document, out_dir: str | pathlib.Path,
     written[0].write_text(texte, encoding='utf-8')
     rendus: dict = {}
 
+    def avance(index: int, m, sortie: list) -> None:
+        """Montre le morceau en cours. Arrêté au milieu d'une pièce, on
+        retire ce qu'elle a écrit : une pièce à moitié ne se grave pas."""
+        n = len(morceaux)
+        fait = (index + (m.rang - 1) / n) / copies
+        ou = f'Morceau {m.rang} sur {n}'
+        if copies > 1:
+            ou = f'Pièce {index + 1} sur {copies}, {ou.lower()}'
+        if progress is None or progress(0.05 + fait * 0.95, ou):
+            return
+        for f in sortie if index else [*sortie, written[0]]:
+            f.unlink(missing_ok=True)
+        for d in {f.parent for f in sortie}:
+            with contextlib.suppress(OSError):
+                d.rmdir()               # seulement s'il est vide
+        raise Interrompu(index, copies)
+
     def piece(dossier: pathlib.Path, piece_stem: str, machine_dir,
-              context: dict) -> list[pathlib.Path]:
+              context: dict, index: int = 0) -> list[pathlib.Path]:
         passes = _passes_a_graver(
             document, optimize=optimize, group_by_recipe=group_by_recipe,
             time_budget_s=time_budget_s / max(1, copies), context=context)
@@ -847,6 +864,7 @@ def export_morceaux(document: Document, out_dir: str | pathlib.Path,
         sortie: list[pathlib.Path] = []
         n = len(morceaux)
         for m in morceaux:
+            avance(index, m, sortie)
             part = _morceaux.passes_du_morceau(passes, m)
             if marques:
                 traits = _morceaux.marques_de_raccord(m)
@@ -886,7 +904,7 @@ def export_morceaux(document: Document, out_dir: str | pathlib.Path,
             written += piece(
                 piece_dir, piece_stem,
                 f'{machine_iso_dir.rstrip(chr(92) + "/")}\\{piece_stem}'
-                if machine_iso_dir else None, context)
+                if machine_iso_dir else None, context, index)
     return written
 
 

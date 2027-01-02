@@ -10108,6 +10108,35 @@ def autotest() -> int:
               '(EX-385)', max(_larg_el) <= 600 and '*' not in _dit_el,
               f'{_larg_el} points')
 
+        # export en morceaux arrêté au milieu d'une pièce : elle disparaît
+        from engrave import morceaux as _mo_em
+        from engrave.model import Document as _Doc_em, Rect as _Rect_em
+        _vus_em = []
+        for _cop_em, _stop_em in ((1, 3), (3, 7), (1, None)):
+            _doc_em = _Doc_em(name='m', copies=_cop_em)
+            _doc_em.add(_Rect_em(width=400, height=20))
+            _plan_em = _mo_em.plan((-200, -10, 200, 10), 110, 110, 0)
+            _dits_em = []
+
+            def _pr_em(_f, _t, _d=_dits_em, _s=_stop_em):
+                if 'orceau' in _t:
+                    _d.append(_t)
+                return _s is None or len(_d) < _s
+            with tempfile.TemporaryDirectory() as _tmp_em:
+                try:
+                    iso.export_morceaux(_doc_em, _tmp_em, _plan_em,
+                                        progress=_pr_em)
+                    _faites_em = _cop_em
+                except iso.Interrompu as _exc_em:
+                    _faites_em = _exc_em.ecrites
+                _vus_em.append((_faites_em, len(list(
+                    pathlib.Path(_tmp_em).rglob('*.CLJOB'))), _dits_em[-1]))
+        check('export en morceaux : suivi, arrêtable, sans pièce à moitié '
+              '(EX-387)',
+              _vus_em == [(0, 0, 'Morceau 3 sur 4'),
+                          (1, 4, 'Pièce 2 sur 3, morceau 3 sur 4'),
+                          (1, 4, 'Morceau 4 sur 4')], f'{_vus_em}')
+
         # un essai isolé n'écrit ni ne lit rien dans le dossier du poste
         from engrave import session as _ses_ej, thumbs as _th_ej
         _reel_ej = pathlib.Path.home() / 'TauDrive'
