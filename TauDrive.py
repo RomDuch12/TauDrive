@@ -2040,6 +2040,34 @@ def autotest() -> int:
               else '')
         fenetre_f.deleteLater()
 
+        # archives sur un partage débranché : rien ne fige, tout se dit
+        from PySide6.QtWidgets import QMessageBox as _QM_hl
+        _sonde_hl, _boite_hl = session.reachable, _QM_hl.question
+        _liste_hl = session.closed_tabs()
+        _mal_hl = []
+        try:
+            session.reachable = lambda *a, **k: False
+            _f_hl = ClosedTabs(window)
+            if 'hors ligne' not in _f_hl.w_list.item(0).text():
+                _mal_hl.append('liste')
+            if (session.read_closed(_liste_hl[0])
+                    or session.remember_closed('hl', '{}') is not None):
+                _mal_hl.append('lecture ou écriture tentée')
+            session.reachable = _sonde_hl
+            if not session.read_closed(_liste_hl[0]):
+                _mal_hl.append('en ligne, illisible')
+            # « Vider la liste » demande d'abord
+            _QM_hl.question = staticmethod(
+                lambda *a, **k: _QM_hl.StandardButton.No)
+            _f_hl._clear()
+            if session.closed_tabs() != _liste_hl:
+                _mal_hl.append('vidée malgré « Non »')
+            _f_hl.deleteLater()
+        finally:
+            session.reachable, _QM_hl.question = _sonde_hl, _boite_hl
+        check('onglets fermés : archives hors ligne et liste à vider '
+              '(EX-366)', not _mal_hl, f'{_mal_hl}')
+
         # --- date automatique ---------------------------------------------------
 
         from engrave import datestamp, variables

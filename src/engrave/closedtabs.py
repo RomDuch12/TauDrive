@@ -20,7 +20,8 @@ import pathlib
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QPushButton, QVBoxLayout)
+                               QListWidgetItem, QMessageBox, QPushButton,
+                               QVBoxLayout)
 
 from . import session
 from . import theme
@@ -113,7 +114,12 @@ class ClosedTabs(QDialog):
             item = QListWidgetItem(self._ligne(entree))
             item.setData(Qt.UserRole, entree)
             fichier = entree.get('file', '')
-            if fichier and not pathlib.Path(fichier).exists():
+            if fichier and not session.volume_repond(fichier):
+                # une sonde par partage, et non un essai par fichier :
+                # débranché, chacun figeait la fenêtre vingt secondes
+                item.setText(item.text() + '   (archive hors ligne)')
+                item.setForeground(Qt.gray)
+            elif fichier and not pathlib.Path(fichier).exists():
                 # l'index le connaît, le disque ne l'a plus : le dire
                 # plutôt que de laisser l'opérateur cliquer dans le vide
                 item.setText(item.text() + '   (fichier absent)')
@@ -150,6 +156,17 @@ class ClosedTabs(QDialog):
         self.accept()
 
     def _clear(self) -> None:
+        combien = len(session.closed_tabs())
+        if not combien or QMessageBox.question(
+                self, 'Onglets fermés',
+                f'Oublier les {combien} onglet(s) de la liste ? Ils ne se '
+                f'retrouveront plus d\'ici.\n\nLes fichiers restent dans\n'
+                f'{session.archive_dir()}',
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != \
+                QMessageBox.StandardButton.Yes:
+            return
         session.forget_closed()
         self.w_week.blockSignals(True)
         self.w_week.clear()

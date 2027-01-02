@@ -793,3 +793,13 @@ TauDrive lui-même ne change pas dans cette version.
 - Choisir un rayon affichait « Bibliothèque vide ». Le panneau dit maintenant combien
   de dessins il contient (EX-365).
   **À vérifier** : rien de particulier.
+
+### v1.333.0 — onglets fermés : plus de gel sur un partage débranché
+
+- Si l'archive des onglets fermés est sur le réseau et que le partage ne répond pas,
+  ouvrir la liste ou fermer un onglet figeait TauDrive une vingtaine de secondes.
+  L'attente est maintenant de 3 secondes au plus, et la liste indique « archive hors
+  ligne » (EX-366).
+- *Vider la liste* demande confirmation : un seul clic suffisait à tout oublier
+  (EX-366).
+  **À vérifier** : rien de particulier si l'archive est sur le disque du poste.

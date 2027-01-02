@@ -143,6 +143,18 @@ def reachable(path: str, timeout: float = PROBE_TIMEOUT,
     return answer
 
 
+def volume_repond(path: str, timeout: float = PROBE_TIMEOUT,
+                  fresh: bool = False) -> bool:
+    """Vrai si le disque ou le partage qui porte ce chemin répond.
+
+    À demander avant de toucher à un fichier qui peut être sur le réseau :
+    Windows met vingt secondes à renoncer à un partage débranché, et la
+    fenêtre reste figée tout ce temps.
+    """
+    racine = pathlib.Path(path or '').anchor
+    return not racine or reachable(racine, timeout, fresh)
+
+
 def writable(path: str, timeout: float = PROBE_TIMEOUT,
              fresh: bool = False) -> bool:
     """Vrai si l'on peut **écrire** là — le dossier existe, ou son parent.
@@ -1140,6 +1152,8 @@ def remember_closed(name: str, document_json: str, path: str = '',
     from .biblio import remplacer_octets
     moment = _dt.datetime.now()
     dossier = archive_dir() / week_folder(moment)
+    if not volume_repond(str(dossier), 3.0, fresh=True):
+        return None
     try:
         dossier.mkdir(parents=True, exist_ok=True)
         souche = f'{_safe(name)}_{moment:%Y%m%d-%H%M%S}'
@@ -1178,6 +1192,8 @@ def _safe(name: str) -> str:
 
 def read_closed(entree: dict) -> str:
     """Contenu d'un onglet archivé, ou une chaîne vide s'il a disparu."""
+    if not volume_repond(entree.get('file', ''), 3.0, fresh=True):
+        return ''
     try:
         return pathlib.Path(entree.get('file', '')).read_text(encoding='utf-8')
     except OSError:
