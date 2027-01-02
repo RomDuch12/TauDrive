@@ -724,3 +724,12 @@ TauDrive lui-même ne change pas dans cette version.
   de les perdre (EX-358).
   **À vérifier** : rien de particulier ; en temps normal, TauDrive se ferme comme
   avant.
+
+### v1.326.0 — séparer un dessin ne change plus son épaisseur de trait
+
+- *Décombiner* et *Séparer les tracés* : dans un dessin au trait épaissi vers
+  l'intérieur ou vers l'extérieur, les trous (le creux d'un « o ») passaient du
+  mauvais côté une fois séparés. Ils gardent maintenant leur épaisseur où elle
+  était (EX-359).
+  **À vérifier** : dans un dessin déjà séparé avec une ancienne version, regarder le
+  côté de l'épaisseur des trous ; il n'est pas corrigé tout seul.

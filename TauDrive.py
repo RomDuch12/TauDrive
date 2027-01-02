@@ -11820,6 +11820,38 @@ def _usage_grappe(app, window, check) -> None:
         check('onglets fermés : aucun ne se perd, aucun n\'écrase un '
               'fichier plus récent (EX-357)', not _mal_of, f'{_mal_of}')
 
+        # --- séparer garde l'épaisseur du bon côté ---------------------------
+        from engrave import splitting as _spl_cs
+        from engrave.model import Path as _Path_cs
+        _mal_cs = []
+
+        def _car_cs(x, c):
+            return [(x - c, -c), (x + c, -c), (x + c, c), (x - c, c),
+                    (x - c, -c)]
+
+        def _grave_cs(formes):
+            return sorted(
+                tuple(round(v, 4) for v in (
+                    min(x for x, _ in p), min(y for _, y in p),
+                    max(x for x, _ in p), max(y for _, y in p)))
+                for q in toolpath.build_passes(
+                    Document(name='cs', shapes=list(formes)))
+                for p in q.polylines)
+        for _cote_cs in ('inside', 'outside', 'both'):
+            for _cadre_cs in ('none', 'rect'):
+                for _lim_cs in (0, 2):
+                    _s_cs = _Path_cs(
+                        polylines=[_car_cs(0, 9), _car_cs(0, 6),
+                                   _car_cs(0, 3), _car_cs(30, 4)],
+                        line_width_mm=0.5, line_step_mm=0.1,
+                        line_side=_cote_cs, frame=_cadre_cs,
+                        frame_margin_mm=2.0, recipe=Recipe('CS', 50.0))
+                    if (_grave_cs([_s_cs]) != _grave_cs(
+                            _spl_cs.explode(_s_cs, limit=_lim_cs))):
+                        _mal_cs.append((_cote_cs, _cadre_cs, _lim_cs))
+        check('séparer : l\'épaisseur d\'un seul côté reste du même côté de '
+              'la matière (EX-359)', not _mal_cs, f'{_mal_cs}')
+
         # --- quitter quand la séance ne peut pas être gardée ---------------
         from PySide6.QtGui import QCloseEvent as _Clos_qt
         _mal_qt = []

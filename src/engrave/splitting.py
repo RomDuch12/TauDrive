@@ -138,10 +138,12 @@ def explode(shape: Path, limit: int = 0) -> list[Path]:
     if groupe:
         out.append(_derive(shape, groupe,
                            f'{nom} — {len(groupe)} tracés restants'))
-    if getattr(shape, 'frame', 'none') == 'none':
-        return out
     from .toolpath import own_contours, shape_frame
     contour = shape_frame(shape, own_contours(shape))
+    _garder_le_cote(shape, out, [[p] for p in seules]
+                    + ([groupe] if groupe else []), contour)
+    if getattr(shape, 'frame', 'none') == 'none':
+        return out
     for morceau in out:
         morceau.frame = 'none'
     if not contour:
@@ -154,6 +156,32 @@ def explode(shape: Path, limit: int = 0) -> list[Path]:
     # comme il n'entrait pas dans celui du dessin — voir `group_zones`
     cadre.detached_frame = True
     return [cadre] + out
+
+
+def _garder_le_cote(shape: Path, morceaux: list[Path],
+                    traces: list[list[G.Polyline]], cadre) -> None:
+    """Garde l'épaisseur d'un seul côté là où elle se gravait.
+
+    « Intérieur » et « extérieur » se comptent par rapport à la matière :
+    le dehors d'un trou est dans le trou — voir `toolpath.thicken`. Seul
+    dans sa forme, ce trou devient un plein, et son épaisseur changeait
+    de côté. `cadre` compte : il fait du dessin un creux.
+    """
+    envers = {'inside': 'outside', 'outside': 'inside'}
+    if shape.line_width_mm <= 0 or shape.line_side not in envers:
+        return
+    from .toolpath import _est_ferme, _holes
+
+    def trous(polys) -> set:
+        return _holes([p for p in polys if _est_ferme(p)])
+    ensemble = trous(([cadre] if cadre else [])
+                     + [p for t in traces for p in t])
+    for morceau, polys in zip(morceaux, traces):
+        seul = trous(polys)
+        fermes = [p for p in polys if _est_ferme(p)]
+        if fermes and all((id(p) in ensemble) != (id(p) in seul)
+                          for p in fermes):
+            morceau.line_side = envers[shape.line_side]
 
 
 #: Formes qu'on sait combiner : tout ce qui se fige en tracé. Un code 2D
