@@ -437,7 +437,12 @@ def numeros_deja_sortis(document: Document, racine) -> str | None:
     if (not racine or journal.numeros(document) is None
             or not session.reachable(racine)):
         return None
-    deja = journal.deja_sortis(racine, document)
+    try:
+        deja = journal.deja_sortis(racine, document)
+    except OSError as exc:
+        return ('Le journal des exports de ce travail ne se lit pas : '
+                'impossible de dire si ces numéros de série sont déjà '
+                f'sortis ({exc.strerror or exc}).')
     if deja is None:
         return None
     communs, quand, libre = deja

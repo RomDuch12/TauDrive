@@ -1640,6 +1640,33 @@ def autotest() -> int:
         check('numéros de série : ceux d\'une série coupée sont notés '
               '(EX-349)', not _mal_sc, f'{_mal_sc}')
 
+        # un journal qui ne s'écrit ou ne se lit pas : on le dit
+        from PySide6.QtWidgets import QMessageBox as _QM_jm
+        from engrave import preflight as _pf_jm
+        _dits_jm, _vrai_jm = [], _QM_jm.warning
+        _garde_jm = (window.canvas.document, window.canvas.export_count,
+                     window.canvas.export_state)
+        with tempfile.TemporaryDirectory() as _tmp_jm:
+            # un dossier à la place du fichier : il ne s'ouvre pas
+            journal.path_for(_tmp_jm, _doc_sc.name).mkdir()
+            try:
+                _QM_jm.warning = lambda *a, **k: _dits_jm.append(a[2])
+                window.canvas.document = _doc_sc
+                _ecrit_jm = window._noter_export(_tmp_jm, 'a', 6)
+                _sans_jm = Document(name=_doc_sc.name)
+                _sans_jm.add(Rect())
+                window.canvas.document = _sans_jm
+                window._noter_export(_tmp_jm, 'a', 1)
+            finally:
+                _QM_jm.warning = _vrai_jm
+                (window.canvas.document, window.canvas.export_count,
+                 window.canvas.export_state) = _garde_jm
+            _lu_jm = _pf_jm.numeros_deja_sortis(_doc_sc, _tmp_jm) or ''
+        check('numéros de série : un journal en panne se dit (EX-363)',
+              _ecrit_jm is None and len(_dits_jm) == 1
+              and 'Numéros sortis : 10 à 15' in _dits_jm[0]
+              and 'ne se lit pas' in _lu_jm, f'{_dits_jm} {_lu_jm}'[:160])
+
         # --- recette : commentaire et enregistrement ----------------------------
 
         from engrave.model import RECIPE_LIBRARY as _LIB

@@ -24,6 +24,7 @@ from __future__ import annotations
 import datetime as dt
 import pathlib
 import re
+import time
 
 from .iso import ascii_only, sanitize
 from .model import SPEED_TO_DISPLAY, SPEED_UNIT, Document
@@ -150,14 +151,17 @@ def deja_sortis(base: str | pathlib.Path, document: Document
     Rend (numéros communs, date du dernier export qui en porte, premier
     numéro libre ensuite), ou None. Le journal fait foi : il survit à la
     fermeture de TauDrive, et se partage entre postes.
+
+    Lève `OSError` s'il existe et ne se lit pas : « rien n'est sorti » et
+    « on n'en sait rien » ne sont pas la même réponse.
     """
     serie = numeros(document)
     if serie is None:
         return None
     try:
-        texte = path_for(base, document.name).read_text(
-            encoding='ascii', errors='replace')
-    except OSError:
+        texte = _patiemment(lambda: path_for(base, document.name).read_text(
+            encoding='ascii', errors='replace'))
+    except (FileNotFoundError, NotADirectoryError):
         return None
     voulus, communs, tous = _suite(*serie), set(), set()
     quand = date = ''
@@ -247,16 +251,35 @@ def render(etat: dict, ecarts: list[str], *, rang: int, dossier: str,
     return ascii_only('\n'.join(lignes)) + '\n'
 
 
-def append(base: str | pathlib.Path, job: str, entry: str) -> pathlib.Path:
-    """Ajoute une entrée au journal du travail. Ne lève jamais.
+def _patiemment(geste):
+    """Refait un geste qu'un autre poste, ou un antivirus, tient fermé un
+    instant."""
+    for _ in range(4):
+        try:
+            return geste()
+        except PermissionError:
+            time.sleep(0.05)
+    return geste()
+
+
+def append(base: str | pathlib.Path, job: str,
+           entry: str) -> pathlib.Path | None:
+    """Ajoute une entrée au journal du travail. Ne lève jamais ; rend None
+    si elle n'a pas pu être écrite.
 
     Un journal qui ferait échouer un export serait pire que pas de
-    journal : les fichiers sont déjà écrits quand on en arrive ici.
+    journal : les fichiers sont déjà écrits quand on en arrive ici. Mais
+    c'est lui qui retient les numéros sortis : l'appelant doit le dire.
     """
     cible = path_for(base, job)
+
+    def ouvrir():
+        return cible.open('a', encoding='ascii', errors='replace')
     try:
-        with cible.open('a', encoding='ascii', errors='replace') as f:
+        with _patiemment(ouvrir) as f:
             f.write(entry)
-    except OSError:
-        pass
+    except OSError as exc:
+        from .avale import avale
+        avale('journal des exports non écrit', exc)
+        return None
     return cible

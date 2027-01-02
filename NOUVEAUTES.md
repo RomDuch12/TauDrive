@@ -762,3 +762,14 @@ TauDrive lui-même ne change pas dans cette version.
   comme repris. Le reste entre quand même (EX-362).
   **À vérifier** : refaire une sauvegarde avec les dessins, et voir si la fenêtre
   signale un élément en moins.
+
+### v1.330.0 — numéros de série : un journal en panne se dit
+
+- Le journal du dossier d'export retient les numéros de série déjà sortis. S'il ne
+  peut pas s'écrire (dossier en lecture seule, fichier ouvert ailleurs), une fenêtre
+  donne maintenant les numéros à noter. Avant, rien ne le disait, et les mêmes numéros
+  pouvaient ressortir sans avertissement (EX-363).
+- S'il ne se lit pas, le contrôle avant export dit qu'il ne peut pas se prononcer
+  (EX-363).
+  **À vérifier** : rien de particulier ; ces messages n'apparaissent qu'en cas de
+  panne.

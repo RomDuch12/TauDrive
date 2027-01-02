@@ -7529,7 +7529,7 @@ class MainWindow(QMainWindow):
         # la fois précédente. Un travail est rarement exporté une seule
         # fois, et trois plaques plus tard personne ne sait plus laquelle a
         # été gravée avec quoi.
-        carnet = self._noter_export(base, job_name, len(files))
+        self._noter_export(base, job_name, len(files))
         self._dire_anciens(folder, avant)
         seen = iso.machine_path(folder, machine_dir)
         # Pas de fenêtre à refermer : un export réussi n'a rien à
@@ -7589,10 +7589,21 @@ class MainWindow(QMainWindow):
         ecarts = journal.differences(getattr(tab, 'export_state', None) or {},
                                      etat)
         tab.export_state = etat
-        return journal.append(
+        note = journal.append(
             base, self.document.name,
             journal.render(etat, ecarts, rang=rang, dossier=job_name,
                            fichiers=fichiers) + suite)
+        if note is None and etat.get('serie'):
+            premier, pas, combien = etat['serie']
+            QMessageBox.warning(
+                self, 'Export',
+                f'Les fichiers sont écrits, mais pas le journal des '
+                f'exports :\n{journal.path_for(base, self.document.name)}'
+                f'\n\nNuméros sortis : {premier} à '
+                f'{premier + (combien - 1) * pas}. Notez-les : TauDrive ne '
+                f'pourra pas prévenir s\'ils sont exportés une seconde '
+                f'fois.')
+        return note
 
     def _noter_partiel(self, base, job_name: str, exc) -> None:
         """Une série coupée — arrêt ou panne : ses pièces entières se
