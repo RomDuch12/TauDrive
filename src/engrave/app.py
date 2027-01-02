@@ -3145,8 +3145,27 @@ class MainWindow(QMainWindow):
         self._update_history_actions()
         self._update_status()
 
+    def _archive_tab(self, tab) -> bool:
+        """Range le contenu d'un onglet qu'on ferme. Faux si c'est
+        impossible : il n'existerait alors plus nulle part."""
+        try:
+            if tab.document.shapes:
+                contenu = serialize.dumps(tab.document, indent=None)
+            elif tab._illisible is not None:
+                # gardé tel quel : une autre version saura peut-être le lire
+                contenu = json.dumps(tab._illisible, ensure_ascii=False)
+            else:
+                return True             # vide : rien à garder
+            return session.remember_closed(
+                tab.document.name, contenu, tab.file_path,
+                _keywords(tab.document), tab.empreinte) is not None
+        except Exception as exc:
+            avale('onglet fermé : archive', exc)
+            return False
+
     def _close_tab(self, index: int) -> None:
-        """Ferme un onglet, sans rien demander.
+        """Ferme un onglet, sans rien demander — sauf s'il fallait pour
+        cela perdre son contenu.
 
         L'instantané de session est réécrit dans la foulée : un onglet
         fermé par mégarde se retrouve dans le fichier de session tant
@@ -3159,16 +3178,18 @@ class MainWindow(QMainWindow):
         # L'onglet est conservé **avec son contenu** : un onglet fermé par
         # mégarde se rouvre, et l'on retrouve la plaque d'avant-hier au
         # mot-clé. Un document vide n'a rien à garder.
-        if tab.document.shapes:
-            try:
-                session.remember_closed(
-                    tab.document.name,
-                    serialize.dumps(tab.document, indent=None),
-                    tab.file_path,
-                    _keywords(tab.document))
-            except Exception as exc:
-                avale('onglet fermé : mots-clés', exc)
-                pass
+        if not self._archive_tab(tab) and (
+                tab.dirty or not tab.file_path
+                or not session.reachable(tab.file_path)):
+            if QMessageBox.question(
+                    self, 'Fermer l\'onglet',
+                    f'« {tab.document.name} » n\'est pas enregistré, et il '
+                    f'n\'a pas pu être rangé dans les onglets fermés :\n'
+                    f'{session.archive_dir()}\n\n'
+                    f'Le fermer quand même ? Son contenu sera perdu.',
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No) != QMessageBox.Yes:
+                return
         self.tabs.removeTab(index)
         QTimer.singleShot(0, self, self._place_add_tab)
         tab.deleteLater()
@@ -3236,6 +3257,9 @@ class MainWindow(QMainWindow):
             # sont dans `DocumentTab._relire`
             tab = self._waiting_tab(raw, path)
             tab.dirty = bool(entry.get('dirty'))
+            # ce que l'onglet avait lu : sans cela, enregistrer écrasait en
+            # silence un fichier changé entre-temps par un autre poste
+            tab.empreinte = str(entry.get('empreinte') or '')
             return True
         return self._load_into_tab(path, quiet=True) if path else False
 
@@ -3249,6 +3273,7 @@ class MainWindow(QMainWindow):
                     'path': tab.file_path,
                     'dirty': tab.dirty,
                     'document': tab.contenu_session(),
+                    'empreinte': tab.empreinte,
                 }
             except Exception:
                 continue          # un onglet fâché ne doit pas bloquer les autres
@@ -4216,7 +4241,10 @@ class MainWindow(QMainWindow):
             if not pathlib.Path(path).suffix:
                 path += DOC_SUFFIX
         elif self._fichier_change(tab):
-            reponse = self._demande_ecrasement(pathlib.Path(path).name)
+            nom = pathlib.Path(path).name
+            reponse = (self._demande_ecrasement(nom, incertain=True)
+                       if tab.empreinte == '?' else
+                       self._demande_ecrasement(nom))
             if reponse == 'sous':
                 return self._save_tab(tab, ask=True)
             if reponse != 'remplacer':
@@ -4253,12 +4281,14 @@ class MainWindow(QMainWindow):
             return actuelle != tab.empreinte
         return len(self._tabs_of(tab.file_path)) > 1
 
-    def _demande_ecrasement(self, nom: str) -> str:
+    def _demande_ecrasement(self, nom: str, incertain=False) -> str:
         """'remplacer', 'sous' ou 'annuler'."""
         boite = QMessageBox(self)
         boite.setWindowTitle('Enregistrer')
         boite.setIcon(QMessageBox.Icon.Warning)
-        boite.setText(f'« {nom} » a changé depuis que cet onglet l\'a '
+        boite.setText(f'« {nom} » a pu changer depuis cet onglet.'
+                      if incertain else
+                      f'« {nom} » a changé depuis que cet onglet l\'a '
                       f'ouvert.')
         boite.setInformativeText(
             'Il a été enregistré depuis un autre onglet, ou depuis un '
@@ -5832,14 +5862,24 @@ class MainWindow(QMainWindow):
                 'L' + chr(39) + 'archive de cet onglet est introuvable :'
                 + chr(10) + str(entree.get('file', '')))
             return
+        rapport: list[str] = []
         try:
-            document = serialize.loads(contenu)
+            document = serialize.loads(contenu, rapport)
         except Exception as exc:
             QMessageBox.warning(self, 'Onglets fermés',
-                                f'Contenu illisible : {exc}')
+                                f'Contenu illisible : {exc}\n\n'
+                                f'L\'archive reste dans\n'
+                                f'{entree.get("file", "")}')
             return
         tab = self.new_tab(document, entree.get('path', ''))
         tab.dirty = True
+        # une archive d'avant la 1.324.0 ne dit pas quel état du fichier
+        # elle avait lu : « ? » n'est l'empreinte de rien, et
+        # l'enregistrement demandera
+        tab.empreinte = str(entree.get('empreinte')
+                            or ('?' if tab.file_path else ''))
+        if rapport:
+            self._report_repairs(document.name, rapport, False)
         self._tab_changed()
         self._retitle(tab)
         tab.fit()

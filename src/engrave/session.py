@@ -1115,20 +1115,31 @@ def closed_tabs() -> list[dict]:
 
 
 def remember_closed(name: str, document_json: str, path: str = '',
-                    keywords: str = '') -> dict | None:
+                    keywords: str = '', empreinte: str = '') -> dict | None:
     """Archive un onglet fermé sur le disque, et l'indexe.
 
     Le contenu part dans un fichier ; l'index ne retient que de quoi le
     retrouver — nom, chemin d'origine, moment, et les **mots du dessin**
     (textes gravés, noms de formes) sur lesquels portera la recherche.
+    `empreinte` : le fichier d'origine tel que l'onglet l'avait lu.
+
+    `None` si l'archive n'a pas pu s'écrire.
     """
     import datetime as _dt
+    from .biblio import remplacer_octets
     moment = _dt.datetime.now()
     dossier = archive_dir() / week_folder(moment)
     try:
         dossier.mkdir(parents=True, exist_ok=True)
-        cible = dossier / f'{_safe(name)}_{moment:%Y%m%d-%H%M%S}.taudrive'
-        cible.write_text(document_json, encoding='utf-8')
+        souche = f'{_safe(name)}_{moment:%Y%m%d-%H%M%S}'
+        cible = dossier / f'{souche}.taudrive'
+        # deux onglets du même nom fermés dans la même seconde : le second
+        # écrasait le premier
+        rang = 1
+        while cible.exists():
+            rang += 1
+            cible = dossier / f'{souche}-{rang}.taudrive'
+        remplacer_octets(cible, document_json.encode('utf-8'))
     except OSError:
         return None
     entree = {
@@ -1138,7 +1149,10 @@ def remember_closed(name: str, document_json: str, path: str = '',
         'week': week_folder(moment),
         'file': str(cible),
         'keys': str(keywords or '')[:400],
+        'empreinte': str(empreinte or ''),
     }
+    # une autre fenêtre a pu fermer les siens entre-temps
+    settings().sync()
     liste = closed_tabs()
     liste.insert(0, entree)
     settings().setValue(CLOSED_INDEX, liste)

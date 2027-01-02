@@ -704,3 +704,14 @@ TauDrive lui-même ne change pas dans cette version.
   le trait (EX-356).
   **À vérifier** : refaire un coupon avec un process à plusieurs passes, puis
   comparer sa profondeur à celle d'une pièce gravée avec ce process.
+
+### v1.324.0 — un onglet fermé ne se perd pas
+
+- Plusieurs onglets **du même nom** fermés coup sur coup se retrouvent tous dans les
+  *Onglets fermés* : chacun écrasait le précédent (EX-357).
+- Si un onglet non enregistré ne peut pas être rangé (disque plein, dossier
+  injoignable), TauDrive demande avant de le fermer (EX-357).
+- Un onglet rouvert, ou repris au démarrage, n'écrase plus en silence un fichier
+  modifié entre-temps : l'enregistrement demande (EX-357).
+  **À vérifier** : fermer vite plusieurs onglets « gravure », puis les retrouver dans
+  *Onglets fermés*.

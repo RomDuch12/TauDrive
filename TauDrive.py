@@ -11735,6 +11735,91 @@ def _usage_grappe(app, window, check) -> None:
               refuse and intact == 3 and garde_9 and serialize.loads(
                   fichier.read_text(encoding='utf-8')).shapes[0].width == 9)
 
+        # --- un onglet fermé ne se perd pas --------------------------------
+        from PySide6.QtWidgets import QDialog, QMessageBox
+        from engrave.closedtabs import ClosedTabs
+        _mal_of = []
+        _garde_of = window.canvas
+        _boite_of = QMessageBox.question
+        _arch_of = session.archive_dir
+        _dlg_of = ClosedTabs.exec
+        _dem_of = type(window)._demande_ecrasement
+        try:
+            for _i_of in range(3):
+                _d_of = Document(name='même nom')
+                _d_of.add(Text(text=f'OF{_i_of}'))
+                window.new_tab(_d_of)
+            for _i_of in range(3):
+                window._close_tab(window.tabs.count() - 1)
+            _lus_of = {serialize.loads(session.read_closed(e)).shapes[0].text
+                       for e in session.closed_tabs()[:3]}
+            if _lus_of != {'OF0', 'OF1', 'OF2'}:
+                _mal_of.append(('même seconde', _lus_of))
+
+            # archive impossible : on demande, et « Non » garde l'onglet
+            _bloc_of = bac / 'bloc.txt'
+            _bloc_of.write_text('x')
+            session.archive_dir = lambda: _bloc_of / 'non'
+            _d_of = Document(name='jamais enregistré')
+            _d_of.add(Text(text='OF'))
+            _t_of = window.new_tab(_d_of)
+            _dits_of = []
+            QMessageBox.question = staticmethod(
+                lambda *a, **k: (_dits_of.append(a[2]), QMessageBox.No)[1])
+            window._close_tab(window.tabs.indexOf(_t_of))
+            if window.tabs.indexOf(_t_of) < 0 or len(_dits_of) != 1:
+                _mal_of.append('archive impossible')
+            QMessageBox.question = staticmethod(
+                lambda *a, **k: QMessageBox.Yes)
+            window._close_tab(window.tabs.indexOf(_t_of))
+            if window.tabs.indexOf(_t_of) >= 0:
+                _mal_of.append('fermeture demandée')
+            session.archive_dir = _arch_of
+
+            # rouvert, puis enregistré sur un fichier changé entre-temps
+            _f_of = bac / 'ferme.taudrive'
+            for _avant_of in (False, True):
+                _d_of = Document(name='ferme')
+                _d_of.add(Text(text='ancien'))
+                _f_of.write_text(serialize.dumps(_d_of), encoding='utf-8')
+                window._load_into_tab(str(_f_of), quiet=True)
+                _t_of = window.canvas
+                _ent_of = {'path': _t_of.file_path, 'dirty': False,
+                           'document': _t_of.contenu_session(),
+                           'empreinte': _t_of.empreinte}
+                window._close_tab(window.tabs.indexOf(_t_of))
+                _choix_of = dict(session.closed_tabs()[0])
+                if _avant_of:
+                    _choix_of.pop('empreinte')
+
+                def _prend_of(dlg, _c=_choix_of):
+                    dlg.chosen = _c
+                    return QDialog.DialogCode.Accepted
+                ClosedTabs.exec = _prend_of
+                _d_of.shapes[0].text = 'plus récent'
+                _f_of.write_text(serialize.dumps(_d_of), encoding='utf-8')
+                window._reopen_tab()
+                _t_of = window.canvas
+                window._demande_ecrasement = lambda _n, **k: 'annuler'
+                if (window._save_tab(_t_of, ask=False) or 'plus récent'
+                        not in _f_of.read_text(encoding='utf-8')):
+                    _mal_of.append(('écrasé', _avant_of))
+                window._close_tab(window.tabs.indexOf(_t_of))
+            # le même, repris au démarrage
+            window._restore_entry(_ent_of)
+            _t_of = window.tabs.widget(window.tabs.count() - 1)
+            if not window._fichier_change(_t_of):
+                _mal_of.append('écrasé après reprise')
+            window._close_tab(window.tabs.indexOf(_t_of))
+        finally:
+            QMessageBox.question = _boite_of
+            session.archive_dir = _arch_of
+            ClosedTabs.exec = _dlg_of
+            window._demande_ecrasement = _dem_of.__get__(window)
+        window.tabs.setCurrentWidget(_garde_of)
+        check('onglets fermés : aucun ne se perd, aucun n\'écrase un '
+              'fichier plus récent (EX-357)', not _mal_of, f'{_mal_of}')
+
         # --- stratégie de gravure et contour ------------------------------
         hachure = Recipe('H', 80.0, 100.0, 60, 60000.0, hatch_mm=0.5)
 
