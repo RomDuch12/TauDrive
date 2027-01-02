@@ -11879,6 +11879,34 @@ def _usage_grappe(app, window, check) -> None:
               and all(_a.isEnabled() for _a in window._commandes_dessin()),
               f'{len(_att_pc)} commandes')
 
+        # --- deux fenêtres rangent chacune leur process ---------------------
+        import pathlib as _pl_ef
+        import tempfile as _tf_ef
+        from engrave import model as _md_ef, recipes as _rc_ef
+        _dir_ef = _rc_ef.library_dir
+
+        def _p_ef(nom, puissance):
+            return _md_ef.Recipe(name=nom, power_percent=puissance)
+        with _tf_ef.TemporaryDirectory() as _tmp_ef:
+            _rc_ef.library_dir = lambda: _pl_ef.Path(_tmp_ef)
+            try:
+                _lues_ef = [_p_ef(_n, 10.0) for _n in 'ABCD']
+                # l'autre fenêtre : A et B changées, D retirée, E ajoutée
+                _rc_ef.save_local([_p_ef('A', 77.0), _p_ef('B', 55.0),
+                                   _p_ef('C', 10.0), _p_ef('E', 5.0)])
+                # celle-ci : B changée autrement, C changée
+                _, _dits_ef = _rc_ef.save_shared(
+                    [_p_ef('A', 10.0), _p_ef('B', 44.0), _p_ef('C', 33.0),
+                     _p_ef('D', 10.0)], _lues_ef)
+                _fin_ef = {_r.name: _r.power_percent
+                           for _r in _rc_ef.load_local()}
+            finally:
+                _rc_ef.library_dir = _dir_ef
+        check('deux fenêtres : enregistrer un process n\'efface pas ceux '
+              'rangés par l\'autre (EX-380)',
+              _fin_ef == {'A': 77.0, 'B': 44.0, 'B 2': 55.0, 'C': 33.0,
+                          'E': 5.0} and len(_dits_ef) == 4, f'{_fin_ef}')
+
         # --- la mise à plat des points pour le moteur -----------------------
         from engrave import moteur as _mo_ee
         _cas_ee = ([], [[(1, 2), (3.5, -4)], [], [(0, 0)]],

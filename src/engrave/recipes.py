@@ -143,6 +143,29 @@ def save_local(recipes: list[Recipe]) -> None:
                   [recipe_to_dict(r) for r in recipes])
 
 
+def save_shared(recipes: list[Recipe],
+                connues: list[Recipe]) -> tuple[list[Recipe], list[str]]:
+    """Range la bibliothèque **sans effacer ce qu'une autre fenêtre y a
+    rangé** depuis qu'on a lu `connues`. Rend ce qui est écrit, et ce qui
+    vient d'ailleurs — voir `biblio.reunir`."""
+    path, dits = library_path(), []
+    try:
+        brut = biblio.lire(path, 'recipes')
+    except biblio.Illisible:
+        brut = None             # mis de côté par `biblio.ecrire`
+    if brut:
+        def relue(r: Recipe) -> Recipe:
+            return recipe_from_dict(recipe_to_dict(r))
+        # comparées telles que le fichier les rend
+        recipes, dits = biblio.reunir(
+            [relue(r) for r in connues], [relue(r) for r in recipes],
+            [recipe_from_dict(r) for r in brut], lambda r: r.name,
+            lambda r, pris: dataclasses.replace(
+                r, name=_nom_libre(r.name, pris)))
+    save_local(recipes)
+    return recipes, dits
+
+
 def install_local() -> None:
     """Charge la bibliothèque locale dans le modèle, au démarrage."""
     set_recipe_library(load_local())
@@ -151,6 +174,11 @@ def install_local() -> None:
 # --------------------------------------------------------------------------
 # Gestionnaire
 # --------------------------------------------------------------------------
+
+def _nom_libre(base: str, pris) -> str:
+    """`unique_name`, quand on n'a que les noms."""
+    return unique_name(base, [Recipe(name=n) for n in pris])
+
 
 def unique_name(base: str, existants) -> str:
     """Nom libre dérivé de `base` : « Laiton », « Laiton 2 », « Laiton 3 »…
@@ -1327,16 +1355,26 @@ class RecipeManager(QWidget):
                   'distinguer.')
             return False
         try:
-            save_local(self.recipes)
+            ecrites, dits = save_shared(self.recipes, self._rangees)
         except OSError as exc:
             QMessageBox.warning(
                 self, 'Process',
                 f'La bibliothèque n\'a pas pu être enregistrée :\n{exc}')
             return False
+        if dits:
+            courante = (self.recipes[self._current].name
+                        if 0 <= self._current < len(self.recipes) else '')
+            self.recipes = ecrites
+            self._rangees = list(ecrites)
+            rang = next((i for i, r in enumerate(ecrites)
+                         if r.name == courante), 0)
+            self._refresh_list(rang)
+            self._row_changed(rang)
         self._rangees = list(self.recipes)
         # une copie : la liste du gestionnaire s'édite sur place, et la
         # bibliothèque ne doit montrer que ce qui est enregistré
         set_recipe_library(self._rangees)
         self._dire_modifs()
         self.saved.emit(len(self.recipes))
+        biblio.dire_reunion(self, 'Process', dits)
         return True

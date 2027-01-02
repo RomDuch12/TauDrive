@@ -1206,7 +1206,8 @@ class RecipeEditor(QWidget):
         if rang is None or neuf != library[rang].name:
             library.append(recette)
         try:
-            recipes.save_local(library)
+            library, dits = recipes.save_shared(library,
+                                                list(RECIPE_LIBRARY))
         except OSError as exc:
             QMessageBox.warning(
                 self, 'Enregistrer la process',
@@ -1217,6 +1218,7 @@ class RecipeEditor(QWidget):
             self._shape.recipe = recette
             self.changed.emit(self._shape.id)
         self.saved.emit(recette.name)
+        biblio.dire_reunion(self, 'Enregistrer la process', dits)
 
     def _demande_mise_a_jour(self, nom: str, neuf: str) -> str:
         """Le nom est pris : 'mettre a jour', 'creer' ou 'annuler'."""

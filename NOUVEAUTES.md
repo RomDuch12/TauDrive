@@ -908,3 +908,14 @@ TauDrive lui-même ne change pas dans cette version.
   pour deux millions de points). Les fichiers sont identiques (EX-379).
   **À vérifier** : exporter un travail avec oscillation ; la durée annoncée ne doit pas
   avoir changé.
+
+### v1.345.0 — deux fenêtres ne s'effacent plus leurs process
+
+- Avec deux TauDrive ouverts, enregistrer un process dans l'un effaçait, sans le dire,
+  ceux que l'autre avait enregistrés entre-temps. Les changements des deux sont
+  maintenant gardés, et un message dit ce qui vient de l'autre fenêtre (EX-380).
+- Un process modifié dans les deux fenêtres reste en double : le vôtre sous son nom,
+  l'autre sous un nom libre, « Laiton 2 » par exemple (EX-380).
+- Même règle pour les préréglages de code (EX-380).
+  **À vérifier** : ouvrir deux TauDrive, enregistrer un process différent dans chacun,
+  et retrouver les deux dans le gestionnaire.

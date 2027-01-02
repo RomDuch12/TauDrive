@@ -97,6 +97,24 @@ def save(presets: list[dict]) -> None:
     biblio.ecrire(library_path(), 'presets', presets)
 
 
+def save_shared(presets: list[dict],
+                connus: list[dict]) -> tuple[list[dict], list[str]]:
+    """Comme `recipes.save_shared`, pour les préréglages de code."""
+    from .recipes import _nom_libre
+    try:
+        brut = [p for p in biblio.lire(library_path(), 'presets') or ()
+                if p.get('name')]
+    except biblio.Illisible:
+        brut = []
+    dits: list[str] = []
+    if brut:
+        presets, dits = biblio.reunir(
+            connus, presets, brut, lambda p: p['name'],
+            lambda p, pris: {**p, 'name': _nom_libre(p['name'], pris)})
+    save(presets)
+    return presets, dits
+
+
 # --------------------------------------------------------------------------
 
 def from_code(name: str, code: Code, *, text_w_mm: float = 0.0,
@@ -203,6 +221,8 @@ class CodePresetManager(QDialog):
         self.setWindowTitle('Préréglages de code')
         self.setMinimumSize(560, 380)
         self.presets: list[dict] = [dict(p) for p in library()]
+        #: ce que le fichier contenait, pour `save_shared`
+        self._connus = [dict(p) for p in library()]
         self.current = current
 
         layout = QVBoxLayout(self)
@@ -397,11 +417,12 @@ class CodePresetManager(QDialog):
                 + ', '.join(sorted(doubles)))
             return
         try:
-            save(self.presets)
+            self.presets, dits = save_shared(self.presets, self._connus)
         except OSError as exc:
             QMessageBox.warning(
                 self, 'Préréglages',
                 f'Les préréglages n\'ont pas pu être enregistrés :\n{exc}')
             return
         set_library(self.presets)
+        biblio.dire_reunion(self, 'Préréglages', dits)
         self.accept()

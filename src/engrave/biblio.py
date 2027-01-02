@@ -130,6 +130,70 @@ def ecrire(path: pathlib.Path, cle: str, entrees: list[dict]) -> None:
     _echecs.pop(path, None)
 
 
+def reunir(connues: list, miennes: list, rangees: list, nom,
+           renommee) -> tuple[list, list[str]]:
+    """Réunit ce que cette fenêtre a changé et ce qu'une autre a rangé.
+
+    `connues` : la bibliothèque telle que cette fenêtre l'a lue ;
+    `miennes` : ce qu'elle veut écrire ; `rangees` : le fichier maintenant.
+    Écrire `miennes` telles quelles effaçait, sans un mot, le travail
+    enregistré entre-temps par une autre fenêtre de TauDrive.
+
+    Une entrée que je n'ai pas touchée suit le fichier. Touchée des deux
+    côtés, **les deux restent** : la mienne sous son nom, l'autre sous un
+    nom libre que donne `renommee(entrée, noms pris)`. Une entrée retirée
+    d'un côté et modifiée de l'autre reste.
+
+    Rend la liste, et ce qui vient de l'autre fenêtre, en clair.
+    """
+    avant, moi, eux = ({nom(e): e for e in liste}
+                       for liste in (connues, miennes, rangees))
+    if (len(avant), len(moi), len(eux)) != (len(connues), len(miennes),
+                                            len(rangees)):
+        return list(miennes), []        # deux fois le même nom : rien à lier
+    liste, dits = [], []
+    pris = set(moi) | set(eux)
+    for e in miennes:
+        n = nom(e)
+        base, autre = avant.get(n), eux.get(n)
+        if e == autre or autre == base:
+            liste.append(e)
+        elif autre is None:
+            if e == base:
+                dits.append(f'« {n} » retirée')
+            else:
+                liste.append(e)
+        elif e == base:
+            liste.append(autre)
+            dits.append(f'« {n} » modifiée')
+        else:
+            double = renommee(autre, pris)
+            pris.add(nom(double))
+            liste += [e, double]
+            dits.append(f'« {n} » modifiée des deux côtés : l\'autre est '
+                        f'gardée sous « {nom(double)} »')
+    for e in rangees:
+        n = nom(e)
+        if n not in moi and e != avant.get(n):
+            liste.append(e)
+            dits.append(f'« {n} » ' + ('modifiée' if n in avant
+                                       else 'ajoutée'))
+    return liste, dits
+
+
+def dire_reunion(parent, titre: str, dits: list[str]) -> None:
+    """Dit ce qui vient d'une autre fenêtre — voir `reunir`."""
+    if not dits:
+        return
+    from PySide6.QtWidgets import QMessageBox
+    suite = (f'\n… et {len(dits) - 12} autre(s)' if len(dits) > 12 else '')
+    QMessageBox.information(
+        parent, titre,
+        'Enregistré. Une autre fenêtre de TauDrive avait rangé des '
+        'changements entre-temps ; ils sont gardés :\n\n'
+        + '\n'.join(dits[:12]) + suite)
+
+
 def _libre(path: pathlib.Path) -> pathlib.Path:
     """`recettes.illisible.json`, ou le premier numéro libre après lui."""
     cible, k = path.with_name(f'{path.stem}.illisible.json'), 2
