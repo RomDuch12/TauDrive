@@ -1406,6 +1406,25 @@ def thicken_too_large(width: float, step: float) -> bool:
     return width > 0 and step > 0 and width / step > MAX_PASSAGES
 
 
+#: Secondes par point et par passage, mesurées sur de gros dessins.
+_EPAISSIR_S = 6e-6
+
+
+def thicken_seconds(shapes: list[Shape], width: float,
+                    step: float | None = None) -> float:
+    """Le temps qu'il faudra, à peu près, pour épaissir ces formes de
+    `width`. `step` : l'écart tapé, 0 ou None pour celui de la forme."""
+    total = 0.0
+    for s in shapes:
+        pas = step or (line_step(s) if step is None
+                       else s.recipe.hatch_mm or 0.05)
+        if (not s.visible or width <= 0 or pas <= 0
+                or thicken_too_large(width, pas)):
+            continue
+        total += width / pas * sum(len(c) for c in own_contours(s))
+    return total * _EPAISSIR_S
+
+
 def thickened(width: float, step: float,
               side: str = 'both') -> tuple[int, float]:
     """Ce qu'un trait épaissi sera vraiment : (passages par côté, largeur).
@@ -1526,20 +1545,49 @@ def thicken(polylines: list[G.Polyline], width: float,
     ajoutes: list[G.Polyline] = []
     # les passages d'un seul côté, à part : ils seront rognés à la matière
     d_un_cote: list[G.Polyline] = []
-    for poly in sources:
+
+    def passages(poly: G.Polyline) -> tuple[bool, list[G.Polyline]]:
         cotes, count, rogne = signes(poly)
-        pointes = _pointes(poly) if len(poly) > 1 else []
+        if len(poly) < 2 or count <= 0:
+            return rogne, []
+        pointes, prepare = _pointes(poly), _Decaleur(poly)
+        sortie: list[G.Polyline] = []
         for i in range(1, count + 1):
             offset = i * step
             for sign in cotes:
-                if len(poly) > 1:
-                    (d_un_cote if rogne else ajoutes).extend(
-                        _sans_boucles(*_passage(poly, sign * offset, pointes),
-                                      offset))
+                sortie += _sans_boucles(
+                    *_passage(poly, sign * offset, pointes, prepare),
+                    offset, prepare)
+        return rogne, sortie
+
+    for rogne, faits in _reparti(passages, sources,
+                                 max(count_deux, count_un)):
+        (d_un_cote if rogne else ajoutes).extend(faits)
     if d_un_cote:
         ajoutes += _clip_side(d_un_cote, [p for p in sources if ferme(p)],
                               side)
     return list(polylines) + normalise(polylines, ajoutes, step)
+
+
+#: Points à décaler, tous passages comptés, au-delà desquels le travail
+#: se répartit sur plusieurs fils. En deçà, les lancer coûte plus.
+_REPARTI_DES = 200_000
+
+
+def _reparti(calcul, traces: list[G.Polyline], passages: int):
+    """`calcul` de chaque tracé, **dans l'ordre**.
+
+    Un gros dessin se partage entre quelques fils : GEOS rend la main
+    pendant qu'il cherche les boucles, et chaque tracé se calcule seul.
+    L'ordre gardé, le résultat est celui d'un seul fil (EX-397).
+    """
+    if len(traces) < 2 or passages * sum(map(len, traces)) < _REPARTI_DES:
+        return map(calcul, traces)
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+    fils = max(1, min(8, (os.cpu_count() or 2) // 2))
+    with ThreadPoolExecutor(fils) as bassin:
+        return list(bassin.map(calcul, traces, chunksize=8))
 
 
 def _se_croisent(contours: list[G.Polyline]) -> bool:
@@ -1557,7 +1605,7 @@ def _se_croisent(contours: list[G.Polyline]) -> bool:
 
 
 def _sans_boucles(source: G.Polyline, decale: G.Polyline,
-                  offset: float) -> list[G.Polyline]:
+                  offset: float, prepare=None) -> list[G.Polyline]:
     """`decale` sans les boucles qui s'éloignent de plus d'`offset`.
 
     Au creux d'un angle, un côté plus court que le décalage se retourne, et
@@ -1569,17 +1617,27 @@ def _sans_boucles(source: G.Polyline, decale: G.Polyline,
     if len(source) != len(decale) or len(source) < 4:
         return [decale]
     import numpy as np
-    a, b = np.array(source, dtype=float), np.array(decale, dtype=float)
+    if prepare is not None and source is prepare.poly:
+        a, da = prepare.points, prepare.cotes
+    else:
+        # un sommet de pointe a été doublé pour ce passage
+        prepare = None
+        a = np.array(source, dtype=float)
+        da = np.diff(a, axis=0)
+    b = (prepare.tableau if prepare is not None and decale is prepare.rendu
+         else np.array(decale, dtype=float))
     db = np.diff(b, axis=0)
-    rangs = np.nonzero((np.diff(a, axis=0) * db).sum(axis=1) < -1e-12)[0]
+    rangs = np.nonzero((da * db).sum(axis=1) < -1e-12)[0]
     if not len(rangs):
         return [decale]
     try:
         import shapely
     except ImportError:
         return [decale]
-    ligne = shapely.LineString(a)
-    shapely.prepare(ligne)
+    ligne = prepare.ligne() if prepare is not None else None
+    if ligne is None:
+        ligne = shapely.LineString(a)
+        shapely.prepare(ligne)
     loin = np.zeros(len(rangs), dtype=bool)
     for t in (0.02, 0.5, 0.98):
         loin |= ~shapely.dwithin(ligne, shapely.points(
@@ -1597,15 +1655,24 @@ def _sans_boucles(source: G.Polyline, decale: G.Polyline,
                            mitre_limit=MITER_LIMIT)
     sortie: list[G.Polyline] = []
     courant: G.Polyline = []
-    for k in range(n):
-        p, q = decale[k], decale[k + 1]
-        if k in suspects:
-            reste = shapely.intersection(shapely.LineString([p, q]), bande)
+    # les côtés sûrs, d'une traite entre deux suspects
+    troncons, debut = [], 0
+    for k in sorted(suspects):
+        if k > debut:
+            troncons.append((debut, k, False))
+        troncons.append((k, k + 1, True))
+        debut = k + 1
+    if debut < n:
+        troncons.append((debut, n, False))
+    for k, fin, suspect in troncons:
+        if suspect:
+            reste = shapely.intersection(
+                shapely.LineString(decale[k:k + 2]), bande)
             bouts = [[(float(x), float(y)) for x, y in m.coords]
                      for m in (getattr(reste, 'geoms', None) or [reste])
                      if m.geom_type == 'LineString' and m.length > 1e-6]
         else:
-            bouts = [[p, q]]
+            bouts = [decale[k:fin + 1]]
         for bout in bouts:
             if courant and math.dist(courant[-1], bout[0]) < 1e-9:
                 courant.extend(bout[1:])
@@ -1771,8 +1838,82 @@ def _pointes(poly: G.Polyline) -> list[int]:
     return out
 
 
-def _passage(poly: G.Polyline, offset: float, pointes: list[int]
-             ) -> tuple[G.Polyline, G.Polyline]:
+class _Decaleur:
+    """Un tracé prêt à être décalé plusieurs fois.
+
+    Les normales ne dépendent pas de l'écartement : recalculées à chaque
+    passage et de chaque côté, elles coûtaient l'essentiel d'un
+    épaississement. Chaque sommet retient ici de combien il bouge pour un
+    écartement d'un millimètre. Les opérations sont celles de
+    `_offset_polyline`, dans le même ordre : le résultat est le même au
+    dernier bit (EX-397).
+    """
+
+    __slots__ = ('poly', 'points', 'cotes', '_depl', '_immobiles',
+                 '_ferme', '_ligne', 'rendu', 'tableau')
+
+    def __init__(self, poly: G.Polyline) -> None:
+        import numpy as np
+        self.poly = poly
+        self.points = np.array(poly, dtype=float)
+        self.cotes = np.diff(self.points, axis=0)
+        self._ligne = None
+        #: Le dernier passage rendu, et le même en tableau.
+        self.rendu = self.tableau = None
+        self._ferme = poly[0] == poly[-1] and len(poly) > 2
+        points = poly[:-1] if self._ferme else poly
+        n = len(points)
+        # la normale de chaque côté, puis celle du côté qui précède
+        suivants = points[1:] + points[:1] if self._ferme else points[1:]
+        normales = [_unit(by - y, x - bx)
+                    for (x, y), (bx, by) in zip(points, suivants)]
+        if not self._ferme:
+            normales.append(None)
+        depl, self._immobiles = [], []
+        for i in range(n):
+            a = normales[i - 1] if i or self._ferme else None
+            b = normales[i]
+            if a is None or b is None:
+                seule = a or b
+                if seule is None:
+                    self._immobiles.append(i)
+                depl.append(seule or (0.0, 0.0))
+                continue
+            (ax, ay), (bx, by) = a, b
+            denom = 1.0 + (ax * bx + ay * by)
+            if denom <= 1.0 / MITER_LIMIT:
+                # multiplier par 4 est exact : l'ordre n'y change rien
+                mx, my = _unit(ax + bx, ay + by) or (ax, ay)
+                depl.append((mx * MITER_LIMIT, my * MITER_LIMIT))
+            else:
+                depl.append(((ax + bx) / denom, (ay + by) / denom))
+        self._depl = np.array(depl, dtype=float)
+
+    def decale(self, offset: float) -> G.Polyline:
+        """`_offset_polyline(poly, offset)`."""
+        pts = self.points[:-1] if self._ferme else self.points
+        r = pts + self._depl * offset
+        out = list(zip(r[:, 0].tolist(), r[:, 1].tolist()))
+        for i in self._immobiles:
+            out[i] = tuple(self.poly[i])
+        if self._ferme:
+            import numpy as np
+            out.append(out[0])
+            r = np.concatenate([r, r[:1]])
+        self.rendu, self.tableau = out, r
+        return out
+
+    def ligne(self):
+        """Le tracé pour `shapely`, préparé une fois."""
+        if self._ligne is None:
+            import shapely
+            self._ligne = shapely.LineString(self.points)
+            shapely.prepare(self._ligne)
+        return self._ligne
+
+
+def _passage(poly: G.Polyline, offset: float, pointes: list[int],
+             prepare: _Decaleur | None = None) -> tuple[G.Polyline, G.Polyline]:
     """`poly` décalé de `offset` pour l'épaissir, et `poly` aux mêmes rangs.
 
     Comme `_offset_polyline`, sauf aux pointes. Là, rabattre le sommet sur la
@@ -1782,7 +1923,8 @@ def _passage(poly: G.Polyline, offset: float, pointes: list[int]
     Du côté du creux, l'onglet va à son vrai croisement, si les segments y
     vont. À un demi-tour, il s'arrête au droit du bout.
     """
-    decale = _offset_polyline(poly, offset)
+    decale = (_offset_polyline(poly, offset) if prepare is None
+              else prepare.decale(offset))
     if not pointes:
         return poly, decale
     ferme = poly[0] == poly[-1] and len(poly) > 2

@@ -1028,3 +1028,12 @@ TauDrive lui-même ne change pas dans cette version.
 - *Combiner* prévient quand l'épaisseur de trait ou le cadre de la première forme
   remplace ceux des autres. Il ne le disait que pour la process (EX-395).
   **À vérifier** : décombiner un dessin importé, le combiner de nouveau, puis annuler.
+
+### v1.357.0 — épaissir sans se faire piéger
+
+- Une épaisseur de trait tapée trop grande — 50 au lieu de 0,5 — sur un dessin importé
+  figeait la fenêtre pendant des minutes. TauDrive annonce maintenant l'attente et demande
+  avant de calculer. Refuser rend au champ sa valeur (EX-397).
+- Épaissir un gros dessin va environ une fois et demie plus vite, et grave exactement la
+  même chose (EX-397).
+  **À vérifier** : taper une grande épaisseur sur un dessin importé, puis annuler.

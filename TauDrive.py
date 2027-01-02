@@ -10291,6 +10291,44 @@ def autotest() -> int:
               and _refait_et == [_n0_et, _reduite_et],
               'copie, réduction, annuler, refaire')
 
+        # épaissir un gros dessin demande d'abord, et refuser ne change rien
+        from PySide6.QtWidgets import QMessageBox as _QM_eu
+        from engrave import model as _m_eu
+        _avant_eu = window.canvas.selected_ids()
+        _gros_eu = [_m_eu.Path(x=12.0 * _j, polylines=[
+            [(_i * 0.001, _i % 2 * 0.01) for _i in range(30000)]])
+            for _j in range(2)]
+        for _s in _gros_eu:
+            window.document.add(_s)
+        window.canvas.reload()
+        _posees_eu = []
+
+        def _refuse_eu(*_a, **_k):
+            _posees_eu.append(_a[2])
+            return _QM_eu.StandardButton.Cancel
+
+        _vraie_eu = _QM_eu.question
+        _QM_eu.question = staticmethod(_refuse_eu)
+        try:
+            window.canvas.select(_gros_eu[0].id)
+            window.inspector.w_lwidth.setValue(15.0)
+            _seul_eu = window.inspector.w_lwidth.value()
+            window.canvas.select_many([_s.id for _s in _gros_eu])
+            window.lot.w_line.setValue(15.0)
+            _lot_eu = window.lot.w_line.value()
+        finally:
+            _QM_eu.question = _vraie_eu
+        _rien_eu = all(_s.line_width_mm == 0 for _s in _gros_eu)
+        for _s in _gros_eu:
+            window.document.remove(_s.id)
+        window.canvas.reload()
+        window._refresh_list()
+        window.canvas.select_many(_avant_eu)
+        check('épaisseur : un calcul long se confirme, refuser ne change rien '
+              '(EX-397)',
+              len(_posees_eu) == 2 and _rien_eu and _seul_eu == 0
+              and _lot_eu == 0, f'{len(_posees_eu)} questions')
+
         # un essai isolé n'écrit ni ne lit rien dans le dossier du poste
         from engrave import session as _ses_ej, thumbs as _th_ej
         _reel_ej = pathlib.Path.home() / 'TauDrive'

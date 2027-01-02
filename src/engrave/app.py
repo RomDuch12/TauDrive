@@ -72,7 +72,7 @@ from .widgets import (Combo, GrowingText, IntSpin, Spin, TextBox,
 from .dxfdialog import DxfImportDialog
 from . import helpbar
 from .closedtabs import ClosedTabs, keywords as _keywords
-from .lot import LotPanel
+from .lot import LotPanel, epaissir_confirme
 from . import librarypanel
 from .librarypanel import DrawingLibrary
 from .toolstore import ToolStorePanel
@@ -2411,8 +2411,16 @@ class Inspector(QWidget):
         s.frame_w = self.w_fw.value()
         s.frame_h = self.w_fh.value()
 
-        s.line_width_mm = self.w_lwidth.value()
-        s.line_step_mm = self.w_lstep.value()
+        largeur, pas = self.w_lwidth.value(), self.w_lstep.value()
+        if ((largeur, pas) != (s.line_width_mm, s.line_step_mm)
+                and not epaissir_confirme(self, [s], largeur, pas)):
+            for champ, valeur in ((self.w_lwidth, s.line_width_mm),
+                                  (self.w_lstep, s.line_step_mm)):
+                champ.blockSignals(True)
+                champ.setValue(valeur)
+                champ.blockSignals(False)
+        else:
+            s.line_width_mm, s.line_step_mm = largeur, pas
         s.line_side = self.w_lside.currentData() or 'both'
         self.w_lstep.setEnabled(s.line_width_mm > 0)
         self.w_lside.setEnabled(s.line_width_mm > 0)

@@ -34,7 +34,7 @@ import dataclasses
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QPushButton, QVBoxLayout, QWidget)
+                               QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from . import disposition, recipes, resize, theme
 from .model import Document, Recipe, Shape
@@ -117,6 +117,32 @@ def measure(shapes: list[Shape], document: Document) -> tuple[float, float]:
     except Exception:
         return 0.0, 0.0
     return total_length_mm(passes), total_duration_s(passes)
+
+
+#: Attente, en secondes, à partir de laquelle épaissir se confirme.
+EPAISSIR_ATTENTE_S = 20.0
+
+
+def epaissir_confirme(parent, shapes: list[Shape], largeur: float,
+                      pas: float | None = None) -> bool:
+    """Vrai si l'on peut épaissir ces formes : c'est court, ou accepté.
+
+    50 tapé au lieu de 0,5 sur un dessin importé figeait la fenêtre des
+    minutes durant, sans rien pour en sortir (EX-397).
+    """
+    from .preflight import duration_text
+    from .toolpath import thicken_seconds
+    attente = thicken_seconds(shapes, largeur, pas)
+    if attente < EPAISSIR_ATTENTE_S:
+        return True
+    valeur = f'{largeur:g}'.replace('.', ',')
+    return QMessageBox.question(
+        parent, 'Épaisseur du trait',
+        f'Épaissir le trait de {valeur} mm sur ce dessin demandera environ '
+        f'{duration_text(attente)}, pendant quoi la fenêtre ne répondra '
+        f'pas.\n\nContinuer ?',
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+        QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Yes
 
 
 class LotPanel(QWidget):
@@ -562,6 +588,11 @@ class LotPanel(QWidget):
             return                      # champ mêlé, non touché
         if champ in ('frame_margin_mm', 'line_width_mm'):
             valeur = max(0.0, valeur)   # tapée dans un champ mêlé
+        if champ == 'line_width_mm' and not epaissir_confirme(
+                self, [s for s in self._shapes
+                       if s.line_width_mm != valeur], valeur):
+            self._fill_frame()          # le champ reprend sa valeur
+            return
         for forme in self._shapes:
             setattr(forme, champ, valeur)
         if hasattr(widget, 'setSpecialValueText'):
