@@ -959,3 +959,14 @@ TauDrive lui-même ne change pas dans cette version.
 - Quelques infobulles et messages montraient des astérisques de mise en forme : retirés.
   **À vérifier** : les boutons de la bibliothèque ont changé de place, sans changer de
   rôle.
+
+### v1.350.0 — reprendre une archive ne double plus les dessins
+
+- Importer deux fois la même archive de réglages ajoutait chaque dessin une seconde fois
+  (« plan-02 »). Un dessin identique n'entre plus, et le message dit combien étaient déjà
+  là (EX-386).
+- Après 999 exports du même nom, chaque nouvel export écrasait le même dossier « -999 ».
+  La numérotation continue maintenant sans limite (EX-386).
+- Même correction dans la bibliothèque de dessins, où le millième dessin du même nom
+  écrasait le premier (EX-386).
+  **À vérifier** : rien de particulier.

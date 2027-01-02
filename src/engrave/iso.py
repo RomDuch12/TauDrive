@@ -21,10 +21,11 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import os
 import pathlib
 import re
 from array import array
-from itertools import chain
+from itertools import chain, count
 
 from . import moteur, variables
 from .model import Document, process_hors_limites
@@ -81,20 +82,28 @@ def render_template(template: str, document: Document,
     return out
 
 
-def unique_folder(base: pathlib.Path, name: str, limit: int = 999) -> str:
+def unique_folder(base: pathlib.Path, name: str) -> str:
     """Nom libre dans `base` : `name`, puis `name-02`, `name-03`…
 
     Le rang est ajouté **au dossier**, pas aux fichiers : les noms des ISO
     et du CLJOB restent ceux du travail, et le CLJOB continue de désigner
     ses propres fichiers dans son propre dossier.
+
+    Sans plafond : au-delà du 999e, chaque export réécrivait le même
+    dossier (EX-386). Les noms sont lus d'un coup, et non demandés un à un
+    au partage.
     """
     if not (base / name).exists():
         return name
-    for rank in range(2, limit + 1):
+    try:
+        pris = {n.casefold() for n in os.listdir(base)}
+    except OSError:
+        pris = set()
+    for rank in count(2):
         candidate = f'{name}-{rank:02d}'
-        if not (base / candidate).exists():
+        if (candidate.casefold() not in pris
+                and not (base / candidate).exists()):
             return candidate
-    return f'{name}-{limit}'
 
 
 def replace_tail(path: str, name: str) -> str:

@@ -5442,6 +5442,8 @@ class MainWindow(QMainWindow):
             detail += f', {compte["codes"]} préréglages de code'
         if compte['dessins']:
             detail += f', {compte["dessins"]} dessins'
+        if compte.get('deja'):
+            detail += f', {compte["deja"]} dessin(s) déjà là'
         if compte['ignores']:
             detail += f' · {len(compte["ignores"])} dossier(s) laissés'
         if self._dit_manques('Importer des réglages',

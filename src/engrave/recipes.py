@@ -89,6 +89,9 @@ def library_dir() -> pathlib.Path:
     l\'exécutable, et la bibliothèque atterrirait ailleurs selon
     qu\'on lance le source ou le figé.
     """
+    from . import session
+    if session.isolated():
+        return session.dossier_perso()     # un essai : voir EX-383
     from PySide6.QtCore import QStandardPaths
     base = QStandardPaths.writableLocation(
         QStandardPaths.AppConfigLocation) or str(pathlib.Path.home())

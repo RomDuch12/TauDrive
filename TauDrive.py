@@ -7756,9 +7756,29 @@ def autotest() -> int:
             _pos_mq = _oct_mq.index(b'a.taudrive') + 40
             _oct_mq[_pos_mq] ^= 0xFF
             _a_mq.write_bytes(bytes(_oct_mq))
+            # « c » retouché depuis : celui de l'archive entre à côté
+            with open(_bib_mq / 'c.taudrive', 'ab') as _f_mq:
+                _f_mq.write(b'\n')
             _cp_e.save = recipes.save_local = _panne_mq
             _ga_mq.enregistrer = _panne_mq
             _imp_mq = _sio.apply(_a_mq, settings=False, drawings_too=True)
+            _vus_mq = sorted(_p.name for _p in _bib_mq.iterdir())
+            _re_mq = _sio.apply(_a_mq, settings=False, drawings_too=True)
+            _bis_mq = _bib_mq / 'plein'
+            _bis_mq.mkdir()
+            for _k_mq in range(1, 1003):
+                (_bis_mq / ('x.dxf' if _k_mq == 1 else f'x-{_k_mq:02d}.dxf')
+                 ).write_bytes(b'')
+                (_bis_mq / ('y' if _k_mq == 1 else f'y-{_k_mq:02d}')).mkdir()
+            _mille_mq = [_dr_mq._free_name(_bis_mq / 'x.dxf').name,
+                         iso.unique_folder(_bis_mq, 'y')]
+            shutil.rmtree(_bis_mq)
+            check('bibliothèque : reprendre la même archive ne double rien, et '
+                  'le millième homonyme n\'écrase pas (EX-386)',
+                  (_re_mq['dessins'], _re_mq['deja']) == (0, 1)
+                  and sorted(_p.name for _p in _bib_mq.iterdir()) == _vus_mq
+                  and _mille_mq == ['x-1003.dxf', 'y-1003'],
+                  f'{_re_mq["deja"]} déjà là · {_mille_mq}')
         finally:
             (_dr_mq.user_dir, _cp_e.save, recipes.save_local,
              _ga_mq.enregistrer) = _garde_mq

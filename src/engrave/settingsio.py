@@ -348,7 +348,7 @@ def apply(path: str | pathlib.Path, *, settings: bool = True,
     lu = _lire(path)
     venues = [recipes.recipe_from_dict(r) for r in lu['process']]
     compte = {'reglages': 0, 'process': 0, 'codes': 0, 'dessins': 0,
-              'ignores': [], 'remplacees': 0, 'manques': []}
+              'deja': 0, 'ignores': [], 'remplacees': 0, 'manques': []}
 
     if settings:
         s = session.settings()
@@ -435,25 +435,29 @@ def apply(path: str | pathlib.Path, *, settings: bool = True,
 
     if drawings_too and vu['nb_dessins']:
         try:
-            compte['dessins'] = _extract_drawings(path, compte['manques'])
+            compte['dessins'], compte['deja'] = _extract_drawings(
+                path, compte['manques'])
         except OSError as exc:
             compte['manques'].append(f'dessins : {_raison(exc)}')
     return compte
 
 
-def _extract_drawings(path: str | pathlib.Path, manques: list[str]) -> int:
-    """Pose les dessins de l'archive dans la bibliothèque du poste.
+def _extract_drawings(path: str | pathlib.Path,
+                      manques: list[str]) -> tuple[int, int]:
+    """Pose les dessins de l'archive dans la bibliothèque du poste. Rend
+    combien sont entrés, et combien y étaient déjà.
 
     Un dessin de même nom **n'est pas écrasé** : il reçoit un rang, comme
     à l'ajout ordinaire. Reprendre une archive ne doit pas effacer ce que
-    le poste avait déjà. Un dessin abîmé ou qui ne s'écrit pas va dans
+    le poste avait déjà. Un dessin **identique** n'entre pas deux fois :
+    reprendre la même archive doublait toute la bibliothèque (EX-386). Un dessin abîmé ou qui ne s'écrit pas va dans
     `manques`, et n'empêche pas les suivants.
     """
     from . import drawings
     from .biblio import remplacer_octets
     racine = drawings.user_dir()
     racine.mkdir(parents=True, exist_ok=True)
-    combien = 0
+    combien = deja = 0
     with zipfile.ZipFile(path) as z:
         for nom in z.namelist():
             if not nom.startswith(M_DRAWINGS) or nom.endswith('/'):
@@ -464,14 +468,18 @@ def _extract_drawings(path: str | pathlib.Path, manques: list[str]) -> int:
             dossier = racine / relatif if relatif else racine
             try:
                 dossier.mkdir(parents=True, exist_ok=True)
-                cible = drawings._free_name(dossier / feuille)
-                remplacer_octets(cible, z.read(nom))
+                octets = z.read(nom)
+                if drawings.deja_range(dossier / feuille, octets):
+                    deja += 1
+                    continue
+                remplacer_octets(drawings._free_name(dossier / feuille),
+                                 octets)
                 combien += 1
             except (OSError, ValueError, RuntimeError, zlib.error,
                     zipfile.BadZipFile) as exc:
                 manques.append(f'dessin « {nom[len(M_DRAWINGS):]} » : '
                                f'{_raison(exc)}')
-    return combien
+    return combien, deja
 
 
 # --------------------------------------------------------------------------

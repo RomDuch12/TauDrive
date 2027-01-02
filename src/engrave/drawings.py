@@ -27,6 +27,7 @@ donc les paramètres laser avec lesquels elle a été validée.
 """
 from __future__ import annotations
 
+import itertools
 import pathlib
 import re
 import shutil
@@ -400,11 +401,27 @@ def _free_name(cible: pathlib.Path,
     """`cible`, ou `cible-02`, `cible-03`… si le nom est déjà pris."""
     if not cible.exists() or (ignore and cible == ignore):
         return cible
-    for rang in range(2, 1000):
+    for rang in itertools.count(2):         # sans plafond : au millième,
+        # le premier dessin était écrasé (EX-386)
         essai = cible.with_name(f'{cible.stem}-{rang:02d}{cible.suffix}')
         if not essai.exists():
             return essai
-    return cible
+
+
+def deja_range(cible: pathlib.Path, octets: bytes) -> bool:
+    """Vrai si `cible`, ou l'un de ses homonymes numérotés, a déjà
+    exactement ce contenu."""
+    essai = cible
+    for rang in itertools.count(2):
+        try:
+            if (essai.stat().st_size == len(octets)
+                    and essai.read_bytes() == octets):
+                return True
+        except FileNotFoundError:
+            return False
+        except OSError:
+            pass                            # illisible : pas une preuve
+        essai = cible.with_name(f'{cible.stem}-{rang:02d}{cible.suffix}')
 
 
 # --- chargement ------------------------------------------------------------
