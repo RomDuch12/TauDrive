@@ -736,11 +736,13 @@ def summary_html(report: Report) -> str:
         lignes.append('</table>')
 
     if report.notes:
-        lignes.append('<p><b>À vérifier</b></p><ul>')
+        lignes.append('<p><b>À vérifier</b></p>')
         for niveau, texte in report.notes:
-            marque = {BLOQUANT: '■', ATTENTION: '▲'}.get(niveau, '·')
-            lignes.append(f'<li>{marque} {_escape(texte)}</li>')
-        lignes.append('</ul>')
+            marque = {BLOQUANT: '■', ATTENTION: '▲'}.get(niveau, '•')
+            # la marque est la puce : une liste en ajoutait une seconde
+            lignes.append('<p style="margin:0 0 7px 16px; '
+                          f'text-indent:-14px">{marque}&nbsp; '
+                          f'{_escape(texte)}</p>')
     else:
         lignes.append('<p>Rien à signaler.</p>')
     return '\n'.join(lignes)

@@ -10108,6 +10108,8 @@ def autotest() -> int:
               '(EX-385)', max(_larg_el) <= 600 and '*' not in _dit_el,
               f'{_larg_el} points')
 
+        from PySide6.QtWidgets import QTabBar as _QTabBar_en
+
         # export en morceaux arrêté au milieu d'une pièce : elle disparaît
         from engrave import morceaux as _mo_em
         from engrave.model import Document as _Doc_em, Rect as _Rect_em
@@ -10136,6 +10138,16 @@ def autotest() -> int:
               _vus_em == [(0, 0, 'Morceau 3 sur 4'),
                           (1, 4, 'Pièce 2 sur 3, morceau 3 sur 4'),
                           (1, 4, 'Morceau 4 sur 4')], f'{_vus_em}')
+
+        # aucune barre d'onglets perdue par-dessus un panneau
+        _vis_en = [_d for _d in window._docks
+                   if not _d.isHidden() and not _d.isFloating()]
+        _sur_en = [_b.tabText(0) for _b in window.findChildren(_QTabBar_en)
+                   if _b.parent() is window and not _b.isHidden()
+                   and any(_d.geometry().intersects(_b.geometry())
+                           for _d in _vis_en)]
+        check('fenêtre : aucune barre d\'onglets par-dessus un panneau '
+              '(EX-389)', _vis_en and not _sur_en, f'{_sur_en}')
 
         # un essai isolé n'écrit ni ne lit rien dans le dossier du poste
         from engrave import session as _ses_ej, thumbs as _th_ej
@@ -13016,9 +13028,31 @@ def _plugins_grappe(check) -> None:
             check(nom, False, f'{type(exc).__name__} : {exc}')
 
 
+def _autotest_range() -> int:
+    """L'autotest, dans un seul dossier temporaire effacé à la fin. Il en
+    laissait une dizaine à chaque passage, jusqu'à 1,4 Go (EX-388)."""
+    import shutil
+    import tempfile
+    avant = tempfile.tempdir
+    bac = tempfile.mkdtemp(prefix='taudrive-autotest-')
+    tempfile.tempdir = bac
+    try:
+        return autotest()
+    finally:
+        tempfile.tempdir = avant
+        # la réserve de polices tient encore celle d'un essai ouverte
+        import gc
+        from engrave import textvec
+        for reserve in vars(textvec).values():
+            if hasattr(reserve, 'cache_clear'):
+                reserve.cache_clear()
+        gc.collect()
+        shutil.rmtree(bac, ignore_errors=True)
+
+
 def main() -> int:
     if '--autotest' in sys.argv:
-        return autotest()
+        return _autotest_range()
     if '--convert' in sys.argv:
         return _convertir()
     from engrave.app import main as run

@@ -2942,6 +2942,9 @@ class MainWindow(QMainWindow):
         # place des propriétés, il n'a rien à faire là pendant qu'on dessine.
         dock_tools.hide()
 
+        # caché **avant** d'être groupé : sinon Qt laisse des barres
+        # d'onglets perdues par-dessus le panneau de process (EX-389)
+        dock_job.hide()
         self.tabifyDockWidget(dock_list, dock_job)
         dock_list.raise_()
 

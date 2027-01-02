@@ -978,3 +978,13 @@ TauDrive lui-même ne change pas dans cette version.
 - Arrêté au milieu d'une pièce, l'export retire ce que cette pièce avait écrit. Les pièces
   déjà entières restent (EX-387).
   **À vérifier** : rien de particulier.
+
+### v1.352.0 — le panneau de process n'est plus recouvert
+
+- En mode simple, une barre d'onglets « Formes / Lot et série » restait posée au milieu du
+  panneau *Process laser*, par-dessus les réglages. Elle a disparu (EX-389).
+- Dans la vérification avant export, chaque remarque n'a plus qu'une seule puce (EX-389).
+- L'autotest efface ses dossiers d'essai. Il en laissait une dizaine dans le dossier
+  temporaire à chaque passage (EX-388).
+  **À vérifier** : au lancement, le panneau *Process laser* se lit en entier. En mode
+  expert, l'onglet *Lot et série* est toujours là, sous la liste des formes.
