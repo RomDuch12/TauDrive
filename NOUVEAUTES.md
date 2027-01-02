@@ -988,3 +988,14 @@ TauDrive lui-même ne change pas dans cette version.
   temporaire à chaque passage (EX-388).
   **À vérifier** : au lancement, le panneau *Process laser* se lit en entier. En mode
   expert, l'onglet *Lot et série* est toujours là, sous la liste des formes.
+
+### v1.353.0 — une interface plus nette
+
+- Dans la liste des formes, l'œil, la copie et la corbeille étaient coupés en bas. Ils se
+  voient en entier (EX-390).
+- Les listes déroulantes ont une vraie flèche, et les cases cochées une vraie coche, au
+  lieu d'un petit rectangle et d'un carré plein (EX-390).
+- La fenêtre du menu contextuel de Windows avait perdu ses apostrophes (EX-390).
+- *Dossiers par défaut* montre le vrai dossier de la bibliothèque et de l'archive quand
+  aucun n'est réglé (EX-390).
+  **À vérifier** : l'aspect général, dans le thème que vous utilisez.

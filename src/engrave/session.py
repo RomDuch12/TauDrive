@@ -454,7 +454,7 @@ FOLDER_KINDS = (
      'Dessins du poste, ajoutables et effaçables — pointé sur un partage '
      'réseau, c\'est la bibliothèque de l\'atelier'),
     ('archive', 'Archive des onglets fermés',
-     'Onglets fermés, rangés par semaine (26s34). Rien n\' est jamais '
+     'Onglets fermés, rangés par semaine (26s34). Rien n\'est jamais '
      'effacé automatiquement'),
 )
 

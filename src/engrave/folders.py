@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QHBoxLayout, QLabel,
                                QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
-from . import session
+from . import drawings, session
 from .widgets import Combo
 from . import theme
 
@@ -65,8 +65,13 @@ class FolderSettings(QDialog):
             for folder in session.recent_folders(kind):
                 edit.addItem(folder)
             edit.setCurrentText(session.default_folder(kind))
+            # la bibliothèque et l'archive ne suivent pas le sélecteur :
+            # sans réglage, elles ont leur propre dossier
+            propre = {'bibliotheque': drawings.default_user_dir,
+                      'archive': session.archive_dir}.get(kind)
             edit.lineEdit().setPlaceholderText(
-                '(aucun — dernier emplacement employé)')
+                '(aucun — dernier emplacement employé)' if propre is None
+                or session.default_folder(kind) else f'(aucun — {propre()})')
             edit.setToolTip(tip)
             button = QPushButton('…')
             button.setFixedWidth(30)

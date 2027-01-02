@@ -73,7 +73,10 @@ if _os.environ.get('TAUDRIVE_SOURCE', '').lower() != 'brut':
 # Seules l'icône et le logo servent à l'exécution ; les aperçus produits
 # par `outils/generer_logo.py` n'ont rien à faire dans la distribution.
 datas = [(str(ROOT / 'ressources' / name), 'ressources')
-         for name in ('taudrive.ico', 'taudrive.png', 'taudrive_marque.png')
+         for name in ('taudrive.ico', 'taudrive.png', 'taudrive_marque.png',
+                      'fleche_bas.png', 'fleche_bas@2x.png',
+                      'coche_claire.png', 'coche_claire@2x.png',
+                      'coche_foncee.png', 'coche_foncee@2x.png')
          if (ROOT / 'ressources' / name).is_file()]
 
 # **Aucune donnée d'atelier.** TauDrive est libre : ni dessins livrés, ni

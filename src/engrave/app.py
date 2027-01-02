@@ -2767,6 +2767,7 @@ class MainWindow(QMainWindow):
         self._status_timer.timeout.connect(self._status_due)
 
         self.shape_list = QListWidget()
+        self.shape_list.setObjectName('liste_formes')
         self._rows = {}
         self.shape_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.shape_list.itemSelectionChanged.connect(self._list_selected)

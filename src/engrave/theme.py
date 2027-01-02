@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QPalette, qGray
 
 
 @dataclass(frozen=True)
@@ -313,7 +313,22 @@ def qt_palette(p: Palette) -> QPalette:
     return q
 
 
+def _image(nom: str) -> str:
+    """`url(…)` d'une marque de `ressources`, ou `none` si elle manque.
+
+    Qt ne trace pas de triangle avec des bordures transparentes, comme le
+    fait un navigateur : la flèche des listes était un petit rectangle
+    (EX-390)."""
+    from .app import resource_dir
+    chemin = resource_dir() / f'{nom}.png'
+    return f'url("{chemin.as_posix()}")' if chemin.is_file() else 'none'
+
+
 def stylesheet(p: Palette) -> str:
+    fleche = _image('fleche_bas')
+    # la coche tranche sur l'accent : sombre sur clair, claire sur sombre
+    coche = _image('coche_foncee' if qGray(QColor(p.accent).rgb()) > 125
+                   else 'coche_claire')
     return f"""
 QMainWindow, QWidget {{ background: {p.panel}; color: {p.text};
     font-size: 12px; }}
@@ -355,9 +370,8 @@ QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled,
 QComboBox:disabled {{ background: {p.panel}; color: {p.text_dim};
     border-color: {p.border}; }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
-QComboBox::down-arrow {{ image: none;
-    border-left: 4px solid transparent; border-right: 4px solid transparent;
-    border-top: 5px solid {p.text_dim}; margin-right: 6px; }}
+QComboBox::down-arrow {{ image: {fleche}; width: 10px; height: 6px;
+    margin-right: 6px; }}
 QComboBox QAbstractItemView {{ background: {p.panel_hi};
     border: 1px solid {p.border_hi};
     selection-background-color: {p.accent_deep}; outline: none; }}
@@ -381,16 +395,19 @@ QPushButton:disabled {{ background: {p.panel}; color: {p.text_dim};
     border-color: {p.border}; }}
 
 QCheckBox {{ spacing: 6px; background: transparent; }}
-QCheckBox::indicator {{ width: 14px; height: 14px;
+QCheckBox::indicator, QGroupBox::indicator {{ width: 14px; height: 14px;
     border: 1px solid {p.border_hi}; border-radius: 3px;
     background: {p.panel_hi}; }}
-QCheckBox::indicator:checked {{ background: {p.accent};
-    border-color: {p.accent}; }}
+QCheckBox::indicator:checked, QGroupBox::indicator:checked {{
+    background: {p.accent}; border-color: {p.accent}; image: {coche}; }}
+QGroupBox::indicator {{ width: 10px; height: 10px; }}
 
 QListWidget, QTableWidget {{ background: {p.ink};
     border: 1px solid {p.border}; border-radius: 4px; outline: none;
     alternate-background-color: {p.panel}; }}
 QListWidget::item, QTableWidget::item {{ padding: 4px 6px; }}
+/* ses lignes portent des boutons : le retrait en coupait le bas */
+QListWidget#liste_formes::item {{ padding: 0; }}
 QListWidget::item:selected, QTableWidget::item:selected {{
     background: {p.accent_deep}; color: #ffffff; }}
 /* le survol des boutons et des listes est animé : voir survol.py */

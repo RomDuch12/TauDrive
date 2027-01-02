@@ -73,7 +73,7 @@ def convert(source, kind: str = 'dxf', *, dossier=None,
     if not source.is_file():
         raise ConvertError(f'introuvable : {source}')
     if source.suffix.lower() not in SOURCES:
-        raise ConvertError(f'format d entrée non pris en charge : '
+        raise ConvertError(f'format d\'entrée non pris en charge : '
                            f'{source.suffix or "sans suffixe"}')
 
     try:

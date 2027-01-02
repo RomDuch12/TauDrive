@@ -109,7 +109,7 @@ def cibles_pour(suffixe: str) -> list[tuple[str, str]]:
 def installer() -> int:
     """Inscrit le sous-menu. Rend le nombre d'extensions traitées."""
     if not disponible():
-        raise OSError('le menu contextuel n est possible que sous Windows.')
+        raise OSError('le menu contextuel n\'est possible que sous Windows.')
     import winreg
 
     programme, _ = executable()
@@ -243,7 +243,7 @@ def verifier() -> tuple[bool, str]:
     emplacement » n'aide personne à savoir lequel.
     """
     if not disponible():
-        return False, 'Le menu contextuel n est possible que sous Windows.'
+        return False, 'Le menu contextuel n\'est possible que sous Windows.'
     if not installe():
         return False, 'Non installé.'
     import winreg
@@ -291,11 +291,11 @@ class ShellMenuDialog(QDialog):
         entrees = ', '.join(s.lstrip('.').upper() for s in EXTENSIONS)
         sorties = ', '.join(libelle for _, libelle in TARGETS)
         dehors.addWidget(_riche(
-            f'<p>Ajoute au clic droit de l explorateur, sur les fichiers '
+            f'<p>Ajoute au clic droit de l\'explorateur, sur les fichiers '
             f'<b>{entrees}</b>, un sous-menu <b>« {TITRE} »</b> qui '
             f'convertit vers <b>{sorties}</b> sans ouvrir TauDrive.</p>'
-            f'<p>Le fichier converti est écrit <b>à côté de l original</b>, '
-            f'qui n est jamais modifié. Un fichier du même nom n est jamais '
+            f'<p>Le fichier converti est écrit <b>à côté de l\'original</b>, '
+            f'qui n\'est jamais modifié. Un fichier du même nom n\'est jamais '
             f'écrasé : la conversion prend alors un nom numéroté.</p>'))
 
         self._etat = QLabel()
@@ -303,12 +303,12 @@ class ShellMenuDialog(QDialog):
         dehors.addWidget(self._etat)
 
         dehors.addWidget(_riche(
-            '<p><b>Sous Windows 11</b>, ce type d entrée se trouve sous '
-            '<i>Afficher plus d options</i> (ou <b>Maj+F10</b> au clavier), '
+            '<p><b>Sous Windows 11</b>, ce type d\'entrée se trouve sous '
+            '<i>Afficher plus d\'options</i> (ou <b>Maj+F10</b> au clavier), '
             'et non dans le menu court.</p>'
-            '<p>L inscription est écrite <b>sous votre compte Windows '
-            'seulement</b> : elle ne demande aucun droit d administrateur, '
-            'ne touche pas les autres comptes du poste, et se retire d un '
+            '<p>L\'inscription est écrite <b>sous votre compte Windows '
+            'seulement</b> : elle ne demande aucun droit d\'administrateur, '
+            'ne touche pas les autres comptes du poste, et se retire d\'un '
             'clic.</p>'))
 
         boutons = QHBoxLayout()
@@ -353,7 +353,7 @@ class ShellMenuDialog(QDialog):
             self, 'Menu contextuel',
             f'Menu posé sur {combien} type(s) de fichier.'
             f'{chr(10)}{chr(10)}Sous Windows 11, ouvrez le clic droit puis '
-            f'« Afficher plus d options ».')
+            f'« Afficher plus d\'options ».')
 
     def _retirer(self) -> None:
         retirer()

@@ -10149,6 +10149,20 @@ def autotest() -> int:
         check('fenêtre : aucune barre d\'onglets par-dessus un panneau '
               '(EX-389)', _vis_en and not _sur_en, f'{_sur_en}')
 
+        # les boutons d'une ligne de la liste des formes tiennent en entier,
+        # et les marques du thème existent
+        from engrave import theme as _th_eo
+        _rang_eo = next(iter(window._rows.values()), None)
+        _bas_eo = (_rang_eo.w_eye.geometry().bottom() - _rang_eo.height()
+                   if _rang_eo is not None else 99)
+        _feuille_eo = [_th_eo.stylesheet(_p) for _p in _th_eo.THEMES]
+        check('thème : boutons de la liste entiers, flèches et coches '
+              'dessinées (EX-390)',
+              _bas_eo < 0 and all('fleche_bas.png' in _f and 'coche_' in _f
+                                  and 'image: none' not in _f
+                                  for _f in _feuille_eo),
+              f'{_bas_eo} px · {len(_feuille_eo)} thèmes')
+
         # un essai isolé n'écrit ni ne lit rien dans le dossier du poste
         from engrave import session as _ses_ej, thumbs as _th_ej
         _reel_ej = pathlib.Path.home() / 'TauDrive'
