@@ -1047,3 +1047,11 @@ TauDrive lui-même ne change pas dans cette version.
 - Resserrer le pas de hachurage, ou changer la process, d'un dessin au trait épaissi demande
   confirmation quand le calcul sera long (EX-398).
   **À vérifier** : *Vérifier avant l'export* sur une grande forme pleine au trait épaissi.
+
+### v1.359.0 — les contours numérisés
+
+- Épaissir un contour numérisé, un peu bruité, était très lent : huit mille points passent de
+  dix à deux secondes, et la gravure est exactement la même (EX-399).
+- Un contour très bruité pouvait déclencher une erreur à l'épaississement ou au remplissage en
+  anneaux. Il se calcule maintenant normalement (EX-399).
+  **À vérifier** : épaissir un dessin vectorisé depuis un scan.

@@ -164,8 +164,13 @@ def _plein(contour: G.Polyline):
     p = Polygon(contour)
     if p.is_valid:
         return p
-    faces = shapely.get_parts(shapely.polygonize(
-        [shapely.node(LineString(contour))]))
+    try:
+        traits = shapely.node(LineString(contour))
+    except shapely.GEOSException:
+        # un contour numérisé très bruité : les croisements ne se posent
+        # pas tous en flottants. Au millionième de millimètre, si.
+        traits = shapely.union_all([LineString(contour)], grid_size=1e-6)
+    faces = shapely.get_parts(shapely.polygonize([traits]))
     faces = faces[shapely.area(faces) > 1e-12]
     x0, y0 = np.array(contour[:-1], dtype=float).T
     x1, y1 = np.array(contour[1:], dtype=float).T

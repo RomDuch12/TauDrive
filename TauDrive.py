@@ -10385,6 +10385,44 @@ def autotest() -> int:
               '(EX-398)', len(_posees_ev) == 1 and _reste_ev == (0.1, 0.1),
               f'{len(_posees_ev)} questions, {_reste_ev}')
 
+        # un contour numérisé, bruité : ni plantage, ni coupe inutile
+        import math as _ma_ew
+        import random as _ra_ew
+        import shapely as _sh_ew
+        from engrave import rings as _ri_ew, toolpath as _tp_ew
+        _r_ew = _ra_ew.Random(76)
+        _q_ew = [(round(12 * _ma_ew.cos(_i / 1000
+ * 6.2831)
+                        + _r_ew.gauss(0, 0.1), 2),
+                  round(8.4 * _ma_ew.sin(_i / 1000
+ * 6.2831)
+                        + _r_ew.gauss(0, 0.1), 2))
+                 for _i in range(1000
+)]
+        _q_ew.append(_q_ew[0])
+        try:
+            _aire_ew = sum(_p.area for _p in _ri_ew._parts(
+                _ri_ew._plein(_q_ew)))
+        except _sh_ew.GEOSException:
+            _aire_ew = 0.0
+        _coupes_ew = []
+        _vraie_ew = _sh_ew.intersection
+        _sh_ew.intersection = lambda *_a, **_k: (
+            _coupes_ew.append(1), _vraie_ew(*_a, **_k))[1]
+        try:
+            _fait_ew = _tp_ew.thicken([[
+                (10 * _ma_ew.cos(_i / 4000 * 6.2831)
+                 + 0.004 * ((_i * 7919) % 5 - 2),
+                 10 * _ma_ew.sin(_i / 4000 * 6.2831)
+                 + 0.004 * ((_i * 104729) % 5 - 2))
+                for _i in range(4000)]], 0.2, 0.05)
+        finally:
+            _sh_ew.intersection = _vraie_ew
+        check('contour numérisé bruité : épaissi sans plantage ni coupe '
+              'inutile (EX-399)',
+              _aire_ew > 1.0 and len(_fait_ew) > 4 and len(_coupes_ew) < 300,
+              f'{_aire_ew:.1f} mm², {len(_coupes_ew)} coupes')
+
         # un essai isolé n'écrit ni ne lit rien dans le dossier du poste
         from engrave import session as _ses_ej, thumbs as _th_ej
         _reel_ej = pathlib.Path.home() / 'TauDrive'

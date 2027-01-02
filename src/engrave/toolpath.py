@@ -1760,9 +1760,24 @@ def _sans_boucles(source: G.Polyline, decale: G.Polyline,
                            mitre_limit=MITER_LIMIT)
     sortie: list[G.Polyline] = []
     courant: G.Polyline = []
+    # Presque tous tiennent dans la bande sans en toucher le bord, et en
+    # ressortent tels quels : la question, à une bande préparée, coûte cent
+    # fois moins que la coupe. Un contour numérisé de huit mille points y
+    # passait dix secondes (EX-399).
+    ranges = sorted(suspects)
+    # Sur un contour très bruité, GEOS rend parfois une bande qui se
+    # recoupe : elle répond alors n'importe quoi, et la coupe peut lever.
+    saine = bool(shapely.is_valid(bande))
+    entiers: dict[int, bool] = {}
+    if saine:
+        shapely.prepare(bande)
+        cotes = shapely.linestrings(
+            np.stack([b[ranges], b[np.add(ranges, 1)]], axis=1))
+        dedans = shapely.contains_properly(bande, cotes)
+        entiers = dict(zip(ranges, dedans.tolist()))
     # les côtés sûrs, d'une traite entre deux suspects
     troncons, debut = [], 0
-    for k in sorted(suspects):
+    for k in ranges:
         if k > debut:
             troncons.append((debut, k, False))
         troncons.append((k, k + 1, True))
@@ -1770,9 +1785,17 @@ def _sans_boucles(source: G.Polyline, decale: G.Polyline,
     if debut < n:
         troncons.append((debut, n, False))
     for k, fin, suspect in troncons:
-        if suspect:
-            reste = shapely.intersection(
-                shapely.LineString(decale[k:k + 2]), bande)
+        if suspect and entiers.get(k):
+            bouts = ([decale[k:k + 2]]
+                     if math.dist(decale[k], decale[k + 1]) > 1e-6 else [])
+        elif suspect:
+            cote = shapely.LineString(decale[k:k + 2])
+            try:
+                reste = shapely.intersection(cote, bande)
+            except shapely.GEOSException:
+                bande = shapely.make_valid(bande, method='structure',
+                                           keep_collapsed=False)
+                reste = shapely.intersection(cote, bande)
             bouts = [[(float(x), float(y)) for x, y in m.coords]
                      for m in (getattr(reste, 'geoms', None) or [reste])
                      if m.geom_type == 'LineString' and m.length > 1e-6]
