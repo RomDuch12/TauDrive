@@ -3891,19 +3891,19 @@ def autotest() -> int:
         _ps20_dm = _tp_dm.build_passes(_doc20_dm, optimize=True,
                                        group_by_recipe=False)
         _n20_dm = sum(1 for _p in _ps20_dm[0].polylines if len(_p) > 1)
-        _mes_dm = _tp_dm._mesure
+        _mes_dm = _tp_dm._mesures
         _cpt_dm = [0]
 
-        def _mesure_cpt_dm(_poly):
-            _cpt_dm[0] += 1
-            return _mes_dm(_poly)
-        _tp_dm._mesure = _mesure_cpt_dm
+        def _mesure_cpt_dm(_polys):
+            _cpt_dm[0] += len(_polys)
+            return _mes_dm(_polys)
+        _tp_dm._mesures = _mesure_cpt_dm
         try:
             _neuf_dm = (_tp_dm.total_length_mm(_ps20_dm),
                         _tp_dm.total_travel_mm(_ps20_dm),
                         _tp_dm.total_duration_s(_ps20_dm))
         finally:
-            _tp_dm._mesure = _mes_dm
+            _tp_dm._mesures = _mes_dm
         _lg_dm = sum(_p.length_mm() for _p in _ps20_dm)
         _tr_dm, _du_dm = 0.0, 0.0
         _c_dm = (0.0, 0.0)
@@ -6935,7 +6935,8 @@ def autotest() -> int:
                      _g_m.nonzero_contours(_croises_m),
                      _g_m.chain_open(_bouts_m),
                      _tp_m.offset_contours(_anneau_m, -0.23),
-                     _tp_m.offset_contours(_croises_m[:1], 0.4)])
+                     _tp_m.offset_contours(_croises_m[:1], 0.4),
+                     _tp_m._mesures(_anneau_m + _croises_m)])
         _dll_m, _rust_m = _mot._DLL, _calculs_m()
         try:
             _mot._DLL = None

@@ -7,6 +7,7 @@
 //! `FAIT`, `INCHANGE` ou `REFUS` ; sur un refus, le Python fait le calcul.
 
 mod iso;
+mod mesure;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use tau_noyau::decalage;
@@ -16,7 +17,7 @@ use tau_noyau::ordre::{self, Trace};
 use tau_noyau::remplissage::{self, Angle};
 
 /// À monter dès qu'une signature change : le Python refuse les autres.
-const INTERFACE: u32 = 4;
+const INTERFACE: u32 = 5;
 
 const FAIT: i32 = 0;
 const INCHANGE: i32 = 1;
@@ -231,6 +232,28 @@ pub unsafe extern "C" fn tau_non_nul(e: &Entree, sortie: *mut Rendu) -> i32 {
     calcule(sortie, || {
         let polys = e.polylignes().ok_or(REFUS)?;
         geom::non_nuls(&polys).map(|c| a_plat(&c)).ok_or(INCHANGE)
+    })
+}
+
+/// La longueur de chaque polyligne, dans `points`, et ses virages plus serrés
+/// que `cos_virage`, dans `longueurs`.
+///
+/// # Safety
+/// Voir `Entree::plates`.
+#[no_mangle]
+pub unsafe extern "C" fn tau_mesures(e: &Entree, cos_virage: f64, sortie: *mut Rendu) -> i32 {
+    calcule(sortie, || {
+        let (mut points, longueurs) = e.plates();
+        let mut normes = Vec::with_capacity(longueurs.len());
+        let mut virages = Vec::with_capacity(longueurs.len());
+        for &n in longueurs {
+            let (poly, reste) = points.split_at(n as usize * 2);
+            let (longueur, v) = mesure::mesure(poly, cos_virage).ok_or(REFUS)?;
+            normes.push(longueur);
+            virages.push(v);
+            points = reste;
+        }
+        Ok(rendu(normes, virages, Vec::new()))
     })
 }
 

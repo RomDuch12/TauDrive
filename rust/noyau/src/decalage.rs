@@ -14,7 +14,7 @@ const COUTURE_MAX: f64 = 6.0;
 const POINTS_MAX: f64 = 2e8;
 
 /// `sum()` de Python 3.12 et suivants, qui compense les arrondis.
-fn somme(valeurs: impl Iterator<Item = f64>) -> f64 {
+pub fn somme(valeurs: impl Iterator<Item = f64>) -> f64 {
     let (mut total, mut reste) = (0.0f64, 0.0f64);
     for v in valeurs {
         let t = total + v;

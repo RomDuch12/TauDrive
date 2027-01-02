@@ -96,6 +96,16 @@ def _mesure(poly: G.Polyline) -> tuple[float, int]:
     return sum(normes), virages
 
 
+def _mesures(polylines: list[G.Polyline]) -> list[tuple[float, int]]:
+    """`_mesure` de chaque polyligne, par le moteur s'il est là.
+
+    D'un seul appel : mille traits de deux points coûteraient plus à
+    transmettre un par un qu'à mesurer.
+    """
+    return (moteur.mesures(polylines, _COS_SKYWRITE)
+            or [_mesure(p) for p in polylines])
+
+
 def sharp_corners(poly: G.Polyline) -> int:
     """Virages plus serrés que l'angle du SkyWrite dans une polyligne."""
     if len(poly) < 3:
@@ -124,17 +134,19 @@ def duration_profile(polylines: list[G.Polyline],
     longueur = 0.0
     allumages = virages = 0
     x, y = start
+    if memo is None:
+        memo = {}
+    nouvelles = {id(p): p for p in polylines if len(p) >= 2
+                 and (id(p) not in memo or memo[id(p)][0] is not p)}
+    if nouvelles:
+        a_mesurer = list(nouvelles.values())
+        for poly, mesure in zip(a_mesurer, _mesures(a_mesurer)):
+            memo[id(poly)] = (poly, mesure)
     for poly in polylines:
         if len(poly) < 2:
             continue
         sauts.append(math.hypot(poly[0][0] - x, poly[0][1] - y))
-        vu = memo.get(id(poly)) if memo is not None else None
-        if vu is not None and vu[0] is poly:
-            mesure = vu[1]
-        else:
-            mesure = _mesure(poly)
-            if memo is not None:
-                memo[id(poly)] = (poly, mesure)
+        mesure = memo[id(poly)][1]
         longueur += mesure[0]
         allumages += 1
         virages += mesure[1]

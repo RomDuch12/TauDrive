@@ -11,7 +11,8 @@ livrée. La fenêtre viendra en dernier.
 | Moteur 1 | 1.275.0 | hachures, hachures enchaînées, chaînage des fragments, règle non nulle, corps des ISO |
 | Moteur 2 | 1.276.0 | retrait et décalage des contours (`offset_contours`) |
 | Moteur 3 | 1.278.0 | élargissement des traits, ordre de gravure |
-| Moteur 4 | à venir | oscillation |
+| Moteur 4 | 1.344.0 | longueur et virages serrés, pour la durée (`toolpath._mesure`) |
+| Moteur 5 | à venir | oscillation |
 
 ## Ce qu'il y a dans `rust/`
 

@@ -119,9 +119,10 @@ def hasard(fin: float, graine: int) -> int:
                  (traces_au_hasard(r, c, fragments),
                   r.choice(((0.0, 0.0), (-300.0, 7.0), (1.0, 1.0))),
                   r.choice((0.0, 0.001, 0.02, 0.1)))),
+                ('mesures', toolpath._mesures, (c + fragments,)),
                 ('normalise', toolpath.normalise,
                  (c[:1], c[1:] + fragments, pas * r.choice((0.3, 1, 5))))):
-            if nom == 'ordre':
+            if nom in ('ordre', 'mesures'):
                 a, b = avec(RUST, f, *args), avec(None, f, *args)
             else:
                 a, b = bits(avec(RUST, f, *args)), bits(avec(None, f, *args))

@@ -21,7 +21,7 @@ from array import array
 from itertools import chain
 
 #: version des signatures : celle d'`INTERFACE` dans `rust/moteur`
-INTERFACE = 4
+INTERFACE = 5
 
 FAIT, INCHANGE = 0, 1
 
@@ -73,6 +73,7 @@ def _charge():
                                    ctypes.c_double, rendu)),
                 ('tau_ordre', (entree, ctypes.c_char_p, ctypes.c_double,
                                ctypes.c_double, ctypes.c_uint64, rendu)),
+                ('tau_mesures', (entree, ctypes.c_double, rendu)),
                 ('tau_iso', (entree, ctypes.c_char_p, ctypes.c_size_t,
                              rendu))):
             f = getattr(dll, nom)
@@ -226,6 +227,27 @@ def ordre(traces, fermes, depart, budget: int):
     finally:
         _DLL.tau_libere(ctypes.byref(rendu))
     return [(c >> 1, bool(c & 1)) for c in codes]
+
+
+def mesures(polylines, cos_virage: float):
+    """`toolpath._mesure` de chaque polyligne : longueur, virages serrés."""
+    if _DLL is None:
+        return None
+    plat = _plat(polylines)
+    if plat is None:
+        return None
+    code, rendu = _appelle('tau_mesures', plat, cos_virage)
+    if code != FAIT:
+        return None
+    try:
+        longueurs, virages = array('d'), array('Q')
+        longueurs.frombytes(ctypes.string_at(rendu.points,
+                                             rendu.n_valeurs * 8))
+        virages.frombytes(ctypes.string_at(rendu.longueurs,
+                                           rendu.nombre * 8))
+    finally:
+        _DLL.tau_libere(ctypes.byref(rendu))
+    return list(zip(longueurs, virages))
 
 
 def iso(polylines, pose: str, leve: str, vitesse: str):

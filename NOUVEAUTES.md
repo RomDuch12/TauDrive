@@ -899,3 +899,11 @@ TauDrive lui-même ne change pas dans cette version.
   réouverture du fichier. Il se relit tel quel (EX-378).
   **À vérifier** : saisir un premier numéro à neuf ou dix chiffres, changer la quantité,
   et lire l'aperçu « n° … → … » sous les champs.
+
+### v1.344.0 — vérification plus rapide des travaux oscillés
+
+- La vérification avant export mesure la longueur et les virages des tracés avec le
+  moteur Rust. Sur un petit dessin oscillé, elle passe d'environ 1,1 s à 0,7 s. Les
+  durées annoncées sont exactement les mêmes (EX-379).
+  **À vérifier** : exporter un travail avec oscillation ; la durée annoncée ne doit pas
+  avoir changé.
