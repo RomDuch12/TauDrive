@@ -3263,9 +3263,12 @@ class MainWindow(QMainWindow):
             return True
         return self._load_into_tab(path, quiet=True) if path else False
 
-    def _save_session(self) -> None:
-        """Écrit l'instantané. Appelé souvent, donc silencieux et bon marché."""
+    def _save_session(self) -> bool:
+        """Écrit l'instantané. Appelé souvent, donc silencieux et bon marché.
+
+        Faux si un onglet n'a pas pu y être gardé."""
         entries = []
+        complet = True
         courant = self.tabs.currentWidget()
         for tab in self.tabs_all():
             try:
@@ -3275,16 +3278,33 @@ class MainWindow(QMainWindow):
                     'document': tab.contenu_session(),
                     'empreinte': tab.empreinte,
                 }
-            except Exception:
+            except Exception as exc:
+                avale('instantané : onglet', exc)
+                complet = False
                 continue          # un onglet fâché ne doit pas bloquer les autres
             # l'onglet de devant, rouvert devant au prochain lancement ; une
             # version antérieure ignore la clé et rouvre le dernier
             if tab is courant:
                 entree['actif'] = True
             entries.append(entree)
-        session.save_snapshot(entries)
+        ecrit = session.save_snapshot(entries)
         session.remember_open([t.file_path for t in self.tabs_all()
                                if t.file_path])
+        return ecrit and complet
+
+    def _non_enregistres(self) -> list[str]:
+        """Les travaux qui n'existent que dans cette fenêtre."""
+        noms = []
+        for tab in self.tabs_all():
+            if tab.file_path and not tab.dirty:
+                continue
+            try:
+                if not tab.contenu_session().get('shapes'):
+                    continue
+            except Exception as exc:        # illisible : à signaler aussi
+                avale('onglet non enregistré', exc)
+            noms.append(tab.title().strip(' *'))
+        return noms
 
     def _load_into_tab(self, path: str, quiet: bool = False) -> bool:
         """Ouvre un document dans un nouvel onglet. Faux en cas d'échec.
@@ -7800,7 +7820,22 @@ class MainWindow(QMainWindow):
                   else self.recipes_panel.peut_quitter()):
             event.ignore()
             return
-        self._save_session()
+        if not self._save_session():
+            # quitter ne demande rien parce que la séance garde tout ;
+            # quand elle ne le peut pas, il faut le dire
+            perdus = self._non_enregistres()
+            if perdus and QMessageBox.question(
+                    self, 'Quitter TauDrive',
+                    'La séance n\'a pas pu être gardée dans\n'
+                    f'{session.session_file().parent}\n\n'
+                    'Travaux non enregistrés, qui seraient perdus : '
+                    + ', '.join(f'« {n} »' for n in perdus[:6])
+                    + ('…' if len(perdus) > 6 else '')
+                    + '.\n\nQuitter quand même ?',
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No) != QMessageBox.Yes:
+                event.ignore()
+                return
         session.save_window(self)
         self.laser.closeEvent(event)
         super().closeEvent(event)

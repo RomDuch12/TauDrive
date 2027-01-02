@@ -11820,6 +11820,46 @@ def _usage_grappe(app, window, check) -> None:
         check('onglets fermés : aucun ne se perd, aucun n\'écrase un '
               'fichier plus récent (EX-357)', not _mal_of, f'{_mal_of}')
 
+        # --- quitter quand la séance ne peut pas être gardée ---------------
+        from PySide6.QtGui import QCloseEvent as _Clos_qt
+        _mal_qt = []
+        _lieu_qt = session.session_file
+        _boite_qt = QMessageBox.question
+        _noms_qt = window._non_enregistres
+        _dits_qt = []
+        try:
+            _rep_qt = [QMessageBox.No]
+            QMessageBox.question = staticmethod(
+                lambda *a, **k: (_dits_qt.append(a[2]), _rep_qt[0])[1])
+            session.session_file = lambda: bac / 'bloc.txt' / 'session.json'
+            if window._save_session() is not False:
+                _mal_qt.append('échec non dit')
+            # « Non » arrête tout avant que la fenêtre ne se ferme ; la
+            # suite de l'autotest en a besoin, on n'essaie donc pas « Oui »
+            window._non_enregistres = lambda: ['travail']
+            _ev_qt = _Clos_qt()
+            window.closeEvent(_ev_qt)
+            if _ev_qt.isAccepted() or len(_dits_qt) != 1:
+                _mal_qt.append(('fermée', len(_dits_qt)))
+            window._non_enregistres = _noms_qt
+            _d_qt = Document(name='à garder')
+            _d_qt.add(Text(text='QT'))
+            _garde_qt = window.canvas
+            _t_qt = window.new_tab(_d_qt)
+            if 'à garder' not in window._non_enregistres():
+                _mal_qt.append('travail non compté')
+            session.session_file = _lieu_qt
+            if window._save_session() is not True:
+                _mal_qt.append('réussite non dite')
+            window._close_tab(window.tabs.indexOf(_t_qt))
+            window.tabs.setCurrentWidget(_garde_qt)
+        finally:
+            session.session_file = _lieu_qt
+            QMessageBox.question = _boite_qt
+            window._non_enregistres = _noms_qt
+        check('quitter : une séance qui ne peut pas être gardée se dit avant '
+              'de fermer (EX-358)', not _mal_qt, f'{_mal_qt}')
+
         # --- stratégie de gravure et contour ------------------------------
         hachure = Recipe('H', 80.0, 100.0, 60, 60000.0, hatch_mm=0.5)
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 import concurrent.futures
 import os
 import pathlib
+import time
 import uuid
 
 from PySide6.QtCore import QSettings
@@ -648,8 +649,8 @@ def _reprendre() -> list[dict]:
     return onglets
 
 
-def save_snapshot(entries: list[dict]) -> None:
-    """Écrit l'instantané de session. Silencieux, y compris en cas d'échec.
+def save_snapshot(entries: list[dict]) -> bool:
+    """Écrit l'instantané de session. Faux s'il n'a pas pu l'être.
 
     Une écriture par fichier temporaire puis remplacement : une coupure
     pendant l'écriture laisse l'instantané précédent intact plutôt qu'un
@@ -660,9 +661,18 @@ def save_snapshot(entries: list[dict]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix('.tmp')
         tmp.write_text(snapshot_text(entries), encoding='utf-8')
-        tmp.replace(path)
-    except OSError:
-        return
+        for essai in range(5):
+            try:
+                tmp.replace(path)
+                break
+            except PermissionError:
+                # un antivirus, une autre fenêtre qui le lit : l'affaire
+                # d'un instant
+                if essai == 4:
+                    raise
+                time.sleep(0.05)
+    except (OSError, ValueError):
+        return False
     while _repris:
         verrou, chemin = _repris.pop()
         try:
@@ -670,6 +680,7 @@ def save_snapshot(entries: list[dict]) -> None:
         except OSError:
             pass
         verrou.close()
+    return True
 
 
 #: Texte JSON des formes déjà écrites, par identifiant : la forme telle

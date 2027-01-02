@@ -715,3 +715,12 @@ TauDrive lui-même ne change pas dans cette version.
   modifié entre-temps : l'enregistrement demande (EX-357).
   **À vérifier** : fermer vite plusieurs onglets « gravure », puis les retrouver dans
   *Onglets fermés*.
+
+### v1.325.0 — quitter ne perd rien en silence
+
+- TauDrive se ferme sans rien demander, parce que la séance garde aussi les travaux
+  jamais enregistrés. Quand elle ne peut pas être écrite (disque plein, dossier
+  injoignable), il nomme maintenant ces travaux et demande avant de fermer, au lieu
+  de les perdre (EX-358).
+  **À vérifier** : rien de particulier ; en temps normal, TauDrive se ferme comme
+  avant.
