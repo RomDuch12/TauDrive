@@ -975,6 +975,10 @@ class Document:
         if src is None:
             return None
         copy = replace(src, id=_new_id(), x=src.x + dx, y=src.y + dy)
+        if isinstance(src, Path):
+            # mêmes points, mêmes trajectoires : rien à recalculer
+            from .toolpath import keep_path_token, path_token
+            keep_path_token(copy, path_token(src))
         self.shapes.append(copy)
         return copy
 

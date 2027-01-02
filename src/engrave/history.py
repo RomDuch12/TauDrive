@@ -20,10 +20,21 @@ seul coup et non pixel par pixel.
 from __future__ import annotations
 
 from . import serialize
-from .model import Document
+from .model import Document, Path
+from .toolpath import keep_path_token, path_token
 
 #: Nombre d'états conservés. Au-delà, les plus anciens sont oubliés.
 DEPTH = 60
+
+
+class _Etat(dict):
+    """Un instantané, et le numéro de cache de chacun de ses tracés.
+
+    Les formes rendues par *Annuler* sont des objets neufs : sans leur
+    numéro, hachures et zones de remplissage se recalculaient toutes, et
+    un Ctrl+Z sur un dessin séparé prenait deux à quatre secondes.
+    """
+    jetons: dict
 
 
 class History:
@@ -36,7 +47,10 @@ class History:
 
     @staticmethod
     def _snap(document: Document) -> dict:
-        return serialize.document_to_dict(document)
+        etat = _Etat(serialize.document_to_dict(document))
+        etat.jetons = {s.id: path_token(s) for s in document.shapes
+                       if isinstance(s, Path)}
+        return etat
 
     # -- enregistrement ----------------------------------------------------
 
@@ -99,7 +113,16 @@ class History:
 
     def _document(self) -> Document | None:
         try:
-            return serialize.document_from_dict(self._states[self._index])
+            etat = self._states[self._index]
+            document = serialize.document_from_dict(etat)
+            for brut, s in zip(etat['shapes'], document.shapes):
+                # aux mêmes points seulement : la relecture en écarte
+                # parfois d'illisibles
+                if (isinstance(s, Path) and s.id in etat.jetons
+                        and s.id == brut.get('id')
+                        and s.polylines == brut.get('polylines')):
+                    keep_path_token(s, etat.jetons[s.id])
+            return document
         except Exception:
             # un état illisible ne doit pas emporter l'application : on le
             # retire et on s'en tient là

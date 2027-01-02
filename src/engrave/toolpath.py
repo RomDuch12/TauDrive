@@ -2821,6 +2821,16 @@ def path_token(shape: Shape) -> int:
     return jeton[0]
 
 
+def keep_path_token(shape: Shape, numero: int) -> None:
+    """Donne à `shape` le numéro d'un tracé dont elle a **exactement** les
+    polylignes : ses trajectoires mémorisées lui resservent (EX-396).
+
+    Sans danger pour l'autre : une forme dont les polylignes changent
+    oublie son numéro — voir `renew_path_token` — et en reçoit un neuf.
+    """
+    shape.__dict__['_jeton'] = (numero, id(shape))
+
+
 def renew_path_token(shape: Shape) -> None:
     """Oublie le numéro d'un tracé dont les polylignes changent sur place
     : ses trajectoires mémorisées ne valent plus."""

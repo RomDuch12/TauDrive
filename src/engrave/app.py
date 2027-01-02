@@ -3242,7 +3242,9 @@ class MainWindow(QMainWindow):
             self._refresh_list()
             tab.select_many(choisies)
             self._update_history_actions()
-            self._update_status()
+            # après le geste : maintenir Ctrl+Z n'a pas à remesurer la
+            # plaque à chaque pas
+            self._status_timer.start()
             tab.dirty = True
             self._retitle(tab)
         finally:
@@ -6632,9 +6634,10 @@ class MainWindow(QMainWindow):
         self._touch()
         notes = [f'{len(retenues)} formes combinées en un tracé de '
                  f'{len(combine.polylines)} polyligne(s)']
-        if any(s.recipe != retenues[0].recipe for s in retenues):
-            notes.append(f'process de « {retenues[0].display_name()} » '
-                         f'pour le tout')
+        perdus = splitting.reglages_perdus(retenues)
+        if perdus:
+            notes.append(f'{" et ".join(perdus)} de '
+                         f'« {retenues[0].display_name()} » pour le tout')
         laissees = len(formes) - len(retenues)
         if laissees:
             notes.append(f'{laissees} code(s) laissé(s) à part')

@@ -10258,6 +10258,39 @@ def autotest() -> int:
               f'flèche {_fleche_eq["bouge"]} avis, '
               f'plan refait {_total_eq["choix"]} avis de sélection')
 
+        # Combiner impose les réglages de la première forme, et le dit
+        from engrave import model as _m_es, splitting as _sp_es
+        _a_es, _b_es = _m_es.Rect(width=4), _m_es.Rect(width=9)
+        _rien_es = _sp_es.reglages_perdus([_a_es, _b_es])
+        _b_es.line_width_mm, _b_es.frame = 0.3, 'rect'
+        check('combiner : épaisseur et cadre remplacés sont annoncés (EX-395)',
+              _rien_es == [] and _sp_es.reglages_perdus([_a_es, _b_es])
+              == ['épaisseur de trait', 'cadre'],
+              'rien quand tout est pareil')
+
+        # annuler rend au tracé ses calculs, mais jamais ceux d'un autre
+        from engrave import history as _hi_et, model as _m_et
+        from engrave import resize as _rs_et, toolpath as _tp_et
+        _d_et = _m_et.Document()
+        _p_et = _m_et.Path(polylines=[[(0.0, 0.0), (9.0, 0.0), (9.0, 6.0),
+                                       (0.0, 0.0)]])
+        _d_et.add(_p_et)
+        _h_et = _hi_et.History(_d_et)
+        _n0_et = _tp_et.path_token(_p_et)
+        _c_et = _d_et.duplicate(_p_et.id)
+        _copie_et = _tp_et.path_token(_c_et)
+        _rs_et.scale_selection([_c_et], 0.5, 0.5)
+        _reduite_et = _tp_et.path_token(_c_et)
+        _h_et.record(_d_et)
+        _rendu_et = [_tp_et.path_token(_s) for _s in _h_et.undo().shapes]
+        _refait_et = [_tp_et.path_token(_s) for _s in _h_et.redo().shapes]
+        check('annuler : un tracé rendu garde ses calculs, un tracé modifié '
+              'refait les siens (EX-396)',
+              _copie_et == _n0_et and _reduite_et != _n0_et
+              and _rendu_et == [_n0_et]
+              and _refait_et == [_n0_et, _reduite_et],
+              'copie, réduction, annuler, refaire')
+
         # un essai isolé n'écrit ni ne lit rien dans le dossier du poste
         from engrave import session as _ses_ej, thumbs as _th_ej
         _reel_ej = pathlib.Path.home() / 'TauDrive'

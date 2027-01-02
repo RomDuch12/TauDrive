@@ -1020,3 +1020,11 @@ TauDrive lui-même ne change pas dans cette version.
 - Ctrl+clic sur la seule ligne choisie la désélectionne aussi sur le plan (EX-394).
 - En thème clair, le nom d'une ligne surlignée se lit enfin : blanc sur bleu (EX-394).
   **À vérifier** : cliquer des formes sur le plan et suivre leur ligne dans la liste.
+
+### v1.356.0 — annuler sans attendre
+
+- Annuler, refaire et dupliquer réemploient les calculs déjà faits. Sur un dessin séparé
+  en 400 morceaux, annuler prend 1,4 s au lieu de 3,9 (EX-396).
+- *Combiner* prévient quand l'épaisseur de trait ou le cadre de la première forme
+  remplace ceux des autres. Il ne le disait que pour la process (EX-395).
+  **À vérifier** : décombiner un dessin importé, le combiner de nouveau, puis annuler.

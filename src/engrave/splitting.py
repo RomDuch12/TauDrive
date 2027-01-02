@@ -194,6 +194,26 @@ def combinable(shape: Shape) -> bool:
     return isinstance(shape, COMBINABLES)
 
 
+def reglages_perdus(shapes: list[Shape]) -> list[str]:
+    """Ce que *Combiner* va imposer à des formes réglées autrement.
+
+    `shapes` dans l'ordre de gravure : la première donne ses réglages au
+    tracé entier. Un trait épaissi perdait ainsi son épaisseur, ou un
+    autre en gagnait une, sans un mot (EX-395).
+    """
+    tete, dits = shapes[0], []
+    if any(s.recipe != tete.recipe for s in shapes):
+        dits.append('process')
+    if any(s.line_width_mm != tete.line_width_mm for s in shapes):
+        dits.append('épaisseur de trait')
+    if any((s.frame, s.frame_margin_mm, s.frame_offset_mm, s.frame_w,
+            s.frame_h) != (tete.frame, tete.frame_margin_mm,
+                           tete.frame_offset_mm, tete.frame_w, tete.frame_h)
+           for s in shapes):
+        dits.append('cadre')
+    return dits
+
+
 def combine(shapes: list[Shape], context: dict | None = None) -> Path | None:
     """Réunit des formes en **un seul tracé** — l'inverse de séparer.
 
