@@ -829,3 +829,13 @@ TauDrive lui-même ne change pas dans cette version.
   Dupliquer, Centrer et les autres commandes du dessin agissaient de même. Elles sont
   grisées tant que le plan n'est pas visible (EX-369).
   **À vérifier** : rien de particulier. Refermer le panneau rend toutes les commandes.
+
+### v1.337.0 — un document ouvert se voit tout de suite
+
+- *Nouveau*, *Ouvrir…*, *Documents récents* et *Onglets fermés…* ouvraient leur onglet
+  derrière les process, les montages ou la bibliothèque, sans rien montrer. Ils
+  referment maintenant le panneau, qui demande d'abord s'il y a des modifications à
+  garder (EX-370).
+- Importer un dessin depuis les process referme aussi le magasin d'outils, qui restait
+  affiché à côté du dessin (EX-370).
+  **À vérifier** : rien de particulier. Changer d'onglet ne referme pas le panneau.

@@ -11878,6 +11878,31 @@ def _usage_grappe(app, window, check) -> None:
               and all(_a.isEnabled() for _a in window._commandes_dessin()),
               f'{len(_att_pc)} commandes')
 
+        # --- ouvrir un document le montre ----------------------------------
+        _av_rp, _sel_rp = window.canvas, window.canvas.selected_ids()
+        _vus_rp = []
+        for _ouvre_rp in (window._toggle_recipes, window._library,
+                          window._toggle_montages):
+            _ouvre_rp()
+            _cache_rp = window.center.currentIndex()
+            window._new_document()
+            _vus_rp.append((_cache_rp, window.center.currentIndex(),
+                            window._dock_tools.isHidden(),
+                            window._dock_biblio.isHidden()))
+            window.canvas.dirty = False
+            window._close_tab(window.tabs.currentIndex())
+        window._toggle_recipes()
+        window._leave_library()                 # ce que fait un import
+        _import_rp = (window.center.currentIndex(),
+                      window._dock_tools.isHidden())
+        window.tabs.setCurrentWidget(_av_rp)
+        window.canvas.select_many(_sel_rp)
+        check('panneau ouvert : un document ouvert ou importé se voit '
+              '(EX-370)',
+              _vus_rp == [(1, 0, True, True), (2, 0, True, True),
+                          (3, 0, True, True)] and _import_rp == (0, True),
+              f'{_vus_rp} {_import_rp}')
+
         # --- rouvrir un fichier déjà ouvert -------------------------------
         fichier = bac / 'rouvrir.taudrive'
         onglet.file_path = str(fichier)

@@ -4274,6 +4274,7 @@ class MainWindow(QMainWindow):
         onglet sans retouche n'a rien à garder : il reste s'il est à
         jour, et cède sa place si le fichier a changé.
         """
+        self._rend_le_plan()
         memes = self._tabs_of(path)
         propre = next((t for t in memes if not t.dirty), None)
         if propre is None:
@@ -4306,6 +4307,7 @@ class MainWindow(QMainWindow):
     # -- documents ---------------------------------------------------------
 
     def _new_document(self) -> None:
+        self._rend_le_plan()
         self.new_tab()
         self._tab_changed()
 
@@ -5779,6 +5781,10 @@ class MainWindow(QMainWindow):
         if self.center.currentIndex() == 3:
             self._leave_montages()
             return
+        # depuis les process, le magasin d'outils doit se refermer aussi
+        if self.center.currentIndex() == 1:
+            self._leave_recipes()
+            return
         # Le dessin lu en entier a fini son office : le garder pèserait le
         # poids du fichier pour tout le reste de la séance.
         self.library_panel.forget_loaded()
@@ -5788,6 +5794,17 @@ class MainWindow(QMainWindow):
         self._dock_insp.raise_()
         self._label_library_button()
         self._selection_changed()
+
+    def _rend_le_plan(self) -> bool:
+        """Referme le panneau qui cache le plan de travail, s'il y en a
+        un. Faux si l'opérateur a préféré y rester.
+
+        Ouvrir un document ou en créer un, c'est vouloir le voir : il
+        s'ouvrait derrière les process, sans que rien ne le montre.
+        """
+        if self.center.currentIndex() != 0:
+            self._leave_library()
+        return self.center.currentIndex() == 0
 
     def _label_library_button(self) -> None:
         ouverte = self.center.currentIndex() == 2
@@ -6034,6 +6051,7 @@ class MainWindow(QMainWindow):
                                 f'L\'archive reste dans\n'
                                 f'{entree.get("file", "")}')
             return
+        self._rend_le_plan()
         tab = self.new_tab(document, entree.get('path', ''))
         tab.dirty = True
         # une archive d'avant la 1.324.0 ne dit pas quel état du fichier
