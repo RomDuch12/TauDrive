@@ -752,3 +752,13 @@ TauDrive lui-même ne change pas dans cette version.
   Les copies qui tournent avec le cercle ne changent pas.
   **À vérifier** : un cercle de plaques droites fait avec une ancienne version n'est
   pas corrigé tout seul ; il faut le refaire.
+
+### v1.329.0 — une sauvegarde des réglages incomplète le dit
+
+- *Exporter les réglages* : un dessin illisible manquait à l'archive sans un mot.
+  Une fenêtre nomme maintenant ce qui n'a pas pu y entrer (EX-362).
+- *Importer des réglages* : ce qui n'a pas pu s'écrire (process, montages,
+  préréglages de code, dessins) est nommé, avec la cause, et n'est plus compté
+  comme repris. Le reste entre quand même (EX-362).
+  **À vérifier** : refaire une sauvegarde avec les dessins, et voir si la fenêtre
+  signale un élément en moins.

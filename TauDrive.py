@@ -7655,6 +7655,56 @@ def autotest() -> int:
               _compte.get('codes', 0) >= 1 and _vu['nb_codes'] == _compte['codes']
               and _vu['noms_codes'][0] == _cp_e.load()[0]['name'],
               f'{_vu["nb_codes"]} prereglages · {_vu["noms_codes"][0][:30]}')
+
+        # --- réglages : ce qui manque à une archive ou à un import se dit ---
+        from engrave import drawings as _dr_mq, gabarits as _ga_mq
+        _bib_mq = _dir_ech / 'dessins'
+        _bib_mq.mkdir()
+        _a_mq = _dir_ech / 'manque.taudrive-reglages'
+        _lit_mq = pathlib.Path.read_bytes
+
+        def _panne_mq(*_a, **_k):
+            raise OSError('disque plein')
+
+        def _lit_sauf_b(chemin):
+            return _panne_mq() if chemin.name == 'b.taudrive' \
+                else _lit_mq(chemin)
+        _garde_mq = (_dr_mq.user_dir, _cp_e.save, recipes.save_local,
+                     _ga_mq.enregistrer)
+        _biblio_mq = list(recipes.RECIPE_LIBRARY)
+        try:
+            _dr_mq.user_dir = lambda: _bib_mq
+            for _n_mq in 'abc':
+                _dr_mq.add_shapes([Rect(width=5, height=5)], _n_mq)
+            pathlib.Path.read_bytes = _lit_sauf_b
+            try:
+                _exp_mq = _sio.export(_a_mq, with_drawings=True)
+            finally:
+                pathlib.Path.read_bytes = _lit_mq
+            # un octet faux dans le dessin « a » de l'archive
+            _oct_mq = bytearray(_a_mq.read_bytes())
+            _pos_mq = _oct_mq.index(b'a.taudrive') + 40
+            _oct_mq[_pos_mq] ^= 0xFF
+            _a_mq.write_bytes(bytes(_oct_mq))
+            _cp_e.save = recipes.save_local = _panne_mq
+            _ga_mq.enregistrer = _panne_mq
+            _imp_mq = _sio.apply(_a_mq, settings=False, drawings_too=True)
+        finally:
+            (_dr_mq.user_dir, _cp_e.save, recipes.save_local,
+             _ga_mq.enregistrer) = _garde_mq
+        _txt_mq = ' | '.join(_imp_mq['manques'])
+        check('réglages : ce qui manque à une archive ou à un import est dit '
+              '(EX-362)',
+              _exp_mq['dessins'] == 2
+              and _exp_mq['manques'] == ['dessin « b.taudrive » : disque plein']
+              and _imp_mq['process'] == _imp_mq['codes'] == 0
+              and _imp_mq['dessins'] == 1
+              and all(_m in _txt_mq for _m in ('process :', 'de code :',
+                                               '« a.taudrive » : contenu'))
+              and list(recipes.RECIPE_LIBRARY) == _biblio_mq
+              and sorted(_p.name for _p in _bib_mq.iterdir())
+              == ['a.taudrive', 'b.taudrive', 'c-02.taudrive', 'c.taudrive'],
+              _txt_mq[:150])
         _sh_mx.rmtree(_dir_ech, ignore_errors=True)
 
         # --- encombrement : la premiere question devant une forme -----------

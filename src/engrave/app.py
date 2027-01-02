@@ -5210,7 +5210,25 @@ class MainWindow(QMainWindow):
                   f'{compte["reglages"]} réglages')
         if compte['dessins']:
             detail += f', {compte["dessins"]} dessins'
+        if self._dit_manques('Exporter les réglages',
+                             'Archive écrite, mais incomplète', detail,
+                             compte['manques']):
+            return
         self._flash_status(f'Réglages exportés — {detail}', True, 4.0)
+
+    def _dit_manques(self, titre: str, fait: str, detail: str,
+                     manques: list) -> bool:
+        """Montre ce qui a manqué à un export ou à un import de réglages.
+        Rend False s'il n'a rien manqué."""
+        if not manques:
+            return False
+        reste = (f'\n… et {len(manques) - 12} autre(s)'
+                 if len(manques) > 12 else '')
+        QMessageBox.warning(
+            self, titre,
+            f'{fait} — {detail}.\n\n{len(manques)} élément(s) en moins :\n'
+            + '\n'.join(manques[:12]) + reste)
+        return True
 
     def _import_settings(self) -> None:
         """Reprend une archive, **après avoir montré ce qu\'elle
@@ -5262,6 +5280,10 @@ class MainWindow(QMainWindow):
             detail += f', {compte["dessins"]} dessins'
         if compte['ignores']:
             detail += f' · {len(compte["ignores"])} dossier(s) laissés'
+        if self._dit_manques('Importer des réglages',
+                             'Réglages repris en partie', detail,
+                             compte['manques']):
+            return
         self._flash_status(f'Réglages repris — {detail}', True, 5.0)
 
     def _library_changed(self) -> None:

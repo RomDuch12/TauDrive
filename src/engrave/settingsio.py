@@ -113,7 +113,9 @@ def collect(include_volatile: bool = False) -> dict:
 
 def export(path: str | pathlib.Path, *, with_drawings: bool = False,
            include_volatile: bool = False, note: str = '') -> dict:
-    """Écrit l'archive. Rend un compte rendu de ce qui y est entré."""
+    """Écrit l'archive. Rend un compte rendu de ce qui y est entré, et
+    dans `manques` ce qui n'a pas pu y entrer : une sauvegarde à qui il
+    manque un dessin doit le dire."""
     cible = pathlib.Path(path)
     if not cible.suffix:
         cible = cible.with_suffix(SUFFIX)
@@ -124,7 +126,7 @@ def export(path: str | pathlib.Path, *, with_drawings: bool = False,
     codes = codepresets.load()
     compte = {'reglages': len(reglages), 'process': len(process),
               'codes': len(codes), 'dessins': 0, 'octets': 0,
-              'chemin': str(cible)}
+              'chemin': str(cible), 'manques': []}
 
     meta = {
         'format': FORMAT,
@@ -154,7 +156,7 @@ def export(path: str | pathlib.Path, *, with_drawings: bool = False,
             z.writestr(M_CODES, json.dumps(
                 {'presets': codes}, indent=2, ensure_ascii=False))
             if with_drawings:
-                compte['dessins'] = _add_drawings(z)
+                compte['dessins'] = _add_drawings(z, compte['manques'])
         remplacer_octets(cible, tampon.getvalue())
     except OSError as exc:
         raise SettingsError(f'écriture impossible : {exc}') from None
@@ -162,8 +164,9 @@ def export(path: str | pathlib.Path, *, with_drawings: bool = False,
     return compte
 
 
-def _add_drawings(z: zipfile.ZipFile) -> int:
-    """Range la bibliothèque de dessins du poste. Rend le nombre de fichiers.
+def _add_drawings(z: zipfile.ZipFile, manques: list[str]) -> int:
+    """Range la bibliothèque de dessins du poste. Rend le nombre de
+    fichiers ; ceux qui ne se lisent pas vont dans `manques`.
 
     Les dessins **livrés** avec TauDrive n'y entrent pas : ils arrivent
     avec le programme, et les embarquer doublerait l'archive pour rien.
@@ -179,11 +182,22 @@ def _add_drawings(z: zipfile.ZipFile) -> int:
         except ValueError:
             continue
         try:
-            z.write(entry.path, M_DRAWINGS + relatif.as_posix())
+            # lu en entier d'abord : une lecture coupée en route
+            # laisserait un membre tronqué dans l'archive
+            z.writestr(M_DRAWINGS + relatif.as_posix(),
+                       entry.path.read_bytes())
             combien += 1
-        except OSError:
-            continue
+        except OSError as exc:
+            manques.append(f'dessin « {relatif.as_posix()} » : '
+                           f'{_raison(exc)}')
     return combien
+
+
+def _raison(exc: Exception) -> str:
+    """La cause d'un échec, sans le chemin que Python y ajoute."""
+    if isinstance(exc, (zlib.error, zipfile.BadZipFile)):
+        return 'contenu abîmé dans l\'archive'
+    return getattr(exc, 'strerror', None) or str(exc) or type(exc).__name__
 
 
 def _hostname() -> str:
@@ -322,6 +336,9 @@ def apply(path: str | pathlib.Path, *, settings: bool = True,
     tout de suite. Écrire le fichier seul laissait l'ancienne
     bibliothèque à l'écran, et un *Enregistrer* qui suivait la remettait
     par-dessus l'import.
+
+    Ce qui n'a pas pu s'écrire est dit dans `manques` et n'est **pas
+    compté** ; le reste entre quand même.
     """
     if merge_process is not None:
         process_mode = 'add' if merge_process else 'all'
@@ -331,7 +348,7 @@ def apply(path: str | pathlib.Path, *, settings: bool = True,
     lu = _lire(path)
     venues = [recipes.recipe_from_dict(r) for r in lu['process']]
     compte = {'reglages': 0, 'process': 0, 'codes': 0, 'dessins': 0,
-              'ignores': [], 'remplacees': 0}
+              'ignores': [], 'remplacees': 0, 'manques': []}
 
     if settings:
         s = session.settings()
@@ -361,8 +378,13 @@ def apply(path: str | pathlib.Path, *, settings: bool = True,
             compte['process'] = len(venues)
             compte['remplacees'] = sum(1 for r in venues if r.name in noms)
         if resultat:
-            recipes.save_local(resultat)
-            recipes.set_recipe_library(resultat)
+            try:
+                recipes.save_local(resultat)
+            except OSError as exc:
+                compte['process'] = compte['remplacees'] = 0
+                compte['manques'].append(f'process : {_raison(exc)}')
+            else:
+                recipes.set_recipe_library(resultat)
 
     if process:
         # Les gabarits arrivent avec les process, et **remplacent** ceux
@@ -379,6 +401,7 @@ def apply(path: str | pathlib.Path, *, settings: bool = True,
         except (OSError, ValueError, KeyError, TypeError) as exc:
             from .avale import avale
             avale('réglages : gabarits non repris', exc)
+            compte['manques'].append(f'montages : {_raison(exc)}')
 
     if process and vu.get('nb_codes'):
         # les préréglages de code suivent les process, avec la même
@@ -407,20 +430,27 @@ def apply(path: str | pathlib.Path, *, settings: bool = True,
         except (OSError, ValueError, KeyError) as exc:
             from .avale import avale
             avale('réglages : préréglages de code non repris', exc)
+            compte['codes'] = 0
+            compte['manques'].append(f'préréglages de code : {_raison(exc)}')
 
     if drawings_too and vu['nb_dessins']:
-        compte['dessins'] = _extract_drawings(path)
+        try:
+            compte['dessins'] = _extract_drawings(path, compte['manques'])
+        except OSError as exc:
+            compte['manques'].append(f'dessins : {_raison(exc)}')
     return compte
 
 
-def _extract_drawings(path: str | pathlib.Path) -> int:
+def _extract_drawings(path: str | pathlib.Path, manques: list[str]) -> int:
     """Pose les dessins de l'archive dans la bibliothèque du poste.
 
     Un dessin de même nom **n'est pas écrasé** : il reçoit un rang, comme
     à l'ajout ordinaire. Reprendre une archive ne doit pas effacer ce que
-    le poste avait déjà.
+    le poste avait déjà. Un dessin abîmé ou qui ne s'écrit pas va dans
+    `manques`, et n'empêche pas les suivants.
     """
     from . import drawings
+    from .biblio import remplacer_octets
     racine = drawings.user_dir()
     racine.mkdir(parents=True, exist_ok=True)
     combien = 0
@@ -435,10 +465,12 @@ def _extract_drawings(path: str | pathlib.Path) -> int:
             try:
                 dossier.mkdir(parents=True, exist_ok=True)
                 cible = drawings._free_name(dossier / feuille)
-                cible.write_bytes(z.read(nom))
+                remplacer_octets(cible, z.read(nom))
                 combien += 1
-            except OSError:
-                continue
+            except (OSError, ValueError, RuntimeError, zlib.error,
+                    zipfile.BadZipFile) as exc:
+                manques.append(f'dessin « {nom[len(M_DRAWINGS):]} » : '
+                               f'{_raison(exc)}')
     return combien
 
 
