@@ -24,6 +24,8 @@ tout décider avant de rien voir.
 """
 from __future__ import annotations
 
+import math
+
 from . import geometry as G, textvec
 from .model import Code, Rect, Recipe, Shape, Text
 
@@ -198,6 +200,57 @@ def build_plate(recipe: Recipe, *,
         text.follows = code.id
         out.append(text)
     return out
+
+
+def rattacher(shapes) -> list[tuple[Text, Code]]:
+    """Rend à chaque texte le code de sa plaque, quand il en suit un autre.
+
+    Une plaque collée ou un onglet dupliqué avant la 1.321.0 gardait son
+    texte attaché au code d'origine. Ne sont déplacés que les liens
+    manifestement faux — code disparu, ou déjà pris par un autre texte —
+    et seulement vers un code sans texte, désigné sans ambiguïté : il est
+    seul de son groupe, à la même place que dans la plaque d'origine, ou,
+    pour un code disparu, il porte la même donnée. Rend les paires
+    refaites ; aucun texte n'est réécrit.
+    """
+    liste = getattr(shapes, 'shapes', shapes)
+    codes = {s.id: s for s in liste if isinstance(s, Code)}
+    textes = [s for s in liste if isinstance(s, Text) and s.follows]
+
+    def ecart(t, c):
+        return math.hypot(t.x - c.x, t.y - c.y)
+    a_placer: list[tuple[Text, tuple | None]] = []
+    pris: set[str] = set()
+    par_code: dict[str, list[Text]] = {}
+    for t in textes:
+        if t.follows in codes:
+            par_code.setdefault(t.follows, []).append(t)
+        else:
+            a_placer.append((t, None))
+    for ident, siens in par_code.items():
+        code = codes[ident]
+        pris.add(ident)
+        garde = min(siens, key=lambda t: (
+            not (code.group and t.group == code.group), ecart(t, code)))
+        place = (garde.x - code.x, garde.y - code.y)
+        a_placer += [(t, place) for t in siens if t is not garde]
+    refaits = []
+    for t, place in a_placer:
+        libres = [c for c in codes.values() if c.id not in pris]
+        voisins = [c for c in libres if t.group and c.group == t.group]
+        if len(voisins) != 1:
+            voisins = [] if place is None else [
+                c for c in libres
+                if math.hypot(t.x - c.x - place[0],
+                              t.y - c.y - place[1]) < 1e-3]
+        if not voisins and place is None:
+            voisins = sorted((c for c in libres if c.data == t.text),
+                             key=lambda c: ecart(t, c))[:1]
+        if len(voisins) == 1:
+            t.follows = voisins[0].id
+            pris.add(t.follows)
+            refaits.append((t, voisins[0]))
+    return refaits
 
 
 def propagate_data(shapes, code: Code) -> list[Text]:

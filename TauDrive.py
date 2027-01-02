@@ -1431,6 +1431,33 @@ def autotest() -> int:
         check('copies : le texte d\'une plaque suit le code de sa copie '
               '(EX-353)', not _mal_cp, f'{_mal_cp}')
 
+        # les plaques collées par une ancienne version se réparent
+        from engrave import codeplate as _cpl_rt
+        _mal_rt = []
+        for _cas_rt in ('groupées', 'libres', 'onglet', 'voulu'):
+            _doc_rt, _pl_rt = Document(name='r'), []
+            for _i_rt in range(3):
+                _c_rt = _doc_rt.add(_Code_cp(data=f'A{_i_rt}', x=30 * _i_rt))
+                _t_rt = _doc_rt.add(Text(text=f'A{_i_rt}', size_mm=2,
+                                         x=30 * _i_rt + 9, y=2))
+                _t_rt.follows = ('parti' if _cas_rt == 'onglet'
+                                 else _doc_rt.shapes[0].id)
+                if _cas_rt == 'groupées':
+                    _doc_rt.group([_c_rt.id, _t_rt.id])
+                _pl_rt.append((_c_rt, _t_rt))
+            if _cas_rt == 'voulu':      # placés autrement : rien n'est sûr
+                for _n_rt, (_c_rt, _t_rt) in enumerate(_pl_rt[1:], 1):
+                    _t_rt.x, _t_rt.y = 3.0 * _n_rt, 40.0
+            _faits_rt = _cpl_rt.rattacher(_doc_rt)
+            _bons_rt = sum(t.follows == c.id for c, t in _pl_rt)
+            if ((_bons_rt, len(_faits_rt)) != {
+                    'groupées': (3, 2), 'libres': (3, 2),
+                    'onglet': (3, 3), 'voulu': (1, 0)}[_cas_rt]
+                    or _cpl_rt.rattacher(_doc_rt)):
+                _mal_rt.append((_cas_rt, _bons_rt, len(_faits_rt)))
+        check('plaques copiées : les textes se rattachent à leur code '
+              '(EX-355)', not _mal_rt, f'{_mal_rt}')
+
         # une plaque prise dans la bibliothèque grave ce qu'elle gravait
         from engrave import drawings as _bib_ge
         from engrave import toolpath as _tp_ge

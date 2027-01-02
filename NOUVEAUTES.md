@@ -679,3 +679,13 @@ TauDrive lui-même ne change pas dans cette version.
   sur un fond rempli s'y creusait (EX-354).
   **À vérifier** : les plaques codées collées avec une version précédente, dans
   les dessins déjà enregistrés — leur texte peut encore suivre l'autre code.
+
+### v1.322.0 — réparer les plaques copiées avec une ancienne version
+
+- *Forme ▸ Rattacher les textes aux codes* : dans un dessin où des plaques codées
+  ont été collées avant la v1.321.0, chaque texte suit de nouveau le code de sa
+  propre plaque. Dans le doute, rien ne bouge ; le geste s'annule (EX-355).
+- La vérification avant export, qui signalait déjà ces plaques, indique ce geste
+  (EX-355).
+  **À vérifier** : rouvrir un dessin où des plaques ont été collées, lancer le
+  geste, puis relire chaque texte avec son code.

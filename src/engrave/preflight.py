@@ -631,7 +631,8 @@ def _notes_liens(document: Document, add) -> None:
         suite = '…' if len(orphelins) > 3 else ''
         add((BLOQUANT,
              f'{len(orphelins)} texte(s) suivent un code qui n\'existe '
-             f'plus : {noms}{suite}. Ils ne se mettront plus à jour.'))
+             f'plus : {noms}{suite}. Ils ne se mettront plus à jour. '
+             f'Forme ▸ Rattacher les textes aux codes.'))
 
     # 2. un lien qui tient, mais que la donnée a déjà pris de vitesse
     divergents = [t for t in textes
@@ -659,7 +660,8 @@ def _notes_liens(document: Document, add) -> None:
              f'{len(doubles)} code(s) portent plusieurs textes pendant que '
              f'{len(sans)} n\'en portent aucun. Un texte suit sans doute le '
              f'mauvais symbole : éditer une référence en changerait '
-             f'plusieurs, ou aucune.'))
+             f'plusieurs, ou aucune. Forme ▸ Rattacher les textes aux '
+             f'codes.'))
 
 
 def summary_html(report: Report) -> str:

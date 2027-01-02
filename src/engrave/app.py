@@ -3811,6 +3811,10 @@ class MainWindow(QMainWindow):
             'groupées : le remplissage ne change pas   ·   Ctrl+Maj+G')
         menu.addAction(self.w_combine)
         menu.addAction(self.w_uncombine)
+        menu.addAction(self._act(
+            'Rattacher les textes aux codes', self._rattacher, None,
+            'Pour des plaques copiées avec une ancienne version : chaque '
+            'texte suit de nouveau le code de sa propre plaque'))
         self.w_center_sel = self._act(
             'Centrer dans le champ', self._center_selection, 'Alt+W',
             'Centre la sélection dans le champ de marquage, sans changer la '
@@ -6690,6 +6694,23 @@ class MainWindow(QMainWindow):
         self._relabel_list()
         self.statusBar().showMessage(f'{len(ids)} formes groupées', 3000)
         self._touch()
+
+    def _rattacher(self) -> None:
+        """Refait les liens texte → code faussés — voir
+        `codeplate.rattacher`."""
+        refaits = codeplate.rattacher(self.document)
+        if not refaits:
+            self.statusBar().showMessage(
+                'Aucun texte à rattacher : chacun suit le code de sa plaque, '
+                'ou rien ne dit lequel prendre', 6000)
+            return
+        contraires = sum(1 for t, c in refaits if t.text != c.data)
+        self.canvas.select_many([t.id for t, _c in refaits])
+        self._touch()
+        self.statusBar().showMessage(
+            f'{len(refaits)} texte(s) rattaché(s) au code de leur plaque'
+            + (f' — {contraires} ne dit/disent pas la même chose que le '
+               f'sien : à relire avant de graver' if contraires else ''), 10000)
 
     def _ungroup(self) -> None:
         ids = self.canvas.selected_ids()
