@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QLabel,
                                QPushButton, QVBoxLayout, QWidget)
@@ -138,6 +138,12 @@ class LotPanel(QWidget):
         self._document = Document()
         self._recipes: list[Recipe] = []
         self._primary: Shape | None = None
+        # mesurer parcourt toutes les hachures : une demi-seconde sur 200
+        # textes, à chaque Ctrl+clic. La mesure suit donc le geste (EX-392)
+        self._mesure_timer = QTimer(self)
+        self._mesure_timer.setSingleShot(True)
+        self._mesure_timer.setInterval(150)
+        self._mesure_timer.timeout.connect(self._mesurer)
         self._guard = False
         self._w0 = self._h0 = 0.0
 
@@ -426,8 +432,15 @@ class LotPanel(QWidget):
             widget.blockSignals(False)
 
     def _fill_measures(self) -> None:
-        from .preflight import duration_text
+        """Annonce le lot tout de suite, et sa mesure un instant après."""
         self.w_count.setText(f'{len(self._shapes)}')
+        self.w_length.setText('…')
+        self.w_time.setText('…')
+        self._mesure_timer.start()
+
+    def _mesurer(self) -> None:
+        from .preflight import duration_text
+        self._mesure_timer.stop()
         longueur, duree = measure(self._shapes, self._document)
         if longueur <= 0 and len(self._shapes) > MEASURE_LIMIT:
             self.w_length.setText('lot trop grand pour être mesuré ici')

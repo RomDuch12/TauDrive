@@ -9642,11 +9642,27 @@ def autotest() -> int:
               f'marge {formes_lot[0].frame_margin_mm:g} mm')
 
         longueur_lot, duree_lot = _lot.measure(formes_lot, doc_lot)
+        # la mesure suit le geste au lieu de le retenir
+        _compte_ep = []
+        _vraie_ep = _lot.measure
+        _lot.measure = lambda *_a: _compte_ep.append(1) or _vraie_ep(*_a)
+        try:
+            for _ in range(5):
+                window.lot.set_lot(formes_lot, doc_lot)
+            _pendant_ep = len(_compte_ep)
+            window.lot._mesure_timer.timeout.emit()
+        finally:
+            _lot.measure = _vraie_ep
+        check('lot : cinq choix de suite, une seule mesure, après coup '
+              '(EX-392)',
+              _pendant_ep == 0 and len(_compte_ep) == 1
+              and not window.lot._mesure_timer.isActive(),
+              f'{_pendant_ep} pendant, {len(_compte_ep)} après')
         check('lot : longueur gravée et durée mesurées comme à l' + chr(39)
               + 'export',
               longueur_lot > 0 and duree_lot > 0
-              and window.lot.w_length.text().strip() != ''
-              and window.lot.w_time.text().strip() != '',
+              and window.lot.w_length.text().strip() not in ('', '…')
+              and window.lot.w_time.text().strip() not in ('', '…'),
               f'{longueur_lot:.0f} mm · {window.lot.w_time.text()}')
 
         # disposer : aligner, répartir, centrer — un groupe bouge d'un bloc
@@ -10162,6 +10178,26 @@ def autotest() -> int:
                                   and 'image: none' not in _f
                                   for _f in _feuille_eo),
               f'{_bas_eo} px · {len(_feuille_eo)} thèmes')
+
+        # un lot posé d'un coup se règle aussitôt dans le panneau de process
+        from engrave import model as _m_eo2
+        _avant_eo2 = window.canvas.selected_ids()
+        _lot_eo2 = [_m_eo2.Rect(width=4, height=4, x=6.0 * _i)
+                    for _i in range(3)]
+        for _s in _lot_eo2:
+            window.document.add(_s)
+        window.canvas.reload()
+        window.canvas._primary = ''
+        window.canvas.select_many([_s.id for _s in _lot_eo2])
+        _montre_eo2 = window.recipe._shape
+        _nb_eo2 = len(window.recipe._lot)
+        for _s in _lot_eo2:
+            window.document.remove(_s.id)
+        window.canvas.reload()
+        window.canvas.select_many(_avant_eo2)
+        check('sélection : un lot posé d\'un coup se règle aussitôt (EX-391)',
+              _montre_eo2 is _lot_eo2[0] and _nb_eo2 == 3,
+              f'{_nb_eo2} formes réglées ensemble')
 
         # un essai isolé n'écrit ni ne lit rien dans le dossier du poste
         from engrave import session as _ses_ej, thumbs as _th_ej

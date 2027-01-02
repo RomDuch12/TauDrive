@@ -821,6 +821,11 @@ class Canvas(QGraphicsView):
                 item.setSelected(sid in wanted)
         finally:
             self._expanding = False
+        # sans forme désignée, le panneau de process se disait vide après un
+        # collage, une duplication ou un import (EX-391)
+        # (la première du document : l'ordre de Qt n'est pas garanti)
+        if self._primary not in wanted:
+            self._primary = next((s for s in self._items if s in wanted), '')
         self.selection_changed.emit()
 
     def selected_id(self) -> str | None:

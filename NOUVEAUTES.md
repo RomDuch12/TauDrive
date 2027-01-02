@@ -999,3 +999,13 @@ TauDrive lui-même ne change pas dans cette version.
 - *Dossiers par défaut* montre le vrai dossier de la bibliothèque et de l'archive quand
   aucun n'est réglé (EX-390).
   **À vérifier** : l'aspect général, dans le thème que vous utilisez.
+
+### v1.354.0 — la sélection multiple répond tout de suite
+
+- Après un collage, une duplication ou un import de plusieurs formes, le panneau
+  *Process laser* règle aussitôt l'ensemble. Il affichait « Aucune forme sélectionnée »
+  tant qu'on n'avait pas cliqué l'une d'elles (EX-391).
+- Choisir beaucoup de formes hachurées ne fige plus la fenêtre : sur 200 textes, chaque
+  Ctrl+clic coûtait une demi-seconde. La longueur et la durée du lot s'affichent un
+  instant après (EX-392).
+  **À vérifier** : dupliquer plusieurs formes, puis changer leur process sans recliquer.
