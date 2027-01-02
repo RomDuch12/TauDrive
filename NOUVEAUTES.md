@@ -919,3 +919,12 @@ TauDrive lui-même ne change pas dans cette version.
 - Même règle pour les préréglages de code (EX-380).
   **À vérifier** : ouvrir deux TauDrive, enregistrer un process différent dans chacun,
   et retrouver les deux dans le gestionnaire.
+
+### v1.346.0 — un code à barres en négatif est signalé
+
+- Un Code 39, Code 128 ou EAN-13 encadré et hachuré sort en négatif : le fond est gravé,
+  les barres non. La plupart des lecteurs ne le lisent pas. La vérification avant export
+  le dit maintenant, sans empêcher d'exporter (EX-381).
+- Rien ne change pour les DataMatrix et les QR, qui se lisent en négatif (EX-381).
+  **À vérifier** : si vous gravez des codes à barres en négatif, essayer votre lecteur
+  sur une pièce. Sur une matière que le laser éclaircit, le négatif est le bon choix.

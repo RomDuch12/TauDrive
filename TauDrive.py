@@ -11879,6 +11879,24 @@ def _usage_grappe(app, window, check) -> None:
               and all(_a.isEnabled() for _a in window._commandes_dessin()),
               f'{len(_att_pc)} commandes')
 
+        # --- des barres en négatif ne se lisent pas ------------------------
+        from engrave import model as _md_eg, preflight as _pf_eg
+
+        def _dit_eg(genre, cadre, pas):
+            _d = _md_eg.Document(name='essai')
+            _d.add(_md_eg.Code(kind=genre, data='123456789012', frame=cadre,
+                               recipe=_md_eg.Recipe(hatch_mm=pas)))
+            return any('en négatif' in _t for _, _t in
+                       _pf_eg.inspect(_d).notes)
+        _vu_eg = [_dit_eg(*_c) for _c in (
+            ('code128', 'rect', .1), ('ean13', 'circle', .1),
+            ('code128', 'none', .1), ('code128', 'rect', 0.0),
+            ('datamatrix', 'rect', .1), ('qr', 'rect', .1))]
+        check('vérification : un code à barres en négatif est signalé, pas un '
+              'DataMatrix (EX-381)',
+              _vu_eg == [True, True, False, False, False, False],
+              f'{_vu_eg}')
+
         # --- deux fenêtres rangent chacune leur process ---------------------
         import pathlib as _pl_ef
         import tempfile as _tf_ef

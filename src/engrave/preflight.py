@@ -527,6 +527,24 @@ def _notes(document: Document, report: Report, passes: list) -> None:
     for certain, texte in toolstore.controle([p.recipe for p in passes]):
         add((ATTENTION if certain else INFO, texte))
 
+    # Un DataMatrix ou un QR se lit en vidéo inverse ; des barres, presque
+    # jamais : le lecteur cherche du foncé sur du clair.
+    from . import barcode
+    from .model import Code
+    barres = [s for s in document.shapes
+              if s.visible and isinstance(s, Code)
+              and barcode.is_linear(s.kind) and s.frame != 'none'
+              and (s.recipe.hatch_mm > 0 or s.fill_step_mm > 0)]
+    if barres:
+        noms = ', '.join(f'« {s.name or s.data} »' for s in barres[:3])
+        add((ATTENTION,
+             f'Code à barres en négatif : {noms}'
+             + ('…' if len(barres) > 3 else '')
+             + '. Le fond est gravé, pas les barres. Si le laser marque en '
+               'foncé, la plupart des lecteurs ne le liront pas — un '
+               'DataMatrix ou un QR, si. Essayez votre lecteur sur une '
+               'pièce, ou mettez le cadre sur « aucun ».'))
+
     # Une forme garde sa copie de la process : corrigée depuis en
     # bibliothèque, c'est l'ancienne qui part. À dire, sans rien changer.
     from .recipes import ecarts
