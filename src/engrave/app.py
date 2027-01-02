@@ -3110,6 +3110,14 @@ class MainWindow(QMainWindow):
                 2000)
             return
         document.name = tab.document.name          # le nom d'onglet demeure
+        # Ce que le pas vient de rendre ou de changer devient la
+        # sélection ; à défaut, celle qu'on avait. Elle se perdait, et le
+        # formulaire avec : il fallait rechercher la forme pour la régler.
+        choisies = set(tab.history.touched() or tab.selected_ids())
+        # un groupe se prend entier : à moitié pris, un glisser le déchire
+        groupes = {s.group for s in document.shapes
+                   if s.group and s.id in choisies}
+        choisies |= {s.id for s in document.shapes if s.group in groupes}
         self._restoring = True
         try:
             tab.document = document
@@ -3119,6 +3127,7 @@ class MainWindow(QMainWindow):
             self.inspector.set_shape(None)
             self.recipe.set_shape(None)
             self._refresh_list()
+            tab.select_many(choisies)
             self._update_history_actions()
             self._update_status()
             tab.dirty = True

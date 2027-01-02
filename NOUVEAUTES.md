@@ -839,3 +839,10 @@ TauDrive lui-même ne change pas dans cette version.
 - Importer un dessin depuis les process referme aussi le magasin d'outils, qui restait
   affiché à côté du dessin (EX-370).
   **À vérifier** : rien de particulier. Changer d'onglet ne referme pas le panneau.
+
+### v1.338.0 — Annuler garde la forme sélectionnée
+
+- Après Ctrl+Z ou Ctrl+Y, plus rien n'était sélectionné et les réglages se vidaient :
+  il fallait rechercher la forme pour continuer. La forme que l'on vient de retrouver
+  ou de modifier est maintenant sélectionnée, avec tout son groupe (EX-371).
+  **À vérifier** : après un Ctrl+Z, Suppr et les flèches agissent sur cette forme.

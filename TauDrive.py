@@ -11878,6 +11878,44 @@ def _usage_grappe(app, window, check) -> None:
               and all(_a.isEnabled() for _a in window._commandes_dessin()),
               f'{len(_att_pc)} commandes')
 
+        # --- annuler garde la main sur ce qu'on réglait --------------------
+        _av_an = window.canvas
+        _tab_an = window.new_tab()
+        window.tabs.setCurrentWidget(_tab_an)
+        from engrave.model import Rect as _Rect_an
+        for _i in range(4):
+            _tab_an.document.add(_Rect_an(width=5, height=5, x=_i * 7))
+        _tab_an.document.group([s.id for s in _tab_an.document.shapes[:2]])
+        _tab_an.reload()
+        window._record_history()
+
+        def _pris_an():
+            _ids = set(window.canvas.selected_ids())
+            return [_i for _i, s in enumerate(window.document.shapes)
+                    if s.id in _ids]
+        _res_an = []
+        window.canvas.select(window.document.shapes[3].id)
+        window.document.shapes[3].x += 2
+        window._record_history()
+        window._undo()
+        _res_an.append(_pris_an())              # la forme changée
+        window._redo()
+        _res_an.append(_pris_an())
+        window._delete()
+        window._record_history()
+        window._undo()
+        _res_an.append(_pris_an())              # la forme rendue
+        window.document.shapes[0].x += 1
+        window._record_history()
+        window._undo()
+        _res_an.append(_pris_an())              # le groupe entier
+        _tab_an.dirty = False
+        window._close_tab(window.tabs.indexOf(_tab_an))
+        window.tabs.setCurrentWidget(_av_an)
+        check('annuler, refaire : la forme concernée reste sélectionnée, '
+              'son groupe avec (EX-371)',
+              _res_an == [[3], [3], [3], [0, 1]], f'{_res_an}')
+
         # --- ouvrir un document le montre ----------------------------------
         _av_rp, _sel_rp = window.canvas, window.canvas.selected_ids()
         _vus_rp = []

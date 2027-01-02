@@ -32,6 +32,7 @@ class History:
     def __init__(self, document: Document) -> None:
         self._states: list[dict] = [self._snap(document)]
         self._index = 0
+        self._quitte = -1              # l'état d'où vient le dernier pas
 
     @staticmethod
     def _snap(document: Document) -> dict:
@@ -73,13 +74,28 @@ class History:
         if not self.can_undo():
             return None
         self._index -= 1
+        self._quitte = self._index + 1
         return self._document()
 
     def redo(self) -> Document | None:
         if not self.can_redo():
             return None
         self._index += 1
+        self._quitte = self._index - 1
         return self._document()
+
+    def touched(self) -> list[str]:
+        """Les formes que le dernier pas vient de rendre ou de changer.
+
+        Celles qu'il a retirées n'y sont pas : il n'en reste rien à
+        montrer.
+        """
+        if not 0 <= self._quitte < len(self._states):
+            return []
+        avant = {s.get('id'): s
+                 for s in self._states[self._quitte].get('shapes', ())}
+        return [s['id'] for s in self._states[self._index].get('shapes', ())
+                if s.get('id') and avant.get(s['id']) != s]
 
     def _document(self) -> Document | None:
         try:
