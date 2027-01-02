@@ -21,7 +21,8 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox,
                                QFormLayout, QGroupBox, QLabel, QVBoxLayout)
 
 from . import geometry as G
-from .model import Circle, Code, Path, Rect, Shape, Text
+from .model import (BORNES, PAS_MIN_MM, Circle, Code, Path, Rect, Shape,
+                    Text)
 from .widgets import Spin
 from .toolpath import (code_extent, own_contours, renew_path_token,
                        shape_contours, shape_extent)
@@ -132,7 +133,10 @@ def scale_shape(shape: Shape, fx: float, fy: float,
             # deux facteurs plutôt que de produire un symbole illisible
             shape.module_mm *= (fx * fy) ** 0.5
         shape.bar_height_mm *= fy
-        shape.fill_step_mm *= (fx * fy) ** 0.5
+        # nul veut dire « aucun » ; trop fin, il ne se relirait pas
+        if shape.fill_step_mm > 0:
+            shape.fill_step_mm = max(PAS_MIN_MM, shape.fill_step_mm
+                                     * (fx * fy) ** 0.5)
     elif isinstance(shape, (Rect, Circle)):
         shape.width *= fx
         shape.height *= fy
@@ -146,7 +150,10 @@ def scale_shape(shape: Shape, fx: float, fy: float,
         # la hauteur de capitale porte l'échelle verticale ; l'écart entre
         # les deux axes est reporté sur l'étirement horizontal
         shape.size_mm *= fy
-        shape.stretch *= fx / fy
+        # hors de ces bornes, le fichier rendrait le texte à sa pleine
+        # largeur à la réouverture — voir `model.BORNES`
+        bas, haut = BORNES['stretch']
+        shape.stretch = max(bas, min(haut, shape.stretch * fx / fy))
 
     # le cadre est une propriété de toute forme : il suit l'échelle où
     # qu'il soit posé, faute de quoi une pièce réduite garderait sa marge

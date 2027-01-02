@@ -11878,6 +11878,46 @@ def _usage_grappe(app, window, check) -> None:
               and all(_a.isEnabled() for _a in window._commandes_dessin()),
               f'{len(_att_pc)} commandes')
 
+        # --- ce qu'une mise à l'échelle produit se relit tel quel -----------
+        from engrave import model as _md_ed, resize as _rs_ed
+        from engrave import serialize as _sz_ed
+        _mal_ed = []
+        for _fx_ed, _fy_ed in ((1e-5, 1.0), (1.0, 1e-5), (1e-4, 1e-4),
+                               (.5, 2.0)):
+            _doc_ed = _md_ed.Document(name='essai')
+            _doc_ed.add(_md_ed.Text(text='Abc'))
+            _doc_ed.add(_md_ed.Code(data='123', fill_step_mm=.05))
+            for _s_ed in _doc_ed.shapes:
+                _rs_ed.scale_shape(_s_ed, _fx_ed, _fy_ed)
+            _lu_ed = _sz_ed.loads(_sz_ed.dumps(_doc_ed))
+            if (_lu_ed.shapes[0].stretch != _doc_ed.shapes[0].stretch
+                    or _lu_ed.shapes[1].fill_step_mm
+                    != _doc_ed.shapes[1].fill_step_mm):
+                _mal_ed.append((_fx_ed, _fy_ed))
+        check('mise à l\'échelle extrême : le texte et le code se relisent '
+              'tels quels (EX-378)', not _mal_ed, f'{_mal_ed}')
+
+        # --- le panneau Travail n'applique que le champ touché --------------
+        from engrave import jobpanel as _jp_ec, model as _md_ec
+        from engrave import widgets as _wd_ec
+        _doc_ec = _md_ec.Document(name='essai', serial_start=5_000_000_000,
+                                  serial_step=20_000)
+        _pan_ec = _jp_ec.JobPanel(_doc_ec)
+        _pan_ec.w_copies.setValue(3)
+        _pan_ec.w_name.setText('autre')
+        _garde_ec = (_doc_ec.name, _doc_ec.copies, _doc_ec.serial_start,
+                     _doc_ec.serial_step)
+        _pan_ec.w_start.setValue(1_234_567_890)
+        _grand_ec = _wd_ec.IntSpin(10 ** 30, 1, 65535)
+        check('panneau Travail : changer la quantité ne touche pas au numéro '
+              'de série, et un entier démesuré ne vide pas un panneau '
+              '(EX-377)',
+              _garde_ec == ('autre', 3, 5_000_000_000, 20_000)
+              and _doc_ec.serial_start == 1_234_567_890
+              and _grand_ec.value() == 65535, f'{_garde_ec}')
+        _pan_ec.deleteLater()
+        _grand_ec.deleteLater()
+
         # --- une process corrigée en bibliothèque, un dessin qui garde la sienne
         import dataclasses as _dc_eb
         from engrave import model as _md_eb, preflight as _pf_eb

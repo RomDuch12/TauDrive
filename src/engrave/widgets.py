@@ -205,6 +205,11 @@ class _Integer(_NoWheelMixin, QSpinBox):
     validated = Signal()
     escaped = Signal()
 
+    def setValue(self, value) -> None:
+        """Un entier de Qt tient sur 32 bits : au-delà, il lève une
+        exception et le panneau restait vide. Le champ montre sa borne."""
+        super().setValue(max(self.minimum(), min(self.maximum(), int(value))))
+
 
 class _Field(QWidget):
     """Compteur et son unité, côte à côte.

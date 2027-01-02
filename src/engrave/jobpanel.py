@@ -30,19 +30,21 @@ class JobPanel(QWidget):
         theme.tidy_form(form)
 
         self.w_name = QLineEdit(document.name)
-        self.w_name.textChanged.connect(self._apply)
+        self.w_name.textChanged.connect(lambda *_: self._apply('name'))
 
         self.w_copies = IntSpin(document.copies, 1, 9999)
         self.w_copies.setToolTip(
             'Nombre de pièces. Au-delà de 1, un jeu complet de fichiers est '
             'produit par pièce,\navec les champs variables réévalués.')
-        self.w_copies.valueChanged.connect(self._apply)
+        self.w_copies.valueChanged.connect(lambda *_: self._apply('copies'))
 
-        self.w_start = IntSpin(document.serial_start, 0, 99_999_999)
-        self.w_start.valueChanged.connect(self._apply)
+        self.w_start = IntSpin(document.serial_start, 0, 2_000_000_000)
+        self.w_start.valueChanged.connect(
+            lambda *_: self._apply('serial_start'))
 
         self.w_step = IntSpin(document.serial_step, -9999, 9999)
-        self.w_step.valueChanged.connect(self._apply)
+        self.w_step.valueChanged.connect(
+            lambda *_: self._apply('serial_step'))
 
         form.addRow('Travail', self.w_name)
         form.addRow('Quantité', self.w_copies)
@@ -75,13 +77,21 @@ class JobPanel(QWidget):
         self._guard = False
         self.refresh()
 
-    def _apply(self, *_) -> None:
+    def _apply(self, champ: str) -> None:
+        """Applique **le champ touché**, et lui seul.
+
+        Les quatre se réécrivaient ensemble : sur un travail dont le
+        premier numéro dépassait la plage du champ, changer la quantité
+        changeait le numéro de série gravé.
+        """
         if self._guard:
             return
-        self.document.name = self.w_name.text().strip() or 'gravure'
-        self.document.copies = self.w_copies.value()
-        self.document.serial_start = self.w_start.value()
-        self.document.serial_step = self.w_step.value()
+        if champ == 'name':
+            self.document.name = self.w_name.text().strip() or 'gravure'
+        else:
+            champs = {'copies': self.w_copies, 'serial_start': self.w_start,
+                      'serial_step': self.w_step}
+            setattr(self.document, champ, champs[champ].value())
         self.refresh()
         self.changed.emit()
 

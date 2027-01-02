@@ -887,3 +887,15 @@ TauDrive lui-même ne change pas dans cette version.
   toutes s'il n'y a pas de sélection, aux réglages actuels. Ctrl+Z l'annule (EX-376).
   **À vérifier** : exporter un ancien dessin et lire si la remarque apparaît. Elle
   n'empêche pas d'exporter.
+
+### v1.343.0 — changer la quantité ne touche plus au numéro de série
+
+- Panneau *Travail* : ses quatre champs se réécrivaient ensemble. Sur un travail ouvert
+  avec un premier numéro au-delà de 99 999 999, ou un pas au-delà de 9999, changer la
+  quantité ou le nom changeait aussi le numéro gravé. Chaque champ n'applique plus que
+  lui-même (EX-377).
+- *Premier n°* accepte maintenant jusqu'à 2 000 000 000 (EX-377).
+- Un texte aplati à l'extrême sur un seul axe revenait à sa pleine largeur à la
+  réouverture du fichier. Il se relit tel quel (EX-378).
+  **À vérifier** : saisir un premier numéro à neuf ou dix chiffres, changer la quantité,
+  et lire l'aperçu « n° … → … » sous les champs.
