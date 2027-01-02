@@ -2763,7 +2763,10 @@ def geometry_key(shape: Shape, context: dict | None = None,
               shape.frame_margin_mm, shape.frame_offset_mm,
               shape.frame_w, shape.frame_h,
               shape.line_width_mm, shape.line_step_mm,
-              getattr(shape, 'line_side', 'both'))
+              getattr(shape, 'line_side', 'both'),
+              # un cadre détaché ne se remplit pas comme un membre du
+              # groupe — voir `group_zones`
+              getattr(shape, 'detached_frame', False))
     if isinstance(shape, Rect):
         return ('rect', shape.width, shape.height) + common
     if isinstance(shape, Circle):

@@ -11878,6 +11878,29 @@ def _usage_grappe(app, window, check) -> None:
               and all(_a.isEnabled() for _a in window._commandes_dessin()),
               f'{len(_att_pc)} commandes')
 
+        # --- l'empreinte du dessin voit tout ce qui change les traits -------
+        import copy as _cp_em
+        from engrave import toolpath as _tp_em
+        from engrave.model import Rect as _Rect_em
+        _a_em = _Rect_em(width=5, height=5)
+        _b_em = _cp_em.copy(_a_em)
+        _b_em.detached_frame = True
+        _pris_em = window.canvas.selected_ids()
+        window.canvas.select_many([])
+        window.statusBar().clearMessage()
+        _n_em = len(window.document.shapes)
+        _dits_em = []
+        for _geste_em in (window._duplicate, window._delete):
+            _geste_em()
+            _dits_em.append('rien de sélectionné'
+                            in window.statusBar().currentMessage())
+        window.canvas.select_many(_pris_em)
+        check('trajectoires mémorisées : un cadre détaché a les siennes ; '
+              'Dupliquer et Supprimer à vide le disent (EX-375)',
+              _tp_em.geometry_key(_a_em) != _tp_em.geometry_key(_b_em)
+              and all(_dits_em) and len(window.document.shapes) == _n_em,
+              f'{_dits_em}')
+
         # --- un fichier déposé s'ouvre, un dessin s'importe ----------------
         from PySide6.QtCore import QMimeData as _QMD_dp, QUrl as _QU_dp
         from PySide6.QtCore import QPoint as _QP_dp, QPointF as _QPF_dp

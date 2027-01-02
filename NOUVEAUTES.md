@@ -868,3 +868,11 @@ TauDrive lui-même ne change pas dans cette version.
 - Régler X sur plusieurs formes ne touche plus du tout à Y, et inversement (EX-374).
   **À vérifier** : glisser un DXF de l'atelier sur la fenêtre, et ouvrir un `.taudrive`
   par un clic droit, *Ouvrir avec*.
+
+### v1.341.0 — trajectoires gardées en mémoire : contrôlées champ par champ
+
+- TauDrive garde les trajectoires déjà calculées pour aller vite. Chaque réglage a été
+  vérifié : le changer refait bien le calcul. Un seul repère interne manquait, sans
+  effet sur aucune gravure ; il est ajouté (EX-375).
+- *Dupliquer* et *Supprimer* disent « rien de sélectionné » au lieu de se taire (EX-375).
+  **À vérifier** : rien de particulier.

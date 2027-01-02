@@ -5934,6 +5934,8 @@ class MainWindow(QMainWindow):
         """
         ids = self.canvas.selected_ids()
         if not ids:
+            self.statusBar().showMessage(
+                'Dupliquer : rien de sélectionné', 2000)
             return
         # L'ordre du document, et non celui de la sélection : une plaque
         # codée doit garder son symbole avant son texte, puisque c'est
@@ -6888,6 +6890,8 @@ class MainWindow(QMainWindow):
     def _delete(self) -> None:
         ids = self.canvas.selected_ids()
         if not ids:
+            self.statusBar().showMessage(
+                'Supprimer : rien de sélectionné', 2000)
             return
         for shape_id in ids:
             self.document.remove(shape_id)
@@ -7321,7 +7325,8 @@ class MainWindow(QMainWindow):
                 # le groupe et la visibilité changent les remplissages :
                 # un groupe alterne le pair-impair entre ses membres
                 tuple((geometry_key(s, context), round(s.x, 6),
-                       round(s.y, 6), s.recipe, s.group, s.visible)
+                       round(s.y, 6), s.recipe, s.group, s.visible,
+                       s.detached_frame)
                       for s in self.document.shapes))
 
     def _current_passes(self, *, time_budget_s: float = 0.0):
