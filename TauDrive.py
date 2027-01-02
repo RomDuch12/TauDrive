@@ -10046,6 +10046,34 @@ def autotest() -> int:
                   and 'Clients/Exemple' in drawings.folders() and not plein,
                   ' · '.join(drawings.folders()))
             remis = drawings.move(range_, '')
+            # par le panneau : un rayon vide se choisit et se retire
+            from PySide6.QtWidgets import QMessageBox as _QM_rv
+            from engrave import librarypanel as _lp_rv
+            _pan_rv = _lp_rv.DrawingLibrary()
+            _pan_rv.reload()
+
+            def _choix_rv(nom):
+                _it = _pan_rv.tree.findItems(
+                    nom, Qt.MatchExactly | Qt.MatchRecursive)[0]
+                _pan_rv.tree.setCurrentItem(_it)
+                return (_pan_rv.b_remove.isEnabled(), _pan_rv.w_info.text())
+            _vu_rv = [_choix_rv('Clients'), _choix_rv('Exemple')]
+            _vrai_rv = _QM_rv.question
+            try:
+                _QM_rv.question = staticmethod(
+                    lambda *a, **k: _QM_rv.StandardButton.Yes)
+                _pan_rv._remove()
+            finally:
+                _QM_rv.question = _vrai_rv
+            _pan_rv.close()
+            _pan_rv.deleteLater()
+            check('bibliothèque : un rayon vide se retire du panneau '
+                  '(EX-365)',
+                  [v[0] for v in _vu_rv] == [False, True]
+                  and 'sous-rayons' in _vu_rv[0][1]
+                  and 'Clients/Exemple' not in drawings.folders()
+                  and 'Clients' in drawings.folders(), f'{_vu_rv}')
+            drawings.make_folder('Clients/Exemple')
             drawings.drop_folder('Clients/Exemple')
             check('bibliothèque : rayon vidé puis effacé',
                   remis.folder == '' and not remis.path.parent.name.startswith(

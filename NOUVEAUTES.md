@@ -784,3 +784,12 @@ TauDrive lui-même ne change pas dans cette version.
   copie réussit (EX-364).
   **À vérifier** : si ce message apparaît, enregistrer le travail (Ctrl+S) avant de
   chercher la cause.
+
+### v1.332.0 — bibliothèque : retirer un rayon vide
+
+- Un rayon créé par erreur dans la bibliothèque de dessins se retire : le choisir,
+  puis *Supprimer*. Seul un rayon vide peut l'être ; aucun dessin n'est effacé
+  (EX-365).
+- Choisir un rayon affichait « Bibliothèque vide ». Le panneau dit maintenant combien
+  de dessins il contient (EX-365).
+  **À vérifier** : rien de particulier.

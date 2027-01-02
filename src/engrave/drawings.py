@@ -237,6 +237,9 @@ def drop_folder(folder: str) -> None:
     if any(True for _ in _walk(cible, MAX_DEPTH)):
         raise ValueError('le rayon contient encore des dessins')
     try:
+        if any(cible.iterdir()):
+            raise ValueError('il contient encore un sous-rayon ou d\'autres '
+                             'fichiers')
         cible.rmdir()
     except OSError as exc:
         raise ValueError(f'rayon non effacé : {exc}') from None

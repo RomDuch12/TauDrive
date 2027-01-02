@@ -584,7 +584,8 @@ class DrawingLibrary(QWidget):
                  'Range dans la bibliothèque du poste les formes '
                  'sélectionnées sur le plan de travail, avec leurs process'),
                 ('Renommer…', self._rename, 'Renomme un dessin du poste'),
-                ('Supprimer', self._remove, 'Efface un dessin du poste'),
+                ('Supprimer', self._remove,
+                 'Efface un dessin du poste, ou un rayon vide'),
                 ('Nouveau rayon…', self._new_shelf,
                  'Crée un sous-dossier dans la bibliothèque du poste'),
                 ('Déplacer…', self._move,
@@ -671,15 +672,27 @@ class DrawingLibrary(QWidget):
         entry = entry if entry is not None else self.current()
         modifiable = bool(entry and entry.editable())
         self.b_rename.setEnabled(modifiable)
-        self.b_remove.setEnabled(modifiable)
+        rayon = self._rayon_choisi() if entry is None else ''
+        combien = self._dessins_sous(rayon) if rayon else 0
+        vide = bool(rayon and not combien
+                    and not self.tree.currentItem().childCount())
+        self.b_remove.setEnabled(modifiable or (
+            vide and (drawings.user_dir() / rayon).is_dir()))
         self.b_move.setEnabled(modifiable)
         self.w_insert.setEnabled(entry is not None)
         self.w_view.setEnabled(entry is not None)
         if entry is None:
             self.w_preview.show_drawing([], None)
-            self.w_info.setText(
-                'Bibliothèque vide. *Ajouter…* y range un DXF ou un '
-                'document TauDrive.')
+            if rayon:
+                self.w_info.setText(
+                    f'Rayon « {rayon} » : '
+                    + (f'{combien} dessin{"s" if combien > 1 else ""}.'
+                       if combien else 'vide. Supprimer le retire.' if vide
+                       else 'aucun dessin, mais des sous-rayons.'))
+            else:
+                self.w_info.setText(
+                    'Bibliothèque vide. *Ajouter…* y range un DXF ou un '
+                    'document TauDrive.')
             return
 
         connu = self._loader.cached(entry)
@@ -692,6 +705,21 @@ class DrawingLibrary(QWidget):
         self.w_preview.show_drawing([], None, 'esquisse en cours…')
         self.w_info.setText(f'<b>{entry.name}</b>')
         self._pending = self._loader.request(entry, self._recipe)
+
+    def _rayon_choisi(self) -> str:
+        """Le rayon choisi lui-même, et non celui d'un dessin."""
+        return '' if self.current() is not None else \
+            self.tree.current_folder()
+
+    def _dessins_sous(self, rayon: str) -> int:
+        """Combien de dessins sous ce rayon, sous-rayons compris — comptés
+        dans l'arbre, sans relire le disque."""
+        def compte(noeud) -> int:
+            if noeud.data(0, Qt.UserRole) is not None:
+                return 1
+            return sum(compte(noeud.child(i))
+                       for i in range(noeud.childCount()))
+        return compte(self.tree.currentItem()) if rayon else 0
 
     def _loaded(self, jeton: str, esquisse) -> None:
         """Une esquisse est arrivée. Périmée, elle est jetée."""
@@ -915,7 +943,10 @@ class DrawingLibrary(QWidget):
 
     def _remove(self) -> None:
         entry = self.current()
-        if entry is None or not entry.editable():
+        if entry is None:
+            self._remove_shelf()
+            return
+        if not entry.editable():
             return
         if QMessageBox.question(
                 self, 'Supprimer',
@@ -927,6 +958,23 @@ class DrawingLibrary(QWidget):
         except Exception as exc:
             QMessageBox.warning(self, 'Bibliothèque',
                                 f'Suppression impossible : {exc}')
+        self.reload()
+
+    def _remove_shelf(self) -> None:
+        """Retire le rayon choisi, s'il est vide : rien ne s'y perd."""
+        rayon = self._rayon_choisi()
+        if not rayon:
+            return
+        if QMessageBox.question(
+                self, 'Supprimer',
+                f'Retirer le rayon vide « {rayon} » de la bibliothèque du '
+                f'poste ?') != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            drawings.drop_folder(rayon)
+        except ValueError as exc:
+            QMessageBox.warning(self, 'Bibliothèque',
+                                f'Rayon non retiré : {exc}')
         self.reload()
 
     def _new_shelf(self) -> None:
