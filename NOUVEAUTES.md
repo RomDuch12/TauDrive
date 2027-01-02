@@ -733,3 +733,13 @@ TauDrive lui-même ne change pas dans cette version.
   était (EX-359).
   **À vérifier** : dans un dessin déjà séparé avec une ancienne version, regarder le
   côté de l'épaisseur des trous ; il n'est pas corrigé tout seul.
+
+### v1.327.0 — retrouver un onglet fermé
+
+- *Fichier ▸ Onglets fermés…* (**Ctrl+Maj+W**) rouvre un onglet fermé, même jamais
+  enregistré. Les onglets étaient bien gardés, mais aucun menu n'ouvrait leur liste.
+  Ceux fermés avec les versions précédentes y sont aussi (EX-360).
+- *Forme ▸ Remplir la sélection* (**Ctrl+H**) et *Contour seul* (**Ctrl+F**) :
+  ces deux raccourcis étaient annoncés, mais ne faisaient rien (EX-360).
+  **À vérifier** : ouvrir *Onglets fermés…* et chercher une plaque par son texte
+  gravé.

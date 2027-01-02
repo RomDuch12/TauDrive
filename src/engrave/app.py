@@ -3813,6 +3813,10 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction(self._act('Fermer l\'onglet', self._close_current,
                                  'Ctrl+W'))
+        menu.addAction(self._act(
+            'Onglets fermés…', self._reopen_tab, 'Ctrl+Shift+W',
+            'Rouvre un onglet fermé, même jamais enregistré — retrouvé à '
+            'son nom, à sa semaine ou à un texte gravé'))
         menu.addAction(self._act('Quitter', self.close, 'Ctrl+Q'))
 
         # --- Forme ---
@@ -3825,6 +3829,15 @@ class MainWindow(QMainWindow):
         menu.addAction(self._act(
             'Retourner haut ↕ bas', lambda: self._mirror('v'),
             'Ctrl+Shift+V', 'Renverse la sélection autour de son centre'))
+        menu.addSeparator()
+        menu.addAction(self._act(
+            'Remplir la sélection', self._set_hatched, 'Ctrl+H',
+            'Hachure les formes choisies, au pas que « Contour seul » leur '
+            'avait retiré, sinon à 0,05 mm'))
+        menu.addAction(self._act(
+            'Contour seul', self._set_outline, 'Ctrl+F',
+            'Ne laisse que le contour des formes choisies ; leur pas de '
+            'hachurage est retenu'))
         menu.addSeparator()
         menu.addAction(self._act(
             'Répéter en grille…', self._repeat_grid, 'Ctrl+Shift+R',

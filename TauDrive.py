@@ -1132,12 +1132,21 @@ def autotest() -> int:
         window._refresh_list()
         pas_origine = plein.recipe.hatch_mm
         window.canvas.select_many([plein.id, vide.id])
-        window._set_outline()
+
+        # par l'action de la touche, et non par la fonction : Ctrl+H et
+        # Ctrl+F ont passé ce contrôle des mois sans être reliés à rien
+        def _touche_rc(nom):
+            actions = [a for a in window.findChildren(_QAction)
+                       if nom in {s.toString() for s in a.shortcuts()}]
+            if len(actions) == 1:
+                actions[0].trigger()
+            return len(actions) == 1
+        _touche_rc('Ctrl+F')
         app.processEvents()
         check('Ctrl+F : la sélection passe en filaire',
               plein.recipe.hatch_mm == 0 and vide.recipe.hatch_mm == 0,
               f'{pas_origine} mm → 0')
-        window._set_hatched()
+        _touche_rc('Ctrl+H')
         app.processEvents()
         check('Ctrl+H : le pas retiré est rendu, pas remplacé',
               plein.recipe.hatch_mm == pas_origine
@@ -1988,6 +1997,14 @@ def autotest() -> int:
               == ['Plaque client X']
               and not session.search_closed('zzz'),
               'mot-clé dans le texte gravé')
+        _vraie_rc, _ouvertes_rc = ClosedTabs.exec, []
+        ClosedTabs.exec = lambda dlg: (_ouvertes_rc.append(dlg), 0)[1]
+        try:
+            _seule_rc = _touche_rc('Ctrl+Shift+W')
+        finally:
+            ClosedTabs.exec = _vraie_rc
+        check('onglets fermés : la fenêtre s\'ouvre du menu Fichier '
+              '(EX-360)', _seule_rc and len(_ouvertes_rc) == 1)
         fenetre_f = ClosedTabs(window)
         check('onglets fermés : la fenêtre liste et résume',
               fenetre_f.w_list.count() >= 1
